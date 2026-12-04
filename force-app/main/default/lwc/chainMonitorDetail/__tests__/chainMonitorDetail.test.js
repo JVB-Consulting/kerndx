@@ -2,7 +2,7 @@
 /**
  * @description Jest unit tests for chainMonitorDetail LWC component
  * @author Jason van Beukering
- * @date April 2026, October 2026
+ * @date April 2026, December 2026
  */
 
 // The rendered c-chain-log-stream child imports these two apex modules; explicit virtual mocks
@@ -108,6 +108,12 @@ jest.mock('@salesforce/label/c.ChainMonitor_RetryUnavailablePermanent', () => ({
 jest.mock('@salesforce/label/c.ChainMonitor_RetryUnavailableContext', () => ({default: 'The chain\'s saved context is not available, so it cannot resume from the failed step.'}),
 		{virtual: true});
 jest.mock('@salesforce/label/c.ChainMonitor_RestartUnavailableNotDeclared', () => ({default: 'This chain was not built to allow restarts.'}), {virtual: true});
+jest.mock('@salesforce/label/c.ChainMonitor_RetryUnavailableHiddenValue', () => ({default: 'This chain run cannot be retried. {0}'}), {virtual: true});
+jest.mock('@salesforce/label/c.ChainMonitor_RestartUnavailableHiddenValue', () => ({
+	default: 'This chain run cannot be restarted. A restart begins again from the run\'s first context, and KernDX does not keep that context '
+		+ 'once a masking rule has hidden a value in it. Use Retry if the monitor offers it, or start the chain again from its source.'
+}), {virtual: true});
+jest.mock('@salesforce/label/c.HiddenValue_Reason', () => ({default: 'A masking rule hid a value in the data this record keeps.'}), {virtual: true});
 jest.mock('@salesforce/label/c.ChainMonitor_RedriveUnavailableDisabled', () => ({default: 'Re-drive actions are switched off for this org.'}), {virtual: true});
 jest.mock('@salesforce/label/c.ChainMonitor_RedriveUnavailableMissingPermission', () => ({default: 'You do not have permission to re-drive chains.'}), {virtual: true});
 jest.mock('@salesforce/label/c.ChainMonitor_RedriveUnavailableSuspended', () => ({default: 'Chain processing is suspended. Resume it before re-driving chains.'}), {virtual: true});
@@ -1073,6 +1079,25 @@ describe('c-chain-monitor-detail', () =>
 			expect(actionButton(element, 'retry-action')).toBeTruthy();
 		});
 
+		it('shows the hidden-value text when Retry is switched off for a masked run', async() =>
+		{
+			const element = await createComponent('a00000000000001AAA', {...MOCK_OPERATOR_DETAIL, retryAvailability: 'ContextValueHidden'});
+
+			const retryButton = actionButton(element, 'retry-action');
+			expect(retryButton.disabled).toBe(true);
+			expect(retryButton.title).toBe('This chain run cannot be retried. A masking rule hid a value in the data this record keeps.');
+		});
+
+		it('shows the hidden-value text when Restart is switched off for a masked run', async() =>
+		{
+			const element = await createComponent('a00000000000001AAA', {...MOCK_OPERATOR_DETAIL, restartAvailability: 'ContextValueHidden'});
+
+			const restartButton = actionButton(element, 'restart-action');
+			expect(restartButton.disabled).toBe(true);
+			expect(restartButton.title).toBe('This chain run cannot be restarted. A restart begins again from the run\'s first context, and KernDX does not keep that context '
+				+ 'once a masking rule has hidden a value in it. Use Retry if the monitor offers it, or start the chain again from its source.');
+		});
+
 		it('keeps the newly selected run on screen when an earlier run\'s retry answers after the selection moved', async() =>
 		{
 			// A row clicked during a retry's round trip wins the pane; the retry's fresh detail belongs to the run it
@@ -1570,6 +1595,19 @@ describe('c-chain-monitor-detail', () =>
 					{...MOCK_REFUSED_DETAIL, retryAvailability: 'ChainProcessingSuspended', restartAvailability: 'ChainProcessingSuspended'});
 
 			expect(visibleNotes(element)).toEqual(['Chain processing is suspended. Resume it before re-driving chains.']);
+		});
+
+		it('states the hidden-value reason once when Retry and Restart are both refused for it', async() =>
+		{
+			const element = await createComponent('a00000000000001AAA',
+					{...MOCK_REFUSED_DETAIL, retryAvailability: 'ContextValueHidden', restartAvailability: 'ContextValueHidden'});
+
+			expect(visibleNotes(element)).toEqual([
+				'This chain run cannot be retried.',
+				'This chain run cannot be restarted. A restart begins again from the run\'s first context, and KernDX does not keep that context '
+					+ 'once a masking rule has hidden a value in it. Use Retry if the monitor offers it, or start the chain again from its source.',
+				'A masking rule hid a value in the data this record keeps.'
+			]);
 		});
 
 		it('shows no reason line when every rendered action is usable', async() =>

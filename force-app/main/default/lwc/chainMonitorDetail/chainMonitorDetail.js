@@ -5,7 +5,7 @@
  *
  * @author Jason van Beukering
  *
- * @date April 2026, October 2026
+ * @date April 2026, December 2026
  */
 import {api} from 'lwc';
 import {ComponentBuilder} from 'c/componentBuilder';
@@ -66,6 +66,9 @@ import retryUnavailableStepNotIdempotent from '@salesforce/label/c.ChainMonitor_
 import retryUnavailablePermanent from '@salesforce/label/c.ChainMonitor_RetryUnavailablePermanent';
 import retryUnavailableContext from '@salesforce/label/c.ChainMonitor_RetryUnavailableContext';
 import restartUnavailableNotDeclared from '@salesforce/label/c.ChainMonitor_RestartUnavailableNotDeclared';
+import retryUnavailableHiddenValue from '@salesforce/label/c.ChainMonitor_RetryUnavailableHiddenValue';
+import restartUnavailableHiddenValue from '@salesforce/label/c.ChainMonitor_RestartUnavailableHiddenValue';
+import hiddenValueReason from '@salesforce/label/c.HiddenValue_Reason';
 import redriveUnavailableDisabled from '@salesforce/label/c.ChainMonitor_RedriveUnavailableDisabled';
 import redriveUnavailableMissingPermission from '@salesforce/label/c.ChainMonitor_RedriveUnavailableMissingPermission';
 import redriveUnavailableSuspended from '@salesforce/label/c.ChainMonitor_RedriveUnavailableSuspended';
@@ -144,16 +147,23 @@ const RETRY_UNAVAILABLE_MESSAGES = {
 	StepNotIdempotent: retryUnavailableStepNotIdempotent,
 	FailurePermanent: retryUnavailablePermanent,
 	ContextUnavailable: retryUnavailableContext,
+	ContextValueHidden: formatTemplateString(retryUnavailableHiddenValue, [hiddenValueReason]),
 	ChainProcessingSuspended: redriveUnavailableSuspended,
 	CapabilityDisabled: redriveUnavailableDisabled,
 	PermissionMissing: redriveUnavailableMissingPermission
 };
 const RESTART_UNAVAILABLE_MESSAGES = {
 	RestartNotDeclared: restartUnavailableNotDeclared,
+	ContextValueHidden: restartUnavailableHiddenValue,
 	ChainProcessingSuspended: redriveUnavailableSuspended,
 	CapabilityDisabled: redriveUnavailableDisabled,
 	PermissionMissing: redriveUnavailableMissingPermission
 };
+// The code both checks answer when a masking rule hid a value in the data a run keeps. When Retry and Restart both
+// answer it, the on-screen notes show the Retry short line, the whole Restart text (it holds no shared reason), and the
+// long reason once after them.
+const CONTEXT_VALUE_HIDDEN = 'ContextValueHidden';
+const RETRY_HIDDEN_VALUE_SHORT_MESSAGE = formatTemplateString(retryUnavailableHiddenValue, ['']).trim();
 
 // How a run entered its action, the controller's vocabulary.
 const LAUNCH_KIND_CHAIN = 'CHAIN';
@@ -542,18 +552,25 @@ export default class ChainMonitorDetail extends ComponentBuilder('controller', '
 	 * the assistive description — the reasons have to be readable without pointing at anything.
 	 * Reading the three messages is enough on its own: each is non-empty only for an availability
 	 * code that both renders its button and disables it, so a message present here always belongs
-	 * to a rendered, disabled action.
+	 * to a rendered, disabled action. When a masking rule hid a value and both Retry and Restart
+	 * are refused for it, the Retry short line and the whole Restart text are shown (the Restart
+	 * text holds no shared reason), and the reason follows them once, so the page does not repeat it.
 	 * @returns {Array<{key: string, text: string}>}
 	 */
 	get unavailableReasons()
 	{
-		return [
-			...new Set([
-				this.retryUnavailableMessage,
-				this.restartUnavailableMessage,
-				this.abortUnavailableMessage
-			])
-		].filter(Boolean).map((text, index) => ({key: `reason-${index}`, text}));
+		const isHiddenValueForBoth = this.detail?.retryAvailability === CONTEXT_VALUE_HIDDEN && this.detail?.restartAvailability === CONTEXT_VALUE_HIDDEN;
+		const messages = isHiddenValueForBoth ? [
+			RETRY_HIDDEN_VALUE_SHORT_MESSAGE,
+			restartUnavailableHiddenValue,
+			hiddenValueReason,
+			this.abortUnavailableMessage
+		] : [
+			this.retryUnavailableMessage,
+			this.restartUnavailableMessage,
+			this.abortUnavailableMessage
+		];
+		return [...new Set(messages)].filter(Boolean).map((text, index) => ({key: `reason-${index}`, text}));
 	}
 
 	get hasUnavailableReasons()
