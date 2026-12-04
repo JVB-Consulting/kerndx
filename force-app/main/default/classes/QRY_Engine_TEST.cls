@@ -9,7 +9,7 @@
  *
  * @group Query Infrastructure
  *
- * @date February 2026, November 2026
+ * @date February 2026, December 2026
  */
 @SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs,PMD.CyclomaticComplexity,PMD.NcssTypeCount,PMD.NcssCount,PMD.CognitiveComplexity')
 @IsTest(seeAllData=false isParallel=true)
@@ -29,6 +29,21 @@ private class QRY_Engine_TEST
 	 * @description Field API name for NumberInteger__c.
 	 */
 	private static final String FIELD_INTEGER = SEL_Foobar.FIELD_INTEGER;
+
+	/**
+	 * @description The number on the first mock of the empty list tests. A condition on it matches that mock only.
+	 */
+	private static final Integer FIRST_MOCK_NUMBER = 10;
+
+	/**
+	 * @description The number on the second mock of the empty list tests.
+	 */
+	private static final Integer SECOND_MOCK_NUMBER = 20;
+
+	/**
+	 * @description The number on the record of the answer queued for one query. No registered mock has this number.
+	 */
+	private static final Integer QUEUED_MOCK_NUMBER = 30;
 
 	/**
 	 * @description Name on the Foobar__c row stored for real by the queued-answer tests, so the read that reaches
@@ -3019,6 +3034,26 @@ private class QRY_Engine_TEST
 	}
 
 	/**
+	 * @description A mocked read with a contains condition on a picklist field leaves out the mock whose picklist is
+	 * blank, as a real query does. On a blank picklist the formula behind the read answers null, not true or false, and
+	 * a null answer counts as not true. So only the mock whose value holds the searched text comes back.
+	 *
+	 * @see QRY_Engine.filterMocks
+	 */
+	@IsTest
+	private static void shouldFindNoMockForContainsOnABlankPicklist()
+	{
+		String picklistField = UTIL_SObjectDescribe.getCachedFieldName(Foobar__c.Picklist__c);
+		Foobar__c blankMock = newPicklistMock(null, null);
+		Foobar__c hotMock = newPicklistMock(PICKLIST_HOT, MULTI_SELECT_TWO_VALUES);
+		QRY_Engine.setMock(Foobar__c.SObjectType, new List<Foobar__c> {blankMock, hotMock});
+
+		List<Id> containsIds = readMockIds(new QRY_Condition.FieldCondition(picklistField).contains(PICKLIST_HOT));
+
+		Assert.areEqual(new List<Id> {hotMock.Id}, containsIds, 'Expected contains to return only the Hot mock, and not the mock with a blank picklist');
+	}
+
+	/**
 	 * @description Tests that clearMocks clears the context registry.
 	 */
 	@IsTest
@@ -3049,6 +3084,224 @@ private class QRY_Engine_TEST
 		QRY_Engine.QueryResult result = QRY_Engine.execute(parameters);
 
 		Assert.areEqual(2, result.records.size(), 'Should return all mocks for unsupported condition');
+	}
+
+	/**
+	 * @description An IN condition with an empty list can never be true, so a mocked read with it returns no record. The
+	 * registered mocks are not changed.
+	 *
+	 * @see QRY_Engine.filterMocks
+	 */
+	@IsTest
+	private static void shouldReturnNoMockWhenAListConditionIsEmpty()
+	{
+		List<Foobar__c> mocks = newIntegerMocks(new List<Integer> {FIRST_MOCK_NUMBER, SECOND_MOCK_NUMBER});
+		QRY_Engine.setMock(Foobar__c.SObjectType, mocks);
+
+		List<SObject> rows = QRY_Builder.selectFrom(Foobar__c.SObjectType)
+				.condition(Foobar__c.NumberInteger__c).isIn(new List<Object>())
+				.toList();
+
+		Assert.isTrue(rows.isEmpty(), 'Expected no record for an empty list, got ' + rows);
+		assertEveryMockStillRegistered();
+	}
+
+	/**
+	 * @description An empty list joined with AND to a condition the mock checks can never be true, so the read returns no
+	 * record. The other condition matches one mock by itself, which shows that the empty list is what removes it.
+	 *
+	 * @see QRY_Engine.filterMocks
+	 */
+	@IsTest
+	private static void shouldReturnNoMockWhenAnEmptyListIsJoinedWithAnd()
+	{
+		List<Foobar__c> mocks = newIntegerMocks(new List<Integer> {FIRST_MOCK_NUMBER, SECOND_MOCK_NUMBER});
+		QRY_Engine.setMock(Foobar__c.SObjectType, mocks);
+
+		List<SObject> rowsWithoutTheList = QRY_Builder.selectFrom(Foobar__c.SObjectType)
+				.condition(Foobar__c.NumberInteger__c).equals(FIRST_MOCK_NUMBER)
+				.toList();
+		List<SObject> rows = QRY_Builder.selectFrom(Foobar__c.SObjectType)
+				.condition(Foobar__c.NumberInteger__c).equals(FIRST_MOCK_NUMBER)
+				.andCondition(Foobar__c.Name).isIn(new List<Object>())
+				.toList();
+
+		Assert.areEqual(1, rowsWithoutTheList.size(), 'Expected the other condition alone to match one mock, got ' + rowsWithoutTheList);
+		Assert.isTrue(rows.isEmpty(), 'Expected no record when an empty list is joined with AND, got ' + rows);
+		assertEveryMockStillRegistered();
+	}
+
+	/**
+	 * @description An empty list joined with AND to a condition the mock cannot check, here a field read through a
+	 * relationship, can never be true either. The read returns no record, whatever the other condition says.
+	 *
+	 * @see QRY_Engine.filterMocks
+	 */
+	@IsTest
+	private static void shouldReturnNoMockWhenAnEmptyListIsJoinedWithAConditionTheMockCannotCheck()
+	{
+		List<Foobar__c> mocks = newIntegerMocks(new List<Integer> {FIRST_MOCK_NUMBER, SECOND_MOCK_NUMBER});
+		QRY_Engine.setMock(Foobar__c.SObjectType, mocks);
+		String parentNameField = UTIL_SObjectDescribe.getCachedFieldDescribe(Foobar__c.Lookup__c).getRelationshipName() + '.' + FIELD_NAME;
+
+		List<SObject> rows = QRY_Builder.selectFrom(Foobar__c.SObjectType)
+				.condition(parentNameField).equals(UTIL_Random.randomName())
+				.andCondition(Foobar__c.NumberInteger__c).isIn(new List<Object>())
+				.toList();
+
+		Assert.isTrue(rows.isEmpty(), 'Expected no record when an empty list is joined with a condition the mock cannot check, got ' + rows);
+		assertEveryMockStillRegistered();
+	}
+
+	/**
+	 * @description An empty list returns no record even for an object that has no class to check conditions with. The
+	 * rule does not need that class.
+	 *
+	 * @see QRY_Engine.filterMocks
+	 */
+	@IsTest
+	private static void shouldReturnNoMockForAnEmptyListOnAnObjectWithNoContextClass()
+	{
+		List<Foobar__c> mocks = newIntegerMocks(new List<Integer> {FIRST_MOCK_NUMBER, SECOND_MOCK_NUMBER});
+		QRY_Engine.setMock(Foobar__c.SObjectType, mocks);
+		QRY_Engine.registerMockContextClass(Foobar__c.SObjectType, null);
+		UTIL_FormulaFilter.STANDARD_OBJECT_CONTEXT_TYPES.remove(Foobar__c.SObjectType);
+
+		List<SObject> rows = QRY_Builder.selectFrom(Foobar__c.SObjectType)
+				.condition(Foobar__c.NumberInteger__c).isIn(new List<Object>())
+				.toList();
+
+		UTIL_FormulaFilter.STANDARD_OBJECT_CONTEXT_TYPES.put(Foobar__c.SObjectType, UTIL_FormulaContext.FoobarContext.class);
+		Assert.isTrue(rows.isEmpty(), 'Expected no record for an empty list on an object with no context class, got ' + rows);
+		assertEveryMockStillRegistered();
+	}
+
+	/**
+	 * @description A mocked count with an empty list is 0, the same answer a mocked read gives.
+	 *
+	 * @see QRY_Engine.filterMocks
+	 */
+	@IsTest
+	private static void shouldCountNoMockWhenAListConditionIsEmpty()
+	{
+		List<Foobar__c> mocks = newIntegerMocks(new List<Integer> {FIRST_MOCK_NUMBER, SECOND_MOCK_NUMBER});
+		QRY_Engine.setMock(Foobar__c.SObjectType, mocks);
+
+		Integer total = QRY_Builder.selectFrom(Foobar__c.SObjectType)
+				.condition(Foobar__c.NumberInteger__c).isIn(new List<Object>())
+				.count();
+
+		Assert.areEqual(0, total, 'Expected a count of 0 for an empty list');
+		assertEveryMockStillRegistered();
+	}
+
+	/**
+	 * @description An OR group whose every member is an empty list can never be true, so the read returns no record.
+	 *
+	 * @see QRY_Engine.filterMocks
+	 */
+	@IsTest
+	private static void shouldReturnNoMockWhenEveryMemberOfAnOrIsAnEmptyList()
+	{
+		List<Foobar__c> mocks = newIntegerMocks(new List<Integer> {FIRST_MOCK_NUMBER, SECOND_MOCK_NUMBER});
+		QRY_Engine.setMock(Foobar__c.SObjectType, mocks);
+
+		List<SObject> rows = QRY_Builder.selectFrom(Foobar__c.SObjectType)
+				.condition(Foobar__c.NumberInteger__c).isIn(new List<Object>())
+				.orCondition(Foobar__c.Name).isIn(new List<Object>())
+				.toList();
+
+		Assert.isTrue(rows.isEmpty(), 'Expected no record when every member of an OR group is an empty list, got ' + rows);
+		assertEveryMockStillRegistered();
+	}
+
+	/**
+	 * @description An OR group with an empty list beside another condition might be true, and the mock cannot check the
+	 * empty list. So the read still returns every mock, as it did before.
+	 *
+	 * @see QRY_Engine.filterMocks
+	 */
+	@IsTest
+	private static void shouldStillReturnEveryMockWhenAnEmptyListSitsInAnOrBesideAnotherCondition()
+	{
+		List<Foobar__c> mocks = newIntegerMocks(new List<Integer> {FIRST_MOCK_NUMBER, SECOND_MOCK_NUMBER});
+		QRY_Engine.setMock(Foobar__c.SObjectType, mocks);
+
+		List<SObject> rows = QRY_Builder.selectFrom(Foobar__c.SObjectType)
+				.condition(Foobar__c.Name).isIn(new List<Object>())
+				.orCondition(Foobar__c.NumberInteger__c).equals(FIRST_MOCK_NUMBER)
+				.toList();
+
+		Assert.areEqual(mocks.size(), rows.size(), 'Expected every mock when an empty list sits in an OR group beside another condition, got ' + rows);
+		assertEveryMockStillRegistered();
+	}
+
+	/**
+	 * @description An empty list becomes a condition that is always false. Under NOT, that condition is not known to be
+	 * never true, so the read still returns every mock, as it did before.
+	 *
+	 * @see QRY_Engine.filterMocks
+	 */
+	@IsTest
+	private static void shouldStillReturnEveryMockWhenAnEmptyListIsUnderNot()
+	{
+		List<Foobar__c> mocks = newIntegerMocks(new List<Integer> {FIRST_MOCK_NUMBER, SECOND_MOCK_NUMBER});
+		QRY_Engine.setMock(Foobar__c.SObjectType, mocks);
+
+		List<SObject> rows = QRY_Builder.selectFrom(Foobar__c.SObjectType)
+				.addCondition(new QRY_Condition.NotCondition(new QRY_Condition.FalseCondition()))
+				.toList();
+
+		Assert.areEqual(mocks.size(), rows.size(), 'Expected every mock when an empty list is under NOT, got ' + rows);
+		assertEveryMockStillRegistered();
+	}
+
+	/**
+	 * @description An answer queued for one query goes through the same check as the registered mocks. A read with an
+	 * empty list uses up the queued answer and returns no record. The read after it gets the registered mocks, not the
+	 * queued record.
+	 *
+	 * @see QRY_Engine.filterMocks
+	 */
+	@IsTest
+	private static void shouldReturnNoMockFromAQueuedAnswerWhenAListConditionIsEmpty()
+	{
+		List<Foobar__c> mocks = newIntegerMocks(new List<Integer> {FIRST_MOCK_NUMBER, SECOND_MOCK_NUMBER});
+		QRY_Engine.setMock(Foobar__c.SObjectType, mocks);
+		TST_Mock.registerNext(Foobar__c.SObjectType, newIntegerMocks(new List<Integer> {QUEUED_MOCK_NUMBER}));
+
+		List<SObject> rows = QRY_Builder.selectFrom(Foobar__c.SObjectType)
+				.condition(Foobar__c.NumberInteger__c).isIn(new List<Object>())
+				.toList();
+		List<SObject> rowsAfter = QRY_Builder.selectFrom(Foobar__c.SObjectType).toList();
+
+		Assert.isTrue(rows.isEmpty(), 'Expected no record from the queued answer for an empty list, got ' + rows);
+		Assert.areEqual(mocks.size(), rowsAfter.size(), 'Expected the registered mocks after the queued answer was used up, got ' + rowsAfter);
+		for(SObject row : rowsAfter)
+		{
+			Assert.areNotEqual(QUEUED_MOCK_NUMBER, row.get(Foobar__c.NumberInteger__c), 'Expected the queued answer to be used up by the first read');
+		}
+		assertEveryMockStillRegistered();
+	}
+
+	/**
+	 * @description An OR group with no member writes no condition at all, so it is not known to be never true. The read
+	 * still returns every mock, as it did before.
+	 *
+	 * @see QRY_Engine.filterMocks
+	 */
+	@IsTest
+	private static void shouldStillReturnEveryMockForAnOrGroupWithNoMember()
+	{
+		List<Foobar__c> mocks = newIntegerMocks(new List<Integer> {FIRST_MOCK_NUMBER, SECOND_MOCK_NUMBER});
+		QRY_Engine.setMock(Foobar__c.SObjectType, mocks);
+
+		List<SObject> rows = QRY_Builder.selectFrom(Foobar__c.SObjectType)
+				.addCondition(new QRY_Condition.OrCondition())
+				.toList();
+
+		Assert.areEqual(mocks.size(), rows.size(), 'Expected every mock for an OR group with no member, got ' + rows);
+		assertEveryMockStillRegistered();
 	}
 
 	/**
@@ -3822,6 +4075,21 @@ private class QRY_Engine_TEST
 					.withoutInsertion(true).build());
 		}
 		return mocks;
+	}
+
+	/**
+	 * @description Checks that a read did not change the mocks the test registered: the registered list is still there
+	 * and still holds both mocks, with their numbers in the same order. The numbers are compared with the constants, not
+	 * with the test's own list, because the registered list is that same list.
+	 */
+	private static void assertEveryMockStillRegistered()
+	{
+		List<Object> registeredNumbers = new List<Object>();
+		for(SObject registered : QRY_Engine.getMock(Foobar__c.SObjectType))
+		{
+			registeredNumbers.add(registered.get(Foobar__c.NumberInteger__c));
+		}
+		Assert.areEqual(new List<Object> {FIRST_MOCK_NUMBER, SECOND_MOCK_NUMBER}, registeredNumbers, 'Expected the registered list to still hold both mocks');
 	}
 
 	/**

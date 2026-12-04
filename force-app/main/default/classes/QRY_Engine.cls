@@ -1168,6 +1168,10 @@ public inherited sharing class QRY_Engine
 	 * A long IN or NOT IN list is split across several formulas, and their results are combined. The answer is the same
 	 * as one formula would give (see QRY_ConditionFormula.splitToFit).
 	 *
+	 * No mock comes back when the conditions can never be true, for example an IN condition with an empty list (see
+	 * isNeverTrue). This holds for every object, with or without a context class, and beside a condition that has no
+	 * formula form.
+	 *
 	 * Every mock comes back, unfiltered, when:
 	 * - the query has no conditions;
 	 * - the object has no context class to give the formula its fields;
@@ -1177,13 +1181,19 @@ public inherited sharing class QRY_Engine
 	 * @param mocks The mock records to filter.
 	 * @param parameters The query parameters containing conditions.
 	 *
-	 * @return The matching mock records, or the original list if filtering is not possible.
+	 * @return The matching mock records, a new empty list when the conditions can never be true, or the original list if
+	 * filtering is not possible.
 	 */
 	private static List<SObject> filterMocks(List<SObject> mocks, QueryParameters parameters)
 	{
 		if(parameters.whereCondition == null)
 		{
 			return mocks;
+		}
+
+		if(isNeverTrue(parameters.whereCondition))
+		{
+			return new List<SObject>();
 		}
 
 		String contextClassName = resolveMockContextClass(parameters.objectType);
@@ -1221,6 +1231,55 @@ public inherited sharing class QRY_Engine
 		{
 			return mocks;
 		}
+	}
+
+	/**
+	 * @description Checks whether a condition can never be true, so that no record can match it. The check reads only the
+	 * condition, never a formula or a context class.
+	 *
+	 * An IN or INCLUDES condition with an empty list becomes the always-false condition (QRY_Condition.FalseCondition),
+	 * which is never true. An AND group is never true when one of its members is never true. An OR group with at least
+	 * one member is never true when every member is never true.
+	 *
+	 * Every other condition, a condition under NOT included, gives false here: it is not known to be never true.
+	 *
+	 * @param condition The condition to check.
+	 *
+	 * @return True when no record can match the condition, false when that is not known.
+	 */
+	private static Boolean isNeverTrue(QRY_Condition.Evaluable condition)
+	{
+		if(condition instanceof QRY_Condition.FalseCondition)
+		{
+			return true;
+		}
+
+		if(condition instanceof QRY_Condition.AndCondition)
+		{
+			for(QRY_Condition.Evaluable member : ((QRY_Condition.AndCondition)condition).conditions)
+			{
+				if(isNeverTrue(member))
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		if(condition instanceof QRY_Condition.OrCondition)
+		{
+			List<QRY_Condition.Evaluable> members = ((QRY_Condition.OrCondition)condition).conditions;
+			for(QRY_Condition.Evaluable member : members)
+			{
+				if(!isNeverTrue(member))
+				{
+					return false;
+				}
+			}
+			return !members.isEmpty();
+		}
+
+		return false;
 	}
 
 	/**
