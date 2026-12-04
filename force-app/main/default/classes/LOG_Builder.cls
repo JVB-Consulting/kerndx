@@ -79,7 +79,7 @@
  *
  * @group Logging
  *
- * @date October 2024, October 2026
+ * @date October 2024, November 2026
  *
  * @since 1.0
  *
@@ -374,6 +374,10 @@ global inherited sharing class LOG_Builder
 	 * @description Suspends log publishing. Use try/finally to ensure resumeSaving().
 	 * ERROR logs bypass buffer and trigger immediate flush, except inside a trigger the framework runs on a
 	 * platform event or change event, where an ERROR waits with the rest and is written when the trigger ends.
+	 *
+	 * While saving is suspended, bypass audit entries wait in the buffer too. A bypass audit entry is the record the
+	 * framework writes when code turns a safety check off. All waiting entries are written when you call resumeSaving or
+	 * flushBuffer. If the transaction ends first, they are lost, so call resumeSaving in a finally block.
 	 *
 	 * @since 1.0
 	 *

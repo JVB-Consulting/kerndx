@@ -355,6 +355,8 @@ LOG_Builder.build()
 
 The first occurrence is kept in full: that is the row whose **Fingerprint** starts with `detail:`. After that, repeats roll up into one counter row per day (the `rollup:` prefix) that carries an **Occurrence Count**. The result is that thousands of identical entries collapse to two rows: one full sample, plus one running count.
 
+A Flow can do the same without Apex: fill in the **Fingerprint** input of the log action. See [Flood Control in a Flow](#flood-control-in-a-flow).
+
 **Choosing a key:**
 
 - Pick a stable label for the *kind* of event, never something that changes every time. `'payment-gateway-retry'` groups well.
@@ -750,6 +752,9 @@ public void processBulkRecords(List<SObject> records)
 > - The one exception is a trigger the framework runs on a platform event or change event: there an ERROR waits with the rest and is written when the trigger ends.
 > - A buffer that reaches 500 entries publishes itself without waiting for the close, so memory stays bounded in a long loop.
 > - A flush that fails loses the entries in it, as [Can a log entry be lost?](#can-a-log-entry-be-lost) explains.
+> - While saving is suspended, entries below ERROR wait in the buffer, and so do bypass audit entries (the record of a
+>   safety check your code turned off). They are written when you call `resumeSaving()` or `flushBuffer()`. If the transaction
+>   ends first, they are lost. So call `resumeSaving()` in a `finally` block, as the example does.
 
 ---
 
@@ -772,6 +777,13 @@ A user who is not a System Administrator needs access to the Apex class the logg
 - add Apex class access for `kern.CTRL_Logger` (the name Setup shows under Apex Class Access) to a permission set they already have.
 
 Kern Administrator includes it.
+
+**Limits on one call.** The logger saves at most 100 entries each time it sends to the server, and reads nothing from a
+send longer than 500,000 characters. It sends every 20 entries, so a component that uses `utilityLogger` stays under the
+entry limit. It reaches the character limit only when its entries carry very large messages, stacks or context objects.
+Over the entry limit, the entries past the hundredth are not saved; over the character limit, none of that send's
+entries are saved. Either way one warning entry says so. The warning has a fingerprint, so repeats are stored once with a
+count, and like any warning it follows your org's log level setting.
 
 ### LWC Basic Usage
 
@@ -957,6 +969,7 @@ When you just need to drop a single log message and do not need it linked to any
 - `classMethod` (Optional) - Context identifier
 - `recordId` (Optional) - Associated record
 - `correlationId` (Optional) - Link to existing correlation
+- `fingerprint` (Optional) - A fixed name for the kind of problem, so repeats are counted instead of saved one by one (see [Flood Control in a Flow](#flood-control-in-a-flow))
 
 Entries written by this action carry the origin Flow. Their source is the class name you pass in `classMethod`, or `FLOW_WriteLog` when you leave it blank.
 
@@ -998,6 +1011,7 @@ The three invocable actions are:
 | `flowName` (Optional)          | Name of the Flow, so the entry is filed under the Flow rather than the step |
 | `recordId` (Optional)          | Associated record                                                           |
 | `additionalContext` (Optional) | Extra context to store with the entry                                       |
+| `fingerprint` (Optional)       | A fixed name for the kind of problem, so repeats are counted (see below)    |
 
 **3. [`FLOW_LoggerEnd`](reference/apex/FLOW_LoggerEnd.md)** - End correlation (shown in Flow Builder as **End Flow Correlation**)
 
@@ -1050,6 +1064,39 @@ The three invocable actions are:
 |  success: {!varApproved}               |
 +----------------------------------------+
 ```
+
+### Flood Control in a Flow
+
+A Flow that logs inside a loop, or a record-triggered Flow that runs for each record in a data load, can write the same entry hundreds of times. Both log actions,
+**Write Detailed Log Messages** ([`FLOW_WriteLog`](reference/apex/FLOW_WriteLog.md)) and **Log Flow Event** ([`FLOW_LoggerLog`](reference/apex/FLOW_LoggerLog.md)), have an
+optional **Fingerprint** input for this.
+
+The input turns on flood control: repeats of one problem are grouped so they do not fill the log, as `withFingerprint` does in Apex.
+
+Fill it in with a fixed name for the kind of problem. For example, on the **Write Detailed Log Messages** action:
+
+| Input           | What you fill in    |
+|-----------------|---------------------|
+| **Message**     | `Order sync failed` |
+| **Log Level**   | `ERROR`             |
+| **Fingerprint** | `order-sync-failed` |
+
+What happens:
+
+- The first entry with that key is saved in full. Its **Fingerprint** starts with `detail:`.
+- Each repeat with the same key only adds one to a count for the day, on a row whose **Fingerprint** starts with `rollup:`.
+- An entry with a blank **Fingerprint** is saved as its own row. Flows you already have keep working as before.
+
+> **Warning:** never put a record Id, a time or any other value that changes in the key (for example `{!$Record.Id}`). Every entry then has a key of its own, so each one is
+> saved on its own and gets a count row as well. The log grows faster, not slower.
+
+**When to leave it blank:** grouping keeps one sample row and a daily count. It does not keep the records or the correlation IDs of the repeats: only the first entry's values
+are saved. If your Flow logs so that you can find every record that failed, for example to fix them later, leave **Fingerprint** blank so that each entry is saved with its
+own record and correlation ID.
+
+The key follows the same rules as a key set from Apex. Spaces at the start and end are removed. A key longer than 200 characters, or one that starts with `bypass:`, is saved
+as its hash (a fixed-length code worked out from the key). See [Log Grouping & Flood Control](#log-grouping--flood-control) for those rules and for how to read and count
+grouped entries.
 
 ---
 

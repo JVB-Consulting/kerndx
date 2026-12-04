@@ -9,7 +9,7 @@
  *
  * @group Logging
  *
- * @date December 2025, October 2026
+ * @date December 2025, November 2026
  *
  * @since 1.0
  *
@@ -32,7 +32,9 @@ global inherited sharing class FLOW_LoggerLog
 	private static final String DEFAULT_STEP = 'action';
 
 	/**
-	 * @description Logs an event within a Flow.
+	 * @description Logs an event within a Flow. A request with a Fingerprint is grouped with every other entry that
+	 * has the same key: one full row, then a count for each day. A request with a blank Fingerprint is saved as its
+	 * own row.
 	 *
 	 * @param inputs List of input parameters
 	 *
@@ -84,6 +86,11 @@ global inherited sharing class FLOW_LoggerLog
 				if(input.recordId != null)
 				{
 					entry.forRecord(input.recordId);
+				}
+
+				if(String.isNotBlank(input.fingerprint))
+				{
+					entry.withFingerprint(input.fingerprint);
 				}
 
 				entry.emit();
@@ -219,5 +226,39 @@ global inherited sharing class FLOW_LoggerLog
 		 */
 		@InvocableVariable(label='Record ID' description='Optional record to associate with this log entry')
 		global Id recordId;
+
+		/**
+		 * @description An optional key that turns on flood control for this entry. Flood control stops one problem
+		 * from filling the log. The first entry with a key is saved in full. Each repeat with the same key only adds one
+		 * to a count for the day. Leave it blank to save every entry as its own row.
+		 *
+		 * Use a key that names the kind of problem and never changes, such as 'order-sync-failed'. Never put a record
+		 * Id or a time in the key. If you do, every entry is saved in full and also gets its own count row, so the log
+		 * grows faster, not slower.
+		 *
+		 * The key goes to `LOG_Builder.LogEntry.withFingerprint`, so it follows the same rules as a key set from Apex.
+		 * Spaces at the start and end are removed. A key longer than 200 characters, or one that starts with
+		 * 'bypass:', is saved as its hash (a fixed-length code worked out from the key), and the entry's context keeps
+		 * the key as given.
+		 *
+		 * @since 1.13
+		 *
+		 * @example
+		 * ```apex
+		 * FLOW_LoggerLog.DTO_Request input = new FLOW_LoggerLog.DTO_Request();
+		 * input.message = 'Order sync failed';
+		 * input.logLevel = 'ERROR';
+		 * input.fingerprint = 'order-sync-failed';
+		 * FLOW_LoggerLog.execute(new List<FLOW_LoggerLog.DTO_Request> {input});
+		 * ```
+		 */
+		@SuppressWarnings('LongLine')
+		@InvocableVariable
+		(
+				label='Fingerprint'
+				description='Optional. Groups entries about the same problem: the first is saved in full, and each repeat only adds one to a count for the day. Use a fixed name for the kind of problem, such as order-sync-failed. Do not put a record Id or a time in it. If you do, every entry is saved in full and also gets its own count row.'
+				required=false
+		)
+		global String fingerprint;
 	}
 }

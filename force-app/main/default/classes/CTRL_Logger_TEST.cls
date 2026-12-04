@@ -8,10 +8,10 @@
  *
  * @group Logging
  *
- * @date December 2025, October 2026
+ * @date December 2025, December 2026
  */
 @IsTest(seeAllData=false isParallel=true)
-@SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs')
+@SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs,PMD.CyclomaticComplexity')
 private class CTRL_Logger_TEST
 {
 	/**
@@ -52,8 +52,8 @@ private class CTRL_Logger_TEST
 	private static final String LONG_EXCEPTION_TYPE_PREFIX = 'System.QueryLocatorIteratorException';
 
 	/**
-	 * @description Client context that is not JSON, used to make one entry of a batch fail while the
-	 * bridge is reading it.
+	 * @description Text that is not valid JSON. As an entry's client context, it makes that entry fail while the
+	 * bridge is reading it. After the entry limit, it is text the method must never read.
 	 */
 	private static final String MALFORMED_CONTEXT_JSON = '{not valid json';
 
@@ -61,6 +61,37 @@ private class CTRL_Logger_TEST
 	 * @description The message of a client entry sent without a correlation ID.
 	 */
 	private static final String NO_CORRELATION_MESSAGE = 'No correlation message';
+
+	/**
+	 * @description The correlation ID of the entries the limit tests send.
+	 */
+	private static final String LIMIT_TEST_CORRELATION = 'limit-test';
+
+	/**
+	 * @description The character the limit tests add to entry messages to make the text exactly as long as they need.
+	 */
+	private static final String PADDING_CHARACTER = 'x';
+
+	/**
+	 * @description How many empty entries one test sends in one text: far more than one call writes.
+	 */
+	private static final Integer EMPTY_ENTRY_COUNT = 20000;
+
+	/**
+	 * @description How many times the repeat test sends a text that is too long.
+	 */
+	private static final Integer REPEATED_CALL_COUNT = 3;
+
+	/**
+	 * @description A text that is valid JSON but not a list of entries.
+	 */
+	private static final String JSON_OBJECT_TEXT = '{}';
+
+	/**
+	 * @description The class/method label of an entry that names neither a component nor an action. The limit tests
+	 * send such entries, so this label finds the entries they wrote.
+	 */
+	private static final String UNNAMED_ENTRY_LOCATION = LOG_Engine.OperationType.LWC.name() + '/' + CTRL_Logger.UNKNOWN_SOURCE;
 
 	/**
 	 * @description Resets logger state for test isolation.
@@ -759,5 +790,302 @@ private class CTRL_Logger_TEST
 		{
 			Assert.isNull(row.StackTrace__c, 'With every managed frame masked, the strip should persist no stack rather than masked noise');
 		}
+	}
+
+	/**
+	 * @description Builds a number of entries that name neither a component nor an action, so they are written under
+	 * one known label.
+	 *
+	 * @param entryCount How many entries to build.
+	 *
+	 * @return The entries.
+	 */
+	private static List<CTRL_Logger.DTO_ClientLogEntry> buildUnnamedEntries(Integer entryCount)
+	{
+		List<CTRL_Logger.DTO_ClientLogEntry> entries = new List<CTRL_Logger.DTO_ClientLogEntry>();
+
+		for(Integer index = 0; index < entryCount; index++)
+		{
+			entries.add(createEntry(LoggingLevel.INFO, UTIL_String.EMPTY, LIMIT_TEST_CORRELATION));
+		}
+
+		return entries;
+	}
+
+	/**
+	 * @description Builds the text of a number of entries with an exact length. It adds characters to the entry
+	 * messages, spread over the entries, until the text is as long as asked.
+	 *
+	 * @param entryCount How many entries the text holds.
+	 * @param textLength How many characters the text must have.
+	 *
+	 * @return The text, as the browser would send it.
+	 */
+	private static String buildEntriesTextOfLength(Integer entryCount, Integer textLength)
+	{
+		List<CTRL_Logger.DTO_ClientLogEntry> entries = buildUnnamedEntries(entryCount);
+		Integer paddingLength = textLength - JSON.serialize(entries).length();
+		Integer paddingPerEntry = paddingLength / entryCount;
+
+		for(CTRL_Logger.DTO_ClientLogEntry entry : entries)
+		{
+			entry.message = PADDING_CHARACTER.repeat(paddingPerEntry);
+		}
+
+		entries[0].message += PADDING_CHARACTER.repeat(paddingLength - paddingPerEntry * entryCount);
+
+		String text = JSON.serialize(entries);
+		Assert.areEqual(textLength, text.length(), 'Expected the test text to have exactly the length the test needs');
+		return text;
+	}
+
+	/**
+	 * @description Sends a text to the component log method and fails the test if the call throws.
+	 *
+	 * @param entriesJson The text to send.
+	 */
+	private static void persistWithoutError(String entriesJson)
+	{
+		try
+		{
+			CTRL_Logger.persistLogs(entriesJson);
+		}
+		catch(Exception error)
+		{
+			Assert.fail('Expected the call to end without an error, but it threw: ' + error.getMessage());
+		}
+	}
+
+	/**
+	 * @description Counts the full warning rows stored for a fingerprint. The log keeps one full row for the first
+	 * warning of a kind.
+	 *
+	 * @param fingerprintKey The fingerprint of the warning.
+	 *
+	 * @return The number of full rows.
+	 */
+	private static Integer countFullWarningRows(String fingerprintKey)
+	{
+		return new SEL_LogEntry().findByFingerprints(new Set<String> {TRG_PersistLogEntry.buildDetailKey(fingerprintKey)}).size();
+	}
+
+	/**
+	 * @description Adds up how many times a warning was counted. The log counts each warning of a kind in a count row
+	 * per day.
+	 *
+	 * @param fingerprintKey The fingerprint of the warning.
+	 *
+	 * @return The total count over all count rows of the warning.
+	 */
+	private static Integer countWarnings(String fingerprintKey)
+	{
+		String countRowPrefix = TRG_PersistLogEntry.PREFIX_ROLLUP + fingerprintKey + UTIL_String.COLON;
+		Integer total = 0;
+
+		for(LogEntry__c row : new SEL_LogEntry().getAll())
+		{
+			if(row.Fingerprint__c?.startsWith(countRowPrefix) == true)
+			{
+				total += row.OccurrenceCount__c?.intValue() ?? 0;
+			}
+		}
+
+		return total;
+	}
+
+	/**
+	 * @description Tests that a call with one entry more than the limit writes only the first entries up to the limit,
+	 * and writes one warning entry that says more came. The call must end without an error.
+	 */
+	@IsTest
+	private static void shouldWriteTheFirstHundredEntriesAndSayThatMoreCame()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		TST_Factory.setupLoggerForTest();
+		String entriesJson = JSON.serialize(buildUnnamedEntries(CTRL_Logger.MAXIMUM_ENTRY_COUNT + 1));
+
+		Test.startTest();
+		persistWithoutError(entriesJson);
+		Test.stopTest();
+
+		Assert.areEqual(CTRL_Logger.MAXIMUM_ENTRY_COUNT, new SEL_LogEntry().findAllByMethod(UNNAMED_ENTRY_LOCATION).size(),
+				'Expected only the entries up to the limit to be written');
+		Assert.areEqual(1, countFullWarningRows(CTRL_Logger.TOO_MANY_ENTRIES_FINGERPRINT), 'Expected one warning entry that says more entries came');
+		Assert.areEqual(1, countWarnings(CTRL_Logger.TOO_MANY_ENTRIES_FINGERPRINT), 'Expected the warning to be counted once');
+	}
+
+	/**
+	 * @description Tests that a text one character longer than the limit is not read: no entry from it is written,
+	 * and one warning entry says why. The call must end without an error.
+	 */
+	@IsTest
+	private static void shouldNotReadATextThatIsTooLarge()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		TST_Factory.setupLoggerForTest();
+		String entriesJson = buildEntriesTextOfLength(CTRL_Logger.MAXIMUM_ENTRY_COUNT, CTRL_Logger.MAXIMUM_TEXT_LENGTH + 1);
+
+		Test.startTest();
+		persistWithoutError(entriesJson);
+		Test.stopTest();
+
+		Assert.areEqual(0, new SEL_LogEntry().findAllByMethod(UNNAMED_ENTRY_LOCATION).size(), 'Expected no entry from a text that is too long');
+		Assert.areEqual(1, countFullWarningRows(CTRL_Logger.TEXT_TOO_LONG_FINGERPRINT), 'Expected one warning entry that says the text was too long');
+		Assert.areEqual(0, countFullWarningRows(CTRL_Logger.TOO_MANY_ENTRIES_FINGERPRINT), 'Expected no warning about the number of entries');
+	}
+
+	/**
+	 * @description Tests that a call exactly at both limits, with the most entries in the longest text, writes every
+	 * entry and no warning entry.
+	 */
+	@IsTest
+	private static void shouldWriteEveryEntryAtTheLimits()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		TST_Factory.setupLoggerForTest();
+		String entriesJson = buildEntriesTextOfLength(CTRL_Logger.MAXIMUM_ENTRY_COUNT, CTRL_Logger.MAXIMUM_TEXT_LENGTH);
+
+		Test.startTest();
+		persistWithoutError(entriesJson);
+		Test.stopTest();
+
+		Assert.areEqual(CTRL_Logger.MAXIMUM_ENTRY_COUNT, new SEL_LogEntry().findAllByMethod(UNNAMED_ENTRY_LOCATION).size(),
+				'Expected every entry at the limits to be written');
+		Assert.areEqual(0, countFullWarningRows(CTRL_Logger.TOO_MANY_ENTRIES_FINGERPRINT), 'Expected no warning about the number of entries');
+		Assert.areEqual(0, countFullWarningRows(CTRL_Logger.TEXT_TOO_LONG_FINGERPRINT), 'Expected no warning about the length of the text');
+	}
+
+	/**
+	 * @description Tests that a short text holding a very large number of empty entries is read only up to the limit.
+	 * The first entries are written, and one warning entry says more came.
+	 */
+	@IsTest
+	private static void shouldStopReadingAfterTheHundredthEntry()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		TST_Factory.setupLoggerForTest();
+		String entriesJson = '[' + '{},'.repeat(EMPTY_ENTRY_COUNT - 1) + '{}]';
+
+		Test.startTest();
+		persistWithoutError(entriesJson);
+		Test.stopTest();
+
+		Assert.isTrue(entriesJson.length() <= CTRL_Logger.MAXIMUM_TEXT_LENGTH, 'Expected the test text to be within the length limit');
+		Assert.areEqual(CTRL_Logger.MAXIMUM_ENTRY_COUNT, new SEL_LogEntry().findAllByMethod(UNNAMED_ENTRY_LOCATION).size(),
+				'Expected only the entries up to the limit to be written');
+		Assert.areEqual(1, countFullWarningRows(CTRL_Logger.TOO_MANY_ENTRIES_FINGERPRINT), 'Expected one warning entry that says more entries came');
+	}
+
+	/**
+	 * @description Tests that the same warning from several calls is stored once in full, with a count of how many
+	 * times it happened, so a component that keeps going over a limit cannot fill the log with warnings.
+	 */
+	@IsTest
+	private static void shouldStoreARepeatedWarningOnceWithACount()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		TST_Factory.setupLoggerForTest();
+		String entriesJson = buildEntriesTextOfLength(CTRL_Logger.MAXIMUM_ENTRY_COUNT, CTRL_Logger.MAXIMUM_TEXT_LENGTH + 1);
+
+		Test.startTest();
+		for(Integer call = 0; call < REPEATED_CALL_COUNT; call++)
+		{
+			persistWithoutError(entriesJson);
+		}
+		Test.stopTest();
+
+		Assert.areEqual(1, countFullWarningRows(CTRL_Logger.TEXT_TOO_LONG_FINGERPRINT), 'Expected the repeated warning to be stored in full once');
+		Assert.areEqual(REPEATED_CALL_COUNT, countWarnings(CTRL_Logger.TEXT_TOO_LONG_FINGERPRINT), 'Expected the warning to be counted once for each call');
+	}
+
+	/**
+	 * @description Tests that the method does not read the text after the entry limit. The text holds one entry more
+	 * than the limit, and then text that is not valid JSON. Reading the whole text at once would fail on that text.
+	 * Reading one entry at a time stops before it, so the call writes the first entries and one warning entry, and ends
+	 * without an error.
+	 */
+	@IsTest
+	private static void shouldNotReadTheTextAfterTheEntryLimit()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		TST_Factory.setupLoggerForTest();
+		String entriesJson = '[' + '{},'.repeat(CTRL_Logger.MAXIMUM_ENTRY_COUNT + 1) + MALFORMED_CONTEXT_JSON;
+
+		Test.startTest();
+		persistWithoutError(entriesJson);
+		Test.stopTest();
+
+		Assert.areEqual(CTRL_Logger.MAXIMUM_ENTRY_COUNT, new SEL_LogEntry().findAllByMethod(UNNAMED_ENTRY_LOCATION).size(),
+				'Expected only the entries up to the limit to be written');
+		Assert.areEqual(1, countFullWarningRows(CTRL_Logger.TOO_MANY_ENTRIES_FINGERPRINT), 'Expected one warning entry that says more entries came');
+	}
+
+	/**
+	 * @description Tests that a text that is valid JSON but not a list of entries makes the call throw a JSONException,
+	 * so the browser knows its entries were not written.
+	 */
+	@IsTest
+	private static void shouldThrowForATextThatIsNotAList()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		TST_Factory.setupLoggerForTest();
+
+		Test.startTest();
+		try
+		{
+			CTRL_Logger.persistLogs(JSON_OBJECT_TEXT);
+			Assert.fail('Expected a text that is not a list to make the call throw');
+		}
+		catch(Exception error)
+		{
+			Assert.isInstanceOfType(error, JSONException.class, 'Expected a JSONException for a text that is not a list');
+		}
+		Test.stopTest();
+
+		Assert.areEqual(0, new SEL_LogEntry().findAllByMethod(UNNAMED_ENTRY_LOCATION).size(), 'Expected no entry from a text that is not a list');
+	}
+
+	/**
+	 * @description Tests that the warning about too many entries is written even when an entry before the limit has a
+	 * context that is not valid JSON. The call still fails on that entry, as it does with fewer entries.
+	 */
+	@IsTest
+	private static void shouldWarnAboutTooManyEntriesWhenAnEntryCannotBeRead()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		TST_Factory.setupLoggerForTest();
+		List<CTRL_Logger.DTO_ClientLogEntry> entries = buildUnnamedEntries(CTRL_Logger.MAXIMUM_ENTRY_COUNT + 1);
+		entries[0].context = MALFORMED_CONTEXT_JSON;
+
+		Test.startTest();
+		try
+		{
+			CTRL_Logger.persistLogs(JSON.serialize(entries));
+			Assert.fail('Expected an entry whose context is not JSON to make the call throw');
+		}
+		catch(Exception error)
+		{
+			Assert.isInstanceOfType(error, JSONException.class, 'Expected the failure to read the entry to reach the caller unchanged');
+		}
+		Test.stopTest();
+
+		Assert.areEqual(1, countFullWarningRows(CTRL_Logger.TOO_MANY_ENTRIES_FINGERPRINT), 'Expected one warning entry that says more entries came');
+	}
+
+	/**
+	 * @description Tests that a text longer than the limit that holds only spaces gets the warning about its length,
+	 * and the call ends without an error.
+	 */
+	@IsTest
+	private static void shouldWarnAboutATooLongTextOfOnlySpaces()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		TST_Factory.setupLoggerForTest();
+
+		Test.startTest();
+		persistWithoutError(UTIL_String.SPACE.repeat(CTRL_Logger.MAXIMUM_TEXT_LENGTH + 1));
+		Test.stopTest();
+
+		Assert.areEqual(1, countFullWarningRows(CTRL_Logger.TEXT_TOO_LONG_FINGERPRINT), 'Expected one warning entry that says the text was too long');
 	}
 }

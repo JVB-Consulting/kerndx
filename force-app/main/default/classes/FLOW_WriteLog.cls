@@ -11,7 +11,7 @@
  *
  * @group Logging
  *
- * @date September 2025, October 2026
+ * @date September 2025, November 2026
  *
  * @since 1.0
  *
@@ -32,6 +32,9 @@ global inherited sharing class FLOW_WriteLog
 	/**
 	 * @description Logs messages at specified levels with additional context, designed for use in Salesforce flows.
 	 * Supports multiple messages with customizable log levels, short messages, record IDs, and class/method references for enhanced monitoring and troubleshooting.
+	 *
+	 * A request with a Fingerprint is grouped with every other entry that has the same key: one full row, then a
+	 * count for each day. A request with a blank Fingerprint is saved as its own row.
 	 *
 	 * @param dtoRequests The list of log requests, each specifying the level, message, and optional details.
 	 *
@@ -69,11 +72,17 @@ global inherited sharing class FLOW_WriteLog
 			LOG_Engine.pushOperationContext(LOG_Engine.OperationType.FLOW, new Map<String, String> {LOG_Engine.CONTEXT_SOURCE => LOG_Engine.FLOW_SOURCE_MARKER});
 			try
 			{
-				LOG_Builder.build(dtoRequest.logLevel, '[Flow] ' + dtoRequest.message)
+				LOG_Builder.LogEntry entry = LOG_Builder.build(dtoRequest.logLevel, '[Flow] ' + dtoRequest.message)
 						.at(classMethod)
 						.forRecord(UTIL_SObject.validateId(dtoRequest.recordId))
-						.withSummary(dtoRequest.shortMessage)
-						.emit();
+						.withSummary(dtoRequest.shortMessage);
+
+				if(String.isNotBlank(dtoRequest.fingerprint))
+				{
+					entry.withFingerprint(dtoRequest.fingerprint);
+				}
+
+				entry.emit();
 			}
 			finally
 			{
@@ -168,5 +177,39 @@ global inherited sharing class FLOW_WriteLog
 				required=false
 		)
 		global String correlationId;
+
+		/**
+		 * @description An optional key that turns on flood control for this entry. Flood control stops one problem
+		 * from filling the log. The first entry with a key is saved in full. Each repeat with the same key only adds one
+		 * to a count for the day. Leave it blank to save every entry as its own row.
+		 *
+		 * Use a key that names the kind of problem and never changes, such as 'order-sync-failed'. Never put a record
+		 * Id or a time in the key. If you do, every entry is saved in full and also gets its own count row, so the log
+		 * grows faster, not slower.
+		 *
+		 * The key goes to `LOG_Builder.LogEntry.withFingerprint`, so it follows the same rules as a key set from Apex.
+		 * Spaces at the start and end are removed. A key longer than 200 characters, or one that starts with
+		 * 'bypass:', is saved as its hash (a fixed-length code worked out from the key), and the entry's context keeps
+		 * the key as given.
+		 *
+		 * @since 1.13
+		 *
+		 * @example
+		 * ```apex
+		 * FLOW_WriteLog.DTO_Request dtoRequest = new FLOW_WriteLog.DTO_Request();
+		 * dtoRequest.logLevel = 'ERROR';
+		 * dtoRequest.message = 'Order sync failed';
+		 * dtoRequest.fingerprint = 'order-sync-failed';
+		 * FLOW_WriteLog.writeLog(new List<FLOW_WriteLog.DTO_Request> {dtoRequest});
+		 * ```
+		 */
+		@SuppressWarnings('LongLine')
+		@InvocableVariable
+		(
+				label='Fingerprint'
+				description='Optional. Groups entries about the same problem: the first is saved in full, and each repeat only adds one to a count for the day. Use a fixed name for the kind of problem, such as order-sync-failed. Do not put a record Id or a time in it. If you do, every entry is saved in full and also gets its own count row.'
+				required=false
+		)
+		global String fingerprint;
 	}
 }

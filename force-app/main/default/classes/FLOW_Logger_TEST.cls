@@ -9,7 +9,7 @@
  *
  * @group Logging
  *
- * @date December 2025, October 2026
+ * @date December 2025, November 2026
  */
 @IsTest(seeAllData=false isParallel=true)
 @SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs')
@@ -19,6 +19,23 @@ private class FLOW_Logger_TEST
 	 * @description The step the Log Flow Event action files an entry under when the Flow Step input is left blank.
 	 */
 	private static final String DEFAULT_FLOW_STEP = 'action';
+
+	/**
+	 * @description Length of the random fingerprint keys the tests use. It is well under the length at which a key is
+	 * saved as its hash, so these keys are saved as given.
+	 */
+	private static final Integer FINGERPRINT_KEY_LENGTH = 20;
+
+	/**
+	 * @description Length of the random correlation ids the tests set on a request.
+	 */
+	private static final Integer CORRELATION_ID_LENGTH = 20;
+
+	/**
+	 * @description Number of requests a test hands the Log Flow Event action in one call, as a record-triggered Flow
+	 * does when many records are saved at once.
+	 */
+	private static final Integer BULK_REQUEST_COUNT = 5;
 
 	/**
 	 * @description Tests starting Flow correlation returns a correlation ID.
@@ -516,5 +533,179 @@ private class FLOW_Logger_TEST
 				.findByMethod(LOG_Engine.FLOW_SOURCE_PREFIX + flowName + LOG_Engine.SOURCE_PREFIX_DELIMITER + DEFAULT_FLOW_STEP);
 		Assert.isNotNull(namedDefaultStepRow, 'A logged message given only the Flow name is at the Flow\'s default step');
 		Assert.areEqual(flowName, namedDefaultStepRow.Source__c, 'A logged message given only the Flow name names the Flow');
+	}
+
+	/**
+	 * @description A Log Flow Event request with a fingerprint is saved as one full row for the key and one count row
+	 * for the day. The count starts at one, and the full row keeps the message, the Flow origin, the level, the
+	 * record, the correlation id and the Flow name, and its location is the Flow name and the step.
+	 */
+	@IsTest
+	private static void shouldStoreADetailRowAndACountForAFingerprintedEntry()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		TST_Factory.setupLoggerForTest();
+		String flowStep = UTIL_Random.randomName();
+		String fingerprint = UTIL_Random.randomAlphanumeric(FINGERPRINT_KEY_LENGTH);
+		FLOW_LoggerLog.DTO_Request input = newRequest(flowStep, fingerprint);
+		input.flowName = UTIL_Random.randomName();
+		input.recordId = UTIL_Random.randomId(Foobar__c.SObjectType);
+		input.correlationId = UTIL_Random.randomAlphanumeric(CORRELATION_ID_LENGTH);
+
+		Test.startTest();
+		FLOW_LoggerLog.execute(new List<FLOW_LoggerLog.DTO_Request> {input});
+		Test.stopTest();
+
+		List<LogEntry__c> detailRows = findDetailRows(fingerprint);
+		Assert.areEqual(1, detailRows.size(), 'Expected one full row for the fingerprint');
+		LogEntry__c detailRow = detailRows.iterator().next();
+		Assert.areEqual(input.logLevel, detailRow.LogLevel__c, 'Expected the full row to keep the level the Flow passed');
+		Assert.areEqual(input.recordId, detailRow.RecordId__c, 'Expected the full row to keep the record the Flow passed');
+		Assert.areEqual(input.correlationId, detailRow.CorrelationId__c, 'Expected the full row to keep the correlation id the Flow passed');
+		Assert.areEqual(input.flowName, detailRow.Source__c, 'Expected the full row to name the Flow as its source');
+		Assert.areEqual('[Flow] ' + input.message, detailRow.Message__c, 'Expected the full row to keep the message with its Flow prefix');
+		Assert.areEqual(
+				LOG_Engine.FLOW_SOURCE_PREFIX + input.flowName + LOG_Engine.SOURCE_PREFIX_DELIMITER + flowStep,
+				detailRow.ClassMethod__c,
+				'Expected the full row to keep the Flow name and the step the Flow passed'
+		);
+		Assert.areEqual(LOG_Engine.Origin.FLOW.name(), detailRow.Origin__c, 'Expected the full row to be marked as written by a Flow');
+
+		List<LogEntry__c> rollupRows = findRollupRows(fingerprint);
+		Assert.areEqual(1, rollupRows.size(), 'Expected one count row for the day');
+		Assert.areEqual(1, rollupRows.iterator().next().OccurrenceCount__c?.intValue(), 'Expected the first entry to count once');
+	}
+
+	/**
+	 * @description Many Log Flow Event requests in one call with the same fingerprint, each for a different record, are
+	 * saved as one full row and one count row whose count is the number of requests. No plain row is saved for any of
+	 * them.
+	 */
+	@IsTest
+	private static void shouldStoreOneDetailRowForManyRequestsWithOneFingerprint()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		TST_Factory.setupLoggerForTest();
+		String flowStep = UTIL_Random.randomName();
+		String fingerprint = UTIL_Random.randomAlphanumeric(FINGERPRINT_KEY_LENGTH);
+		List<FLOW_LoggerLog.DTO_Request> inputs = new List<FLOW_LoggerLog.DTO_Request>();
+		for(Integer i = 0; i < BULK_REQUEST_COUNT; i++)
+		{
+			FLOW_LoggerLog.DTO_Request input = newRequest(flowStep, fingerprint);
+			input.recordId = UTIL_Random.randomId(Foobar__c.SObjectType);
+			inputs.add(input);
+		}
+
+		Test.startTest();
+		FLOW_LoggerLog.execute(inputs);
+		Test.stopTest();
+
+		Assert.areEqual(1, findDetailRows(fingerprint).size(), 'Expected one full row for all the requests with the same fingerprint');
+		List<LogEntry__c> rollupRows = findRollupRows(fingerprint);
+		Assert.areEqual(1, rollupRows.size(), 'Expected one count row for the day');
+		Assert.areEqual(BULK_REQUEST_COUNT, rollupRows.iterator().next().OccurrenceCount__c?.intValue(), 'Expected the count to equal the number of requests');
+		for(LogEntry__c row : new SEL_LogEntry().findAllByMethod(LOG_Engine.FLOW_SOURCE_PREFIX + flowStep))
+		{
+			Assert.isNotNull(row.Fingerprint__c, 'Expected no plain row for a request with a fingerprint, got ' + row);
+		}
+	}
+
+	/**
+	 * @description A Log Flow Event request with a blank fingerprint is saved exactly as a request without one. Both are
+	 * plain rows with no fingerprint, and both keep the level, the message, the record, the Flow origin and the step
+	 * as their source.
+	 */
+	@IsTest
+	private static void shouldStoreAPlainRowWhenTheFingerprintIsBlank()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		TST_Factory.setupLoggerForTest();
+		String flowStep = UTIL_Random.randomName();
+		FLOW_LoggerLog.DTO_Request blankInput = newRequest(flowStep, UTIL_String.SPACE);
+		blankInput.recordId = UTIL_Random.randomId(Foobar__c.SObjectType);
+		FLOW_LoggerLog.DTO_Request inputWithoutFingerprint = newRequest(flowStep, null);
+		inputWithoutFingerprint.message = blankInput.message;
+		inputWithoutFingerprint.recordId = blankInput.recordId;
+
+		Test.startTest();
+		FLOW_LoggerLog.execute(new List<FLOW_LoggerLog.DTO_Request> {blankInput, inputWithoutFingerprint});
+		Test.stopTest();
+
+		List<LogEntry__c> rows = new SEL_LogEntry().findAllByMethod(LOG_Engine.FLOW_SOURCE_PREFIX + flowStep);
+		Assert.areEqual(2, rows.size(), 'Expected one plain row for each request');
+		for(LogEntry__c row : rows)
+		{
+			Assert.isNull(row.Fingerprint__c, 'Expected no fingerprint on a plain row, got ' + row);
+			Assert.areEqual(LoggingLevel.ERROR.name(), row.LogLevel__c, 'Expected the level the Flow passed');
+			Assert.areEqual('[Flow] ' + blankInput.message, row.Message__c, 'Expected the message with its Flow prefix');
+			Assert.areEqual(blankInput.recordId, row.RecordId__c, 'Expected the record the Flow passed');
+			Assert.areEqual(LOG_Engine.Origin.FLOW.name(), row.Origin__c, 'Expected the row to be marked as written by a Flow');
+			Assert.areEqual(flowStep, row.Source__c, 'Expected the row to name its step as the source');
+		}
+	}
+
+	/**
+	 * @description A Log Flow Event fingerprint that starts with the prefix the framework keeps for itself is saved as
+	 * its hash, as it is for Apex, and the entry's context keeps the key as the Flow gave it.
+	 */
+	@IsTest
+	private static void shouldHashAReservedFingerprintAndKeepTheKey()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		TST_Factory.setupLoggerForTest();
+		String fingerprint = LOG_Builder.RESERVED_FINGERPRINT_PREFIX + UTIL_Random.randomAlphanumeric(FINGERPRINT_KEY_LENGTH);
+
+		Test.startTest();
+		FLOW_LoggerLog.execute(new List<FLOW_LoggerLog.DTO_Request> {newRequest(UTIL_Random.randomName(), fingerprint)});
+		Test.stopTest();
+
+		Assert.isTrue(findDetailRows(fingerprint).isEmpty(), 'Expected the key not to be saved as given');
+		List<LogEntry__c> detailRows = findDetailRows(UTIL_Crypto.generateSHA256Hash(fingerprint));
+		Assert.areEqual(1, detailRows.size(), 'Expected one full row saved under the hash of the key');
+		Map<String, Object> context = SEL_LogEntry.parseContextDataForTest(detailRows.iterator().next());
+		Assert.areEqual(fingerprint, context?.get(LOG_Engine.CONTEXT_FINGERPRINT_SOURCE), 'Expected the context to keep the key as given');
+	}
+
+	/**
+	 * @description Builds an error request for the Log Flow Event action at the given step, with a random message and
+	 * the given fingerprint.
+	 *
+	 * @param flowStep The step the entry is filed under.
+	 * @param fingerprint The fingerprint key, which may be blank or null.
+	 *
+	 * @return The request.
+	 */
+	private static FLOW_LoggerLog.DTO_Request newRequest(String flowStep, String fingerprint)
+	{
+		FLOW_LoggerLog.DTO_Request input = new FLOW_LoggerLog.DTO_Request();
+		input.message = UTIL_Random.randomDescription();
+		input.logLevel = LoggingLevel.ERROR.name();
+		input.flowStep = flowStep;
+		input.fingerprint = fingerprint;
+		return input;
+	}
+
+	/**
+	 * @description Finds the full rows saved for a fingerprint key.
+	 *
+	 * @param fingerprint The key as it is saved, without the prefix of a full row.
+	 *
+	 * @return The full rows saved for the key.
+	 */
+	private static List<LogEntry__c> findDetailRows(String fingerprint)
+	{
+		return new SEL_LogEntry().findByField(LogEntry__c.Fingerprint__c, TRG_PersistLogEntry.buildDetailKey(fingerprint));
+	}
+
+	/**
+	 * @description Finds the daily count rows saved for a fingerprint key.
+	 *
+	 * @param fingerprint The key as it is saved, without the prefix of a count row.
+	 *
+	 * @return The count rows saved for the key.
+	 */
+	private static List<LogEntry__c> findRollupRows(String fingerprint)
+	{
+		return new SEL_LogEntry().query.condition(LogEntry__c.Fingerprint__c).startsWith(TRG_PersistLogEntry.PREFIX_ROLLUP + fingerprint + UTIL_String.COLON).toList();
 	}
 }
