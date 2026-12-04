@@ -17,7 +17,7 @@
 
 /**
  * @description Test the behaviour of the base object
- * adapted from:[apex-trigger-actions-framework](https://github.com/mitchspano/apex-trigger-actions-framework/blob/master/README.md#metadata-driven-trigger-actions)
+ * adapted from:[apex-trigger-actions-framework](https://github.com/mitchspano/trigger-actions-framework/blob/main/README.md#metadata-driven-trigger-actions)
  *
  * @see TRG_Base
  *
@@ -25,7 +25,7 @@
  *
  * @group Triggers
  *
- * @date February 2026, October 2026
+ * @date February 2026, November 2026
  */
 @SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs,PMD.CognitiveComplexity,PMD.CyclomaticComplexity')
 @IsTest(seeAllData=false isParallel=true)
@@ -49,6 +49,11 @@ private class TRG_Base_TEST
 	 * @description A trigger action class name that no trigger action record uses.
 	 */
 	private static final String UNREGISTERED_ACTION_CLASS_NAME = 'TRG_NoSuchActionAnywhere';
+
+	/**
+	 * @description A name that is not one of the bypass actions BYPASS, CLEAR or CLEAR_ALL.
+	 */
+	private static final String UNKNOWN_BYPASS_ACTION_NAME = 'PAUSE';
 
 	/**
 	 * @description Tests that before execution of trigger works as expected
@@ -658,6 +663,44 @@ private class TRG_Base_TEST
 		catch(Exception error)
 		{
 			Assert.areEqual(TRG_Base.ERROR_INVALID_BYPASS_TYPE, error.getMessage(), 'Should have user-friendly error message');
+		}
+	}
+
+	/**
+	 * @description Tests that resolveBypassAction turns the name of each bypass action into that action. Every value
+	 * of the BypassAction list is passed by its name and must come back as the same value.
+	 *
+	 * @see TRG_Base.resolveBypassAction
+	 */
+	@IsTest
+	private static void shouldResolveEveryBypassActionName()
+	{
+		for(TRG_Base.BypassAction expectedAction : TRG_Base.BypassAction.values())
+		{
+			TRG_Base.BypassAction resolvedAction = TRG_Base.resolveBypassAction(expectedAction.name());
+
+			Assert.areEqual(expectedAction, resolvedAction, 'Expected the name ' + expectedAction.name() + ' to resolve to its bypass action, got ' + resolvedAction);
+		}
+	}
+
+	/**
+	 * @description Tests that resolveBypassAction refuses a name that is not a bypass action. The error must carry the
+	 * message that lists the valid action names.
+	 *
+	 * @see TRG_Base.resolveBypassAction
+	 */
+	@IsTest
+	private static void shouldThrowWhenTheBypassActionNameIsNotValid()
+	{
+		try
+		{
+			TRG_Base.resolveBypassAction(UNKNOWN_BYPASS_ACTION_NAME);
+			Assert.fail('Expected an exception for the bypass action name ' + UNKNOWN_BYPASS_ACTION_NAME);
+		}
+		catch(Exception error)
+		{
+			Assert.isInstanceOfType(error, NoSuchElementException.class, 'Expected a NoSuchElementException, got ' + error.getTypeName());
+			Assert.areEqual(TRG_Base.ERROR_INVALID_BYPASS_ACTION, error.getMessage(), 'Expected the message that lists the valid bypass actions, got ' + error.getMessage());
 		}
 	}
 
