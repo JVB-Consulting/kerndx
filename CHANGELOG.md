@@ -13,6 +13,116 @@ All notable changes to KernDX are recorded here. The format is based on [Keep a 
 
 ---
 
+## [1.13.0-3] — 2026-12-04
+
+**Subscriber package version id:** `04tfj000000pXTNAA2`
+
+1.13 stops KernDX from sending or running a value a masking rule has hidden, and in most cases keeps the real value
+encrypted so a retry still works. It also shows a user of the ready-made components only what they may read and run,
+keeps a save's access level fixed while the save runs, and masks records when a trigger is bypassed.
+
+Most of 1.13 needs nothing from you. Check these seven before you install:
+
+- **Outbound API calls waiting at Queued or Retry:** abort any whose request parameters hold a rule's replacement
+  text, such as `[CARD_REDACTED]`, and send it again from the real data. Such a call is still sent with that text.
+- **South African identity numbers in your data:** add your own `Regex` rule that hides them. The card rule now leaves
+  alone those that start with 0 to 3, so they are saved readable.
+- **An org-wide address passed to Send Email:** check that it exists, is verified and may be used by the users who run
+  the flow. Otherwise nothing is sent.
+- **Your own `IF_Search` class behind `searchLookup`:** add it to the profile or a permission set of every user who
+  searches with it. Other users get an error.
+- **A data load or job that used a trigger bypass to save values unmasked:** use one of masking's own switches.
+  Records are now masked under a bypass.
+- **`setAccessLevel` called inside a save hook:** move the call to before the save. It now throws.
+- **A sensitive value in an identifier field of an API call, an API issue or a chain run:** add a masking target
+  that names the field. A target that covers every field no longer masks these five fields.
+
+The box at the top of the
+[1.13 release note](https://github.com/JVB-Consulting/kerndx/blob/main/release-notes/Release%20Notes%20-%20Kern%201.13.md#the-headlines)
+has the detail of each, and what to check after the upgrade.
+
+### Added
+
+- **A hidden value is kept encrypted, so a retry still works.** When a masking rule hides a value in an outbound call's
+  parameters or a chain run's context, KernDX keeps the real value encrypted on the same record for 14 days, and a
+  queued call, a Retry or the next step uses it. Three hidden fields hold it: Hidden Request Parameters on API Call
+  and API Issue, and Hidden Context Data on Async Chain Execution. The feature flag `KeepHiddenValuesForReuse_Enabled`
+  switches it off.
+- **A Flow can use flood control.** The Flow log actions `kern.FLOW_WriteLog` and `kern.FLOW_LoggerLog` have an
+  optional Fingerprint input that groups repeats of one problem into one saved entry and a daily count.
+- **A save by the test data builders outside a test is recorded in the bypass audit.** `kern.TST_Builder` and the
+  `kern.TST_Factory` methods that save users and permission set assignments write one `system-mode:` entry for each
+  object. Inside a test nothing changes.
+- **A Reusable Data Protection field on API calls, API issues and async chain runs.** It shows when a masking rule hid
+  a value KernDX would need again. Add it to your page layouts; an upgrade does not change them.
+
+### Changed
+
+- **KernDX no longer sends or runs a rule's replacement text in place of the value the rule hid.** A queued, batched
+  or retried outbound call is not sent, an inbound replay or repeat is refused, and a chain run fails before its next
+  step, each saying why. Five identifier fields are no longer masked by a target that covers every field.
+- **Records are masked when a trigger is bypassed.** A bypass still skips the trigger's actions; to save values
+  unmasked, use one of masking's own switches.
+- **The ready-made components show a user only what they may read and run.** `createForm` and the components that read
+  field details leave out every object and field the user cannot read, and `searchLookup` runs your `IF_Search` class
+  only for a user who has that class through their profile, a permission set or group, or Author Apex. Add each search
+  class of yours to the users who search with it.
+- **The access level of a save cannot be changed while the save runs.** `kern.DML_Transaction.setAccessLevel` now
+  throws `kern.UTIL_Exceptions.IllegalStateException` when it is called from a save hook or from a method a hook calls.
+  Set the level before `commitWork`.
+- **A Retry Selected job passes the requests it did not reach on to a new job,** so the job in `jobId` is only the
+  first one. The warning `N API issue(s) deferred: callout budget exhausted` now reads `N API issue(s) continue in a
+  new job: this job can make no more callouts`.
+- **A switched-off inbound API now refuses a repeated request and a mocked request,** with HTTP 400 and the switch's
+  error. A refused repeat writes no issue and is marked as a repeat (`IsIdempotencyHit__c`).
+- **The server limits one send of the component logger** to 100 saved entries, and reads nothing from a send longer
+  than 500,000 characters. One warning entry says what happened.
+- **In a test, a mocked query given an empty list now returns no record and counts 0,** as the real query does
+  (`isIn()` or `includes()` with no value). The Selectors guide lists more of the conditions a mock does not check.
+
+### Fixed
+
+- **The Send Email Flow action sends from the org-wide address you give it,** not from the running user's own
+  address. An address your org does not have or has not verified is now refused, and nothing is sent. Salesforce
+  decides whether the running user may use the address. Sender Org Wide Email Address may now be left empty to send
+  from the running user ([kerndx#84](https://github.com/JVB-Consulting/kerndx/issues/84)).
+- **A queued job of outbound calls fits the save limit.** The Invoke Callout Asynchronously flow action and Retry
+  Selected send at most 22 calls in one job, so KernDX's own saves stay under the limit of 150 save statements. A
+  larger `BatchSize__c` is lowered to 22.
+- **A formula that gives no answer no longer fails the save.** A trigger action's entry formula or a validation rule
+  that gives no answer (null) on a blank field counts as not true, and `kern.UTIL_FormulaFilter.filter()` leaves such a
+  record out instead of throwing. The Triggers guide now says that an action whose entry formula matches no record is
+  still called, with empty lists.
+- **Retry Selected no longer fails on many inbound issues.** A Retry Selected job stops before it runs out of its
+  limits, and the rest continues in a new job ([kerndx#39](https://github.com/JVB-Consulting/kerndx/issues/39)).
+- **The card rule no longer takes a 13-digit number that starts with 0, 1, 2 or 3 for a card number,** such as a time in
+  milliseconds, which it used to hide at random. A South African identity number that starts with 0 to 3 is no longer
+  hidden either: add your own rule for those.
+- **A long JSON body that holds a very large number is masked.** A JSON-key rule no longer fails on a value with more
+  than 500 opening brackets that holds a number outside the range Apex can hold. The Data Masking guide now says what
+  a JSON-key rule does not read.
+- **A `createForm` that uses a field set on a record page shows its fields.** Until now it kept loading.
+- **The Scheduled Job editor opens quickly in an org with many Apex classes.** It no longer loads every class, a class
+  that does not compile no longer empties the Class Name suggestions, and the field says why it refuses a name.
+- **The package's masking tests pass in an org that changed a shipped masking rule.** They now check copies of the
+  shipped rules that they build themselves.
+
+Backward-compatible: no global Apex member is removed or changed in signature. Added: the `fingerprint` input on
+`kern.FLOW_WriteLog.DTO_Request` and `kern.FLOW_LoggerLog.DTO_Request`.
+
+No released label has new wording. New labels carry the new messages. An upgrade does not add the new fields, Reusable
+Data Protection and the hidden value fields, to your own permission sets, or to any profile other than System
+Administrator (an install for administrators gives that profile access). For every other user, only the Kern permission
+sets named in the release note grant them.
+
+**Known issue.** The shipped card rule and secret-key rule do not read an API call's web address, so a card number or a
+secret in it is stored readable. Keep secrets in a Named Credential or an External Credential, and keep card numbers out
+of the web address and the query parameters.
+
+For the full tour and every upgrade note, see [Kern 1.13 Release Notes](https://github.com/JVB-Consulting/kerndx/blob/main/release-notes/Release%20Notes%20-%20Kern%201.13.md).
+
+---
+
 ## [1.12.0-3] — 2026-11-17
 
 **Subscriber package version id:** `04tfj000000lFlBAAU`
@@ -722,3 +832,4 @@ Initial publicly-tagged release. Every framework module, every Strategic Guide, 
 [1.12.0-1]: https://github.com/JVB-Consulting/kerndx/tree/v1.12.0-1
 [1.12.0-2]: https://github.com/JVB-Consulting/kerndx/tree/v1.12.0-2
 [1.12.0-3]: https://github.com/JVB-Consulting/kerndx/tree/v1.12.0-3
+[1.13.0-3]: https://github.com/JVB-Consulting/kerndx/tree/v1.13.0-3

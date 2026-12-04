@@ -5,7 +5,7 @@ pageClass: reference
 description: "Base class for all outbound web service calls. Extends API_Base to provide functionality for making HTTP callouts, handling responses, managing retries, and token replacements."
 author: "Jason Van Beukering"
 group: "Web Services"
-date: "February 2026, November 2026"
+date: "February 2026, December 2026"
 since: "1.0"
 category: apex
 ---
@@ -66,7 +66,7 @@ public with sharing class API_SendEmail extends API_Outbound
 | global virtual [Integer](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_integer.htm) [getTimeout](#gettimeout)() | Retrieves the HTTP Service Timeout. |
 | global virtual [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) [getWebServiceEndPoint](#getwebserviceendpoint)() | Constructs and returns the full URL endpoint for the web service, resolving Named Credentials and appending the API path. |
 | global virtual [Boolean](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_boolean.htm) [hasArrayResponse](#hasarrayresponse)() | Checks if the JSON response is in the form of an array without a key. |
-| global override [Boolean](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_boolean.htm) [isDisabled](#isdisabled)() | Checks whether the API has been disabled for the current user by verifying custom settings or feature switches. |
+| global override [Boolean](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_boolean.htm) [isDisabled](#isdisabled)() | Checks whether outbound APIs are switched off for the current user: the DisableAllAPIs feature flag, or the DisableAllOutboundAPIs flag. |
 | global override virtual void [onCommitWorkStarting](#oncommitworkstarting)() | Performs actions before the framework saves the call's changes to the database. |
 | global virtual void [parseResponse](#parseresponse)() | Called if request is successful; override to consume response. |
 | global virtual void [prepareRequest](#preparerequest)() | Prepares the outbound request by querying Salesforce data and populating the request DTO. |
@@ -569,18 +569,13 @@ global override Boolean hasArrayResponse()
 global override Boolean isDisabled()
 ```
 
-Checks whether the API has been disabled for the current user by verifying custom settings or feature switches.
+Checks whether outbound APIs are switched off for the current user: the `DisableAllAPIs` feature flag,
+or the `DisableAllOutboundAPIs` flag.
+A service that extends `API_Inbound` or `API_Outbound` cannot override this method. To switch one service off,
+untick `IsActive__c` on its `ApiSetting__mdt` record, or set a `RequiredFeatureFlag__c` or `BypassFeatureFlag__c`
+on that record.
 
-**Returns** [Boolean](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_boolean.htm) — True if the API is disabled, false otherwise.
-
-**Example**
-
-```apex
-global override Boolean isDisabled()
-{
-    return super.isDisabled() || customDisableCheck();
-}
-```
+**Returns** [Boolean](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_boolean.htm) — True if the API is switched off, false otherwise.
 
 </div>
 

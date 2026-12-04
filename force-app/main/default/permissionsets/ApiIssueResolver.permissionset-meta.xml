@@ -124,6 +124,11 @@
     </fieldPermissions>
     <fieldPermissions>
         <editable>false</editable>
+        <field>ApiCall__c.ReusableDataProtection__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
+        <editable>false</editable>
         <field>ApiCall__c.ServiceName__c</field>
         <readable>true</readable>
     </fieldPermissions>
@@ -220,6 +225,11 @@
     <fieldPermissions>
         <editable>false</editable>
         <field>ApiIssue__c.ResolvedDate__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
+        <editable>false</editable>
+        <field>ApiIssue__c.ReusableDataProtection__c</field>
         <readable>true</readable>
     </fieldPermissions>
     <fieldPermissions>

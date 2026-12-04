@@ -10,7 +10,7 @@
  *
  * @group Utilities
  *
- * @date February 2026, October 2026
+ * @date February 2026, November 2026
  */
 public inherited sharing class UTIL_Crypto
 {
@@ -104,6 +104,23 @@ public inherited sharing class UTIL_Crypto
 	public static String generateSHA256Hash(String input)
 	{
 		return computeDigest(input, HASH_SHA256, false);
+	}
+
+	/**
+	 * @description Produces a lowercase hex HMAC-SHA256 hash of the text, made with the key, so only someone who has the key can make the same hash.
+	 *
+	 * @param key The secret key the hash is made with.
+	 * @param input The value to hash.
+	 *
+	 * @return Hex string or null when input is blank.
+	 */
+	public static String generateKeyedSHA256Hash(Blob key, String input)
+	{
+		if(String.isBlank(input))
+		{
+			return null;
+		}
+		return EncodingUtil.convertToHex(Crypto.generateMac(MAC_SHA256, Blob.valueOf(input), key));
 	}
 
 	/**

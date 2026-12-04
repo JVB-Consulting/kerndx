@@ -34,6 +34,10 @@
                 <behavior>Readonly</behavior>
                 <field>AllowRestart__c</field>
             </layoutItems>
+            <layoutItems>
+                <behavior>Readonly</behavior>
+                <field>ReusableDataProtection__c</field>
+            </layoutItems>
         </layoutColumns>
         <layoutColumns>
             <layoutItems>

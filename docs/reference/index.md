@@ -26,12 +26,12 @@
 
 ## Overview
 
-This reference contains **278 documented items** across the following categories:
+This reference contains **279 documented items** across the following categories:
 
 | Category | Items | Description | Browse |
 |----------|-------|-------------|--------|
 | **Apex Classes** | 251 | Core Apex classes, utilities, and services | [Browse All](apex/index.md) |
-| **Custom Objects** | 11 | Custom SObjects in the package | [Browse All](objects/index.md) |
+| **Custom Objects** | 12 | Custom SObjects in the package | [Browse All](objects/index.md) |
 | **Custom Metadata Types** | 15 | Configuration and settings metadata | [Browse All](metadata/index.md) |
 | **Platform Events** | 1 | Asynchronous event definitions | [Browse All](events/index.md) |
 
@@ -169,7 +169,7 @@ REST integration framework with automatic retry, circuit breaking, and queue-bas
 | [FLOW_CallApi.DTO_Request](apex/FLOW_CallApi.DTO_Request.md) | Data Transfer Object representing the web service call request. |
 | [FLOW_CallApi.DTO_Response](apex/FLOW_CallApi.DTO_Response.md) | Data Transfer Object representing the web service response or errors. |
 | [FLOW_CallApiAsync](apex/FLOW_CallApiAsync.md) | Asynchronously invokes web service calls, allowing large or delayed API callouts to be processed outside of immediate... |
-| [FLOW_RetryApiIssues](apex/FLOW_RetryApiIssues.md) | Runs the failed calls of the API issues you select again, in one background job: from the Retry Selected action on th... |
+| [FLOW_RetryApiIssues](apex/FLOW_RetryApiIssues.md) | Runs the failed calls of the API issues you select again, in background jobs: from the Retry Selected action on the A... |
 | [FLOW_RetryApiIssues.DTO_Request](apex/FLOW_RetryApiIssues.DTO_Request.md) | What the action is asked: the API issues to run again. |
 | [FLOW_RetryApiIssues.DTO_Response](apex/FLOW_RetryApiIssues.DTO_Response.md) | What the action answers: the job, the count and a message for the person who asked. |
 | [REST_Echo](apex/REST_Echo.md) | REST Endpoint wrapper class for the inbound echo test service. |
@@ -441,6 +441,7 @@ Test data factories, mock builders, and test helpers. Use `TST_Builder` for reco
 | [ApiRuntimeSwitch__c](objects/ApiRuntimeSwitch__c.md) | Hierarchical custom setting that provides runtime API kill switches at the org, profile, or user level. |
 | [AsyncChainExecution__c](objects/AsyncChainExecution__c.md) | Tracks async chain executions including state, step definitions, shared context, and progress. |
 | [AsyncChainRuntimeSwitch__c](objects/AsyncChainRuntimeSwitch__c.md) | Hierarchical custom setting that controls whether async chain processing runs, at the org, profile, or user level. |
+| [EncryptionKey__c](objects/EncryptionKey__c.md) | Holds the key the framework uses to encrypt the hidden values it keeps on API calls, API issues and chain runs. |
 | [Foobar__c](objects/Foobar__c.md) | Test object for managed package unit tests. |
 | [LogEntry__c](objects/LogEntry__c.md) | Persistent log entries captured by the Kern logging framework. |
 | [LoginFrequency__c](objects/LoginFrequency__c.md) | Tracks monthly login activity per user, including total login count and number of unique days logged in. |

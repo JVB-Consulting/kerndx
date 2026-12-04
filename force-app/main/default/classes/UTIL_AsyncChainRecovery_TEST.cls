@@ -15,7 +15,7 @@
  *
  * @group Async
  *
- * @date July 2026, November 2026
+ * @date July 2026, December 2026
  */
 @IsTest(seeAllData=false isParallel=false)
 @SuppressWarnings('PMD.CyclomaticComplexity,PMD.NcssTypeCount')
@@ -161,11 +161,11 @@ private class UTIL_AsyncChainRecovery_TEST
 
 	/**
 	 * @description Number of queries the sweep is left to start with, so that exactly one candidate can be handled:
-	 * 1. The selector's own read uses one. That leaves the four queries kept free for each candidate, so the
+	 * 1. The selector's own read uses one. That leaves the six queries kept free for each candidate, so the
 	 *    first candidate's decision steps run, and reading it again to mark it uses another.
-	 * 2. With three left, the check refuses the second candidate, and the sweep stops.
+	 * 2. With five left, the check refuses the second candidate, and the sweep stops.
 	 */
-	private static final Integer QUERY_BUDGET_FOR_ONE_SWEPT_CANDIDATE = 5;
+	private static final Integer QUERY_BUDGET_FOR_ONE_SWEPT_CANDIDATE = 7;
 
 	/**
 	 * @description Seed count for the test of a sweep that runs short of queries: one candidate handled normally, and
@@ -174,29 +174,55 @@ private class UTIL_AsyncChainRecovery_TEST
 	private static final Integer SHORT_QUERY_BUDGET_SEED_COUNT = 4;
 
 	/**
-	 * @description Number of queries still free when the sweep's check stops it: one less than the four the sweep keeps
+	 * @description Number of queries still free when the sweep's check stops it: one less than the six the sweep keeps
 	 * free for each candidate. The sweep stops instead of spending them, so the rest of the transaction keeps them.
 	 */
-	private static final Integer QUERIES_LEFT_WHEN_THE_RESERVE_STOPS_THE_SWEEP = 3;
+	private static final Integer QUERIES_LEFT_WHEN_THE_RESERVE_STOPS_THE_SWEEP = 5;
 
 	/**
-	 * @description Number of queries the sweep is left to start with, so that exactly three are left after its candidate
-	 * read. Starting a run again costs three queries: the check that its job is alive, and two fresh reads of the run.
-	 * So three would be enough for the run, but the sweep also keeps one more free, and so it must not start the run.
+	 * @description Number of queries the sweep is left to start with, so that exactly five are left after its candidate
+	 * read. The sweep keeps six free for each candidate: the five that the most costly candidate needs, and one more.
+	 * Starting this run again would cost only three, but five is below the six the sweep keeps free, so it must not
+	 * start the run.
 	 */
-	private static final Integer QUERY_BUDGET_ONE_SHORT_OF_THE_RESERVE = 4;
+	private static final Integer QUERY_BUDGET_ONE_SHORT_OF_THE_RESERVE = 6;
 
 	/**
-	 * @description Number of queries the sweep is left to start with, so that exactly four are left after its candidate
-	 * read: the three that starting a run again costs, and the one more the sweep keeps free.
+	 * @description Number of queries the sweep is left to start with, so that exactly six are left after its candidate
+	 * read: the six the sweep keeps free for each candidate.
 	 */
-	private static final Integer QUERY_BUDGET_FOR_ONE_RESTART = 5;
+	private static final Integer QUERY_BUDGET_FOR_ONE_RESTART = 7;
 
 	/**
-	 * @description Number of queries left after the sweep starts one run again with four queries free. The restart
-	 * costs three, so one is left.
+	 * @description Number of queries left after the sweep starts one run again with six queries free. The restart
+	 * costs three (the check that its job is alive, and two fresh reads of the run), so three are left.
 	 */
-	private static final Integer QUERIES_LEFT_AFTER_ONE_RESTART = 1;
+	private static final Integer QUERIES_LEFT_AFTER_ONE_RESTART = 3;
+
+	/**
+	 * @description Number of queries the sweep's read of its candidates uses, before it handles the first one.
+	 */
+	private static final Integer QUERIES_OF_THE_CANDIDATE_READ = 1;
+
+	/**
+	 * @description Number of queries the most costly candidate spends: a run whose context was kept encrypted, with an
+	 * onError handler, that the sweep ends Failed. The check that its job is alive, two fresh reads of the run, the read
+	 * of its encrypted context, and the read of the org's key. The sweep keeps this number free for each candidate, plus
+	 * one.
+	 */
+	private static final Integer QUERIES_OF_THE_COSTLIEST_CANDIDATE = 5;
+
+	/**
+	 * @description The real context of the run the most costly candidate test saves: a payment card number, as valid
+	 * JSON.
+	 */
+	private static final String REAL_CARD_CONTEXT_JSON = '{"cardNumber":4111111111111111}';
+
+	/**
+	 * @description The context field of the run the most costly candidate test saves: the real context with its card
+	 * number replaced by a mask, as the card rule leaves it.
+	 */
+	private static final String MASKED_CARD_CONTEXT_TEXT = '{"cardNumber":[CARD_REDACTED]}';
 
 	/**
 	 * @description Seed count for the tests of the operator's Clear Stalled sweep when limits run low: every seeded
@@ -206,7 +232,7 @@ private class UTIL_AsyncChainRecovery_TEST
 
 	/**
 	 * @description Number of queries the operator's Clear Stalled sweep is left to start with, so its limit check
-	 * refuses every candidate. The candidate selector's own read uses one and leaves two. That is below the five
+	 * refuses every candidate. The candidate selector's own read uses one and leaves two. That is below the seven
 	 * queries the operator sweep keeps free for each candidate. So the check stops before the first candidate, while
 	 * the one read that counts the results can still run.
 	 */
@@ -1356,14 +1382,15 @@ private class UTIL_AsyncChainRecovery_TEST
 	}
 
 	/**
-	 * @description Verifies that the sweep does not start a run again when that would spend the last query. Starting a
-	 * run again costs three queries, and exactly three are left after the candidate read. The sweep keeps one more free,
-	 * so it leaves the run untouched for a later sweep: the run keeps its status, its run key and the time of its last
-	 * change, and the three queries stay free. The run is stored before Test.startTest, and the transaction's queries
-	 * are used up after it, because startTest starts fresh governor limits.
+	 * @description Verifies that the sweep does not start a run again when one query less than it keeps free for each
+	 * candidate is left after the candidate read. It keeps six free, and five are left. So it leaves the run untouched
+	 * for a later sweep, and the five queries stay free.
+	 *
+	 * The run is stored before Test.startTest, and the transaction's queries are used up after it, because
+	 * startTest starts fresh governor limits.
 	 */
 	@IsTest
-	private static void shouldNotStartARunThatWouldSpendTheLastQuery()
+	private static void shouldNotStartARunWhenOneQueryLessThanTheReserveIsLeft()
 	{
 		System.runAs(getTestAdmin())
 		{
@@ -1378,7 +1405,7 @@ private class UTIL_AsyncChainRecovery_TEST
 			Integer queriesLeftAfterSweep = UTIL_Limits.soqlQueries().remaining();
 
 			Assert.areEqual(QUERIES_LEFT_WHEN_THE_RESERVE_STOPS_THE_SWEEP, queriesLeftAfterSweep,
-					'Expected the sweep to keep the queries a restart would spend, got ' + queriesLeftAfterSweep + ' left');
+					'Expected the sweep to stop one query short of the six it keeps free, got ' + queriesLeftAfterSweep + ' left');
 			AsyncChainExecution__c result = queryExecution(execution.Id);
 			Assert.areEqual(beforeSweep.Status__c, result.Status__c, 'Expected the run the sweep did not start to keep its status, got ' + result.Status__c);
 			Assert.areEqual(beforeSweep.RunKey__c, result.RunKey__c, 'Expected the run the sweep did not start to keep its run key, got ' + result.RunKey__c);
@@ -1390,8 +1417,8 @@ private class UTIL_AsyncChainRecovery_TEST
 
 	/**
 	 * @description Verifies that the sweep still starts a run again when exactly the queries it keeps free for a candidate
-	 * are left after the candidate read: the three the restart costs, and one more. The run goes back to Running under a
-	 * new run key, and one query is left. The counts and the run are read before Test.stopTest, because the executor
+	 * are left after the candidate read: six. The run goes back to Running under a new run key. The restart costs three,
+	 * so three queries are left. The counts and the run are read before Test.stopTest, because the executor
 	 * the restart queues runs at stopTest.
 	 */
 	@IsTest
@@ -1409,10 +1436,68 @@ private class UTIL_AsyncChainRecovery_TEST
 			Integer queriesLeftAfterSweep = UTIL_Limits.soqlQueries().remaining();
 
 			Assert.areEqual(QUERIES_LEFT_AFTER_ONE_RESTART, queriesLeftAfterSweep,
-					'Expected the restart to leave the one query the sweep keeps beyond its cost, got ' + queriesLeftAfterSweep + ' left');
+					'Expected the restart to spend three of the six free queries, got ' + queriesLeftAfterSweep + ' left');
 			AsyncChainExecution__c result = queryExecution(execution.Id);
 			Assert.areEqual(SEL_AsyncChainExecution.STATUS_RUNNING, result.Status__c, 'Expected the restarted run to be Running, got ' + result.Status__c);
 			Assert.areNotEqual(execution.RunKey__c, result.RunKey__c, 'Expected the restart to set a new run key, got the same key');
+			Test.stopTest();
+		}
+	}
+
+	/**
+	 * @description Verifies the cost of the most costly candidate the sweep can meet: a run whose context was kept
+	 * encrypted, with an onError handler, and no step left to run again, so the sweep ends it Failed. The test leaves seven
+	 * queries: one for the sweep's read of its candidates and the six the sweep keeps free for one candidate. The
+	 * candidate spends five of the six. The counts
+	 * and the run are read before Test.stopTest, because the handler the sweep queues runs at stopTest.
+	 */
+	@IsTest
+	private static void shouldSpendFiveQueriesToFailAnEncryptedRunWithAHandler()
+	{
+		System.runAs(getTestAdmin())
+		{
+			setupEnabledFeatureFlag();
+			TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+			SEL_FeatureFlag.allDeveloperNames.add(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+			TST_Factory.newFeatureFlag(SVC_EncryptedValue.FLAG_KEEP_HIDDEN_VALUES_FOR_REUSE);
+			SEL_FeatureFlag.allDeveloperNames.add(SVC_EncryptedValue.FLAG_KEEP_HIDDEN_VALUES_FOR_REUSE);
+			String objectName = UTIL_SObjectDescribe.getObjectNameFromType(AsyncChainExecution__c.SObjectType);
+			TST_Mock.of(MaskingTarget__mdt.SObjectType)
+					.withOverride(MaskingTarget__mdt.IsActive__c, true)
+					.withOverride(MaskingTarget__mdt.SObjectType__c, objectName)
+					.withOverride(MaskingTarget__mdt.Field__c, objectName + UTIL_String.DOT + UTIL_SObjectDescribe.getCachedFieldName(AsyncChainExecution__c.ContextData__c))
+					.withOverride(MaskingTarget__mdt.Rule__c, MaskingRules_TEST.buildShippedRuleCopy(SEL_MaskingRule.RULE_MASK_PAYMENT_CARD))
+					.build();
+
+			AsyncChainExecution__c owner = (AsyncChainExecution__c)TST_Builder.of(AsyncChainExecution__c.SObjectType).withoutInsertion()
+					.withOverride(AsyncChainExecution__c.ChainName__c, TEST_CHAIN_NAME)
+					.build();
+			String encryptedContext = SVC_EncryptedValue.encryptKeptValue(new SVC_EncryptedValue.KeptValue(owner, REAL_CARD_CONTEXT_JSON, MASKED_CARD_CONTEXT_TEXT, Datetime.now()),
+					SVC_EncryptedValue.readOrCreateKey());
+			AsyncChainExecution__c execution = TST_Factory.newChainExecution(SEL_AsyncChainExecution.STATUS_RUNNING, TEST_CHAIN_NAME, new Map<SObjectField, Object>
+			{
+					AsyncChainExecution__c.TotalSteps__c => 2,
+					AsyncChainExecution__c.CompletedSteps__c => 1,
+					AsyncChainExecution__c.StartedAt__c => Datetime.now(),
+					AsyncChainExecution__c.RunKey__c => UTIL_Random.randomUUID(),
+					AsyncChainExecution__c.CurrentJobId__c => UTIL_Random.randomId(AsyncApexJob.SObjectType),
+					AsyncChainExecution__c.StepLog__c => buildStepLogJsonWithErrorHandler(),
+					AsyncChainExecution__c.ContextData__c => MASKED_CARD_CONTEXT_TEXT,
+					AsyncChainExecution__c.HiddenContextData__c => encryptedContext,
+					AsyncChainExecution__c.ReusableDataProtection__c => UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED
+			});
+
+			Test.startTest();
+			consumeSoqlBudgetDownTo(QUERY_BUDGET_FOR_ONE_RESTART);
+			UTIL_AsyncChain.runWatchdogSweep(SWEEP_EVERYTHING_THRESHOLD_MINUTES, WATCHDOG_BATCH_SIZE);
+			Integer queriesSpentOnTheCandidate = QUERY_BUDGET_FOR_ONE_RESTART - QUERIES_OF_THE_CANDIDATE_READ - UTIL_Limits.soqlQueries().remaining();
+
+			Assert.areEqual(QUERIES_OF_THE_COSTLIEST_CANDIDATE, queriesSpentOnTheCandidate,
+					'Expected the candidate to spend five of the six free queries, got ' + queriesSpentOnTheCandidate);
+			AsyncChainExecution__c result = queryExecution(execution.Id);
+			Assert.areEqual(SEL_AsyncChainExecution.STATUS_FAILED, result.Status__c, 'Expected the sweep to end the run Failed, got ' + result.Status__c);
+			Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED, result.ReusableDataProtection__c,
+					'Expected the Failed run to keep its context encrypted, got ' + result.ReusableDataProtection__c);
 			Test.stopTest();
 		}
 	}

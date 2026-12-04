@@ -63,6 +63,8 @@ global SObject build()
 Executes the build operation and creates a single SObject record.
 If `withCount()` was called, this method still only returns one record.
 
+Outside a test the save is recorded in the bypass audit; see the `TST_Builder` class description.
+
 **Returns** [SObject](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_sobject.htm) — The created SObject record (inserted by default unless `withoutInsertion()` was called).
 
 **Example**
@@ -87,6 +89,8 @@ global List<SObject> buildList()
 
 Executes the build operation and creates a list of SObject records.
 The number of records is determined by the value passed to `withCount()` (defaults to 1).
+
+Outside a test the save is recorded in the bypass audit; see the `TST_Builder` class description.
 
 **Returns** [SObject](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_sobject.htm) — A list of the created SObject records (inserted by default unless `withoutInsertion()` was called).
 

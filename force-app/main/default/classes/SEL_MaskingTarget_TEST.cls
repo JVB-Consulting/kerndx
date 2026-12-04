@@ -8,10 +8,10 @@
  *
  * @group Selectors
  *
- * @date April 2026, October 2026
+ * @date April 2026, November 2026
  */
 @IsTest(seeAllData=false isParallel=true)
-@SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs')
+@SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs,PMD.CyclomaticComplexity')
 private class SEL_MaskingTarget_TEST
 {
 	/**
@@ -23,6 +23,21 @@ private class SEL_MaskingTarget_TEST
 	 * @description How many targets the package ships for the MaskJwt rule, counted over every object.
 	 */
 	private static final Integer SHIPPED_JWT_TARGET_COUNT = 2;
+
+	/**
+	 * @description The DeveloperName of the active rule that the tests build for their own targets on `ApiCall__c`.
+	 */
+	private static final String TEST_RULE_NAME = 'ApiCallTestRule';
+
+	/**
+	 * @description The DeveloperName of the test target on `ApiCall__c` that is on.
+	 */
+	private static final String ACTIVE_TARGET_NAME = 'ApiCallActiveTestTarget';
+
+	/**
+	 * @description The DeveloperName of the test target on `ApiCall__c` that is off.
+	 */
+	private static final String INACTIVE_TARGET_NAME = 'ApiCallInactiveTestTarget';
 
 	/**
 	 * @description Tests that `findActiveForSObjectType` returns the registered mocks when `TST_Mock`
@@ -124,27 +139,46 @@ private class SEL_MaskingTarget_TEST
 
 	/**
 	 * @description Tests how production finds the active targets. Clears the caches and the `TST_Mock`
-	 * registry, so the read builds `cachedTargetsByType` (one EntityDefinition SOQL) and `cachedRulesById`
-	 * on first use, then filters the type's targets to the active ones. `ApiCall__c` has shipped active
-	 * targets, so the active list and both caches are filled.
+	 * registry, so the read builds `cachedTargetsByType` and `cachedRulesById` on first use, then filters
+	 * the type's targets to the active ones.
+	 *
+	 * The test builds its own rule and two targets on `ApiCall__c`, one on and one off, and gives them to
+	 * the selector in place of the org's records. So an admin who switches the org's targets off cannot
+	 * fail it.
+	 *
+	 * Each target stores the object's durable Id (the fixed key the platform gives each object), as a
+	 * deployed target does. The selector groups the targets by object through its `EntityDefinition`
+	 * read, which the test answers.
+	 *
+	 * The active read returns only the target that is on, and the read of all targets returns both.
 	 */
 	@IsTest
-	private static void findActiveForSObjectTypeDerivesActiveFromShippedConfiguration()
+	private static void findActiveForSObjectTypeReturnsOnlyTheTargetsThatAreOn()
 	{
 		SEL_MaskingTarget.cachedTargetsByType = null;
 		SEL_MaskingTarget.cachedRulesById = null;
 		TST_Mock.clear(MaskingTarget__mdt.SObjectType);
-
-		List<MaskingTarget__mdt> results = new SEL_MaskingTarget().findActiveForSObjectType(ApiCall__c.SObjectType);
-
-		Assert.isFalse(results.isEmpty(), 'Shipped active ApiCall__c targets should be found');
-		for(MaskingTarget__mdt target : results)
+		MaskingRule__mdt rule = buildActiveTestRule();
+		String objectDurableId = mockApiCallEntityDefinition();
+		MaskingTarget__mdt activeTarget = TST_Factory.newMaskingTarget(buildApiCallTargetValues(true, rule, objectDurableId));
+		MaskingTarget__mdt inactiveTarget = TST_Factory.newMaskingTarget(buildApiCallTargetValues(false, rule, objectDurableId));
+		SEL_MaskingTarget.allRulesOverrideForTest = new Map<String, MaskingRule__mdt> {TEST_RULE_NAME => rule};
+		SEL_MaskingTarget.allTargetsOverrideForTest = new Map<String, MaskingTarget__mdt>
 		{
-			Assert.isTrue(target.IsActive__c, 'Every target found is active');
-		}
-		Assert.isNotNull(SEL_MaskingTarget.cachedTargetsByType, 'All-targets cache must populate after a non-mock lookup');
-		Assert.isNotNull(SEL_MaskingTarget.cachedRulesById, 'Rule cache must be filled when the active targets are found');
-		Assert.isFalse(SEL_MaskingTarget.cachedRulesById.isEmpty(), 'Shipped rules should populate the rule cache');
+				ACTIVE_TARGET_NAME => activeTarget,
+				INACTIVE_TARGET_NAME => inactiveTarget
+		};
+
+		List<MaskingTarget__mdt> allTargets = new SEL_MaskingTarget().findAllForSObjectType(ApiCall__c.SObjectType);
+		List<MaskingTarget__mdt> activeTargets = new SEL_MaskingTarget().findActiveForSObjectType(ApiCall__c.SObjectType);
+
+		Assert.areEqual(new List<String> {ACTIVE_TARGET_NAME}, collectSortedDeveloperNames(activeTargets), 'Expected only the test target that is on');
+		Assert.areEqual
+				(
+						new List<String> {ACTIVE_TARGET_NAME, INACTIVE_TARGET_NAME},
+						collectSortedDeveloperNames(allTargets),
+						'Expected both test targets when every target is read'
+				);
 	}
 
 	/**
@@ -423,13 +457,15 @@ private class SEL_MaskingTarget_TEST
 	}
 
 	/**
-	 * @description Tests that the package ships one active object-wide target for the MaskJwt rule on
-	 * each of the two web service log objects (the call record and the issue record), and no other.
-	 * It reads the targets the way the engine does, through the selector's own grouping by object, so
-	 * the object of each target is resolved by the selector and not read from the stored Id. It counts
-	 * the package's own targets only, so a target a subscriber added never counts. It has no guard for a
-	 * target a subscriber changed: the test checks the records as the package ships them, and an org that
-	 * changed or upgraded them may hold other values.
+	 * @description Tests that the package ships one object-wide target for the MaskJwt rule on each of
+	 * the two web service log objects (the call record and the issue record), and no other. It reads the
+	 * targets the way the engine does, through the selector's own grouping by object, so the object of
+	 * each target is resolved by the selector and not read from the stored Id. It counts the package's own
+	 * targets only, so a target an admin added never counts.
+	 *
+	 * It checks only values an admin cannot change (the rule, the object and the field), so it passes in
+	 * any org. Whether each target is on, and which caller class it applies to, an admin can change; the
+	 * build checks those values against the record files instead.
 	 */
 	@IsTest
 	private static void shouldShipAJwtTargetOnApiCallAndApiIssue()
@@ -459,9 +495,7 @@ private class SEL_MaskingTarget_TEST
 				if(isShippedJwtTarget(target, selector))
 				{
 					objectNames.add(UTIL_SObjectDescribe.getObjectNameFromType(objectType));
-					Assert.isTrue(target.IsActive__c, 'Expected the JWT target on ' + objectType + ' to ship active');
 					Assert.isTrue(String.isBlank(target.Field__c), 'Expected the JWT target on ' + objectType + ' to cover every field');
-					Assert.isTrue(String.isBlank(target.CallerClass__c), 'Expected the JWT target on ' + objectType + ' to apply to every caller');
 				}
 			}
 		}
@@ -555,32 +589,43 @@ private class SEL_MaskingTarget_TEST
 
 	/**
 	 * @description Tests that the targets cache falls back to the flat selector read when
-	 * `MaskingTarget__mdt.getAll()` fails on a duplicate name, and that the fallback records keep the
-	 * getAll() record shape: every field can be read (a raw SOQL row throws `SObjectException` when code
-	 * reads a field that was not queried) and relationship fields stay null. So
-	 * `resolveQualifiedFieldName` keeps building field keys from `Field__c` DurableIds exactly as on the
-	 * normal path. Finding the active targets through both fallback caches proves that the separate
-	 * rule cache still finds each rule.
+	 * `MaskingTarget__mdt.getAll()` fails on a duplicate name, and that the fallback copies each target
+	 * into the getAll() record shape, which carries no related rule. Finding the active targets after the
+	 * fallback proves that the separate rule cache still finds each rule.
+	 *
+	 * The test builds its own rule and two targets on `ApiCall__c`, one on and one off, and answers the
+	 * fallback query with the two targets, so an admin who switches the org's targets off cannot fail it.
+	 * The answered targets are built in memory and carry their rule as a related record; the fallback's copy
+	 * must drop it.
 	 */
 	@IsTest
 	private static void shouldFallBackToSelectorReadWhenTargetGetAllCollides()
 	{
-		// No TST_Mock.clear here: clear() installs an EMPTY QRY_Builder query mock for the type,
-		// which would hijack the very selector fallback query this test exercises.
 		SEL_MaskingTarget.simulateGetAllCollisionForTest = true;
 		SEL_MaskingTarget.cachedTargetsByType = null;
 		SEL_MaskingTarget.cachedRulesById = null;
+		MaskingRule__mdt rule = buildActiveTestRule();
+		String objectDurableId = mockApiCallEntityDefinition();
+		SEL_MaskingTarget.allRulesOverrideForTest = new Map<String, MaskingRule__mdt> {TEST_RULE_NAME => rule};
+		QRY_Builder.setMock(MaskingTarget__mdt.SObjectType, new List<MaskingTarget__mdt>
+		{
+				TST_Factory.newMaskingTarget(buildApiCallTargetValues(true, rule, objectDurableId), rule),
+				TST_Factory.newMaskingTarget(buildApiCallTargetValues(false, rule, objectDurableId), rule)
+		});
 
 		List<MaskingTarget__mdt> allTargets = new SEL_MaskingTarget().findAllForSObjectType(ApiCall__c.SObjectType);
 		List<MaskingTarget__mdt> activeTargets = new SEL_MaskingTarget().findActiveForSObjectType(ApiCall__c.SObjectType);
 
-		Assert.isFalse(allTargets.isEmpty(), 'the fallback read must still load the shipped ApiCall targets');
-		Assert.isFalse(activeTargets.isEmpty(), 'finding the active targets must still work across the two fallback caches');
+		Assert.areEqual
+				(
+						new List<String> {ACTIVE_TARGET_NAME, INACTIVE_TARGET_NAME},
+						collectSortedDeveloperNames(allTargets),
+						'Expected the fallback read to load both test targets'
+				);
+		Assert.areEqual(new List<String> {ACTIVE_TARGET_NAME}, collectSortedDeveloperNames(activeTargets), 'Expected only the test target that is on after the fallback');
 		for(MaskingTarget__mdt target : allTargets)
 		{
-			Assert.isNull(target.SObjectType__r, 'fallback targets must keep the getAll() shape (null relationships, readable fields): ' + target.DeveloperName);
-			Assert.isNull(target.Field__r, 'fallback targets must keep the getAll() shape (null relationships, readable fields): ' + target.DeveloperName);
-			Assert.isNull(target.Rule__r, 'fallback targets must find rules through the separate rule cache, never Rule__r: ' + target.DeveloperName);
+			Assert.isNull(target.Rule__r, 'Expected a fallback target with no related rule, so rules are found through the rule cache: ' + target.DeveloperName);
 		}
 	}
 
@@ -803,5 +848,79 @@ private class SEL_MaskingTarget_TEST
 			}
 		}
 		return durableId;
+	}
+
+	/**
+	 * @description Builds an active masking rule for the tests that build their own targets on `ApiCall__c`. The rule
+	 * is not saved; it has a made-up Id that the targets point at.
+	 *
+	 * @return The active test rule
+	 */
+	private static MaskingRule__mdt buildActiveTestRule()
+	{
+		return TST_Factory.newMaskingRule(new Map<SObjectField, Object>
+		{
+				MaskingRule__mdt.DeveloperName => TEST_RULE_NAME,
+				MaskingRule__mdt.IsActive__c => true
+		});
+	}
+
+	/**
+	 * @description Answers the selector's `EntityDefinition` read with one row for `ApiCall__c`, under a made-up
+	 * durable Id (the fixed key the platform gives each object). A target that stores this durable Id is then grouped
+	 * under `ApiCall__c`, as a deployed target that stores the real durable Id is.
+	 *
+	 * @return The made-up durable Id that the answer maps to `ApiCall__c`
+	 */
+	private static String mockApiCallEntityDefinition()
+	{
+		String objectDurableId = String.valueOf(UTIL_Random.randomId(EntityDefinition.SObjectType));
+		TST_Mock.of(EntityDefinition.SObjectType)
+				.withOverride(EntityDefinition.DurableId, objectDurableId)
+				.withOverride(EntityDefinition.QualifiedApiName, UTIL_SObjectDescribe.getObjectNameFromType(ApiCall__c.SObjectType))
+				.build();
+		return objectDurableId;
+	}
+
+	/**
+	 * @description Builds the field values of an object-wide test target on `ApiCall__c`. The target that is on is
+	 * named `ACTIVE_TARGET_NAME` and the target that is off `INACTIVE_TARGET_NAME`.
+	 *
+	 * @param isActive Whether the target is on
+	 * @param rule The rule the target points at
+	 * @param objectDurableId The durable Id the target stores for its object
+	 *
+	 * @return The field values, ready for `TST_Factory.newMaskingTarget`
+	 */
+	private static Map<SObjectField, Object> buildApiCallTargetValues(Boolean isActive, MaskingRule__mdt rule, String objectDurableId)
+	{
+		return new Map<SObjectField, Object>
+		{
+				MaskingTarget__mdt.DeveloperName => isActive ? ACTIVE_TARGET_NAME : INACTIVE_TARGET_NAME,
+				MaskingTarget__mdt.IsActive__c => isActive,
+				MaskingTarget__mdt.Rule__c => rule.Id,
+				MaskingTarget__mdt.SObjectType__c => objectDurableId,
+				MaskingTarget__mdt.Field__c => null,
+				MaskingTarget__mdt.CallerClass__c => null
+		};
+	}
+
+	/**
+	 * @description Lists the DeveloperNames of the given targets in alphabetical order, so a test can compare the
+	 * targets a read returned with the exact list it expects.
+	 *
+	 * @param targets The targets a read returned
+	 *
+	 * @return The DeveloperNames, sorted
+	 */
+	private static List<String> collectSortedDeveloperNames(List<MaskingTarget__mdt> targets)
+	{
+		List<String> developerNames = new List<String>();
+		for(MaskingTarget__mdt target : targets)
+		{
+			developerNames.add(target.DeveloperName);
+		}
+		developerNames.sort();
+		return developerNames;
 	}
 }

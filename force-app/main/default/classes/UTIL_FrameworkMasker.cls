@@ -29,7 +29,7 @@
  *
  * @group Data Masking
  *
- * @date April 2026, November 2026
+ * @date April 2026, December 2026
  *
  * @example
  * ```apex
@@ -59,6 +59,21 @@ public inherited sharing class UTIL_FrameworkMasker
 	public static final String FAILURE_MARKER = '[MASKING_FAILURE]';
 
 	/**
+	 * @description The value `Masked` of the Reusable Data Protection field (`ReusableDataProtection__c`) on an API
+	 * call, an API issue or a chain run. It says that a masking rule hid a value in the data the framework reads back
+	 * from that record. The real value is not stored, so the framework must not send, replay, answer or run from it.
+	 */
+	public static final String REUSABLE_DATA_PROTECTION_MASKED = 'Masked';
+
+	/**
+	 * @description The value `Encrypted` of the Reusable Data Protection field (`ReusableDataProtection__c`) on an API
+	 * call, an API issue or a chain run. It says that a masking rule hid a value in the data the framework reads back
+	 * from that record, and that the real value was kept, encrypted, in the record's own encrypted field (see
+	 * `SVC_EncryptedValue`).
+	 */
+	public static final String REUSABLE_DATA_PROTECTION_ENCRYPTED = 'Encrypted';
+
+	/**
 	 * @description Start of the flood-control key on the warning that a rule failed. The rule's developer name
 	 * follows, so the first failure of each rule is kept in full and the repeats are counted once a day.
 	 */
@@ -76,6 +91,22 @@ public inherited sharing class UTIL_FrameworkMasker
 	 * follow, so the same field name on two objects is two keys. The same key is the once-per-transaction check.
 	 */
 	private static final String EXCLUDED_FIELD_TYPE_FINGERPRINT_PREFIX = 'masking:excluded-field-type:';
+
+	/**
+	 * @description Start of the flood-control key on the warning that a target names a field no target ever changes
+	 * (`FIELDS_NO_TARGET_CHANGES`). The rule's developer name and the target's qualified field name (`Object.Field`)
+	 * follow. The same key is the once-per-transaction check.
+	 */
+	private static final String NAMED_TARGET_SKIPPED_FINGERPRINT_PREFIX = 'masking:named-target-skipped:';
+
+	/**
+	 * @description Start of the flood-control key on the warning that a stored value was refused because the record was
+	 * read without its Reusable Data Protection field. The object's API name follows, so the first refusal for each
+	 * object is kept in full and the repeats are counted once a day.
+	 *
+	 * The message names the record's Id and the field to add to the query.
+	 */
+	private static final String UNREADABLE_PROTECTION_FINGERPRINT_PREFIX = 'masking:unreadable-protection:';
 
 	/**
 	 * @description Namespace-safe API name for `LogEntry__c`. Used to stop LOG_Builder warnings when
@@ -102,8 +133,87 @@ public inherited sharing class UTIL_FrameworkMasker
 	 * error. The run's current job id is what the watchdog reads to tell a live process from a dead one, and a
 	 * rewritten id looks dead. Nothing in these fields needs to be hidden. A target that names one of them
 	 * explicitly is the administrator's deliberate choice and is applied, as for an identifier field.
+	 *
+	 * The same rule covers the fields the framework compares, filters on or copies into a key: a target that covers
+	 * every field skips them, and a target that names one is applied.
+	 *
+	 * - an API issue's Idempotency-Key: a retry sends it to the other system again;
+	 * - the Triggering Record Id of an API call and of an API issue: the framework finds the calls and issues of a
+	 *   record by it;
+	 * - a chain run's deduplication key and chain name: the chain engine finds runs by them.
+	 *
+	 * A rewritten value never matches the real one, so the framework would lose track of the record. A long number in
+	 * one of these fields is therefore stored as it was given.
 	 */
-	private static final Set<SObjectField> FRAMEWORK_INTEGRITY_FIELDS = new Set<SObjectField> {AsyncChainExecution__c.RunKey__c, AsyncChainExecution__c.CurrentJobId__c};
+	private static final Set<SObjectField> FRAMEWORK_INTEGRITY_FIELDS = new Set<SObjectField>
+	{
+			AsyncChainExecution__c.RunKey__c,
+			AsyncChainExecution__c.CurrentJobId__c,
+			ApiIssue__c.IdempotencyKey__c,
+			ApiCall__c.TriggeringRecordId__c,
+			ApiIssue__c.TriggeringRecordId__c,
+			AsyncChainExecution__c.DeclaredDeduplicationKey__c,
+			AsyncChainExecution__c.ChainName__c
+	};
+
+	/**
+	 * @description The Reusable Data Protection field of each object that has one: an API call, an API issue and a chain
+	 * run. Records of every other object have no such field.
+	 */
+	private static final Map<SObjectType, SObjectField> REUSABLE_DATA_PROTECTION_FIELD_BY_OBJECT_TYPE = new Map<SObjectType, SObjectField>
+	{
+			ApiCall__c.SObjectType => ApiCall__c.ReusableDataProtection__c,
+			ApiIssue__c.SObjectType => ApiIssue__c.ReusableDataProtection__c,
+			AsyncChainExecution__c.SObjectType => AsyncChainExecution__c.ReusableDataProtection__c
+	};
+
+	/**
+	 * @description Fields that no masking target ever changes, not even a target that names them.
+	 *
+	 * The Reusable Data Protection field (`ReusableDataProtection__c`) of an API call, an API issue and a chain run says
+	 * whether a masking rule hid a value in the record. A mask is not one of the values it allows, so the save would fail.
+	 *
+	 * The encrypted fields (the Hidden Request Parameters of an API call and an API issue, and the Hidden Context
+	 * Data of a chain run) hold the real text in encrypted form, and a mask would destroy it.
+	 */
+	private static final Set<SObjectField> FIELDS_NO_TARGET_CHANGES = buildFieldsNoTargetChanges();
+
+	/**
+	 * @description The fields the framework reads back from every record of their object, whatever its direction: the
+	 * request parameters of an API call and of an API issue (a retry sends them again), and the two contexts of a chain
+	 * run (the next step and a restart run from them).
+	 */
+	private static final Set<SObjectField> WORKING_FIELDS_OF_EVERY_RECORD = new Set<SObjectField>
+	{
+			ApiCall__c.RequestParameters__c,
+			ApiIssue__c.RequestParameters__c,
+			AsyncChainExecution__c.ContextData__c,
+			AsyncChainExecution__c.InitialContextData__c
+	};
+
+	/**
+	 * @description The fields the framework reads back only from an inbound record: the address of an inbound API call,
+	 * and the request body, path and method of an inbound API issue. A repeat or a replay of the request reads them.
+	 */
+	private static final Set<SObjectField> WORKING_FIELDS_OF_INBOUND_RECORDS = new Set<SObjectField>
+	{
+			ApiCall__c.URL__c,
+			ApiIssue__c.RequestBody__c,
+			ApiIssue__c.RequestPath__c,
+			ApiIssue__c.RequestMethod__c
+	};
+
+	/**
+	 * @description The three texts of an API call that loadReusableDataProtection compares with the stored row, for a call
+	 * whose Reusable Data Protection field was never set: the request parameters, the address and the response. The
+	 * framework reads these texts back from a call to send it, to answer with it or to repeat it.
+	 */
+	private static final List<SObjectField> CALL_TEXT_FIELDS_COMPARED_WITH_STORED_ROW = new List<SObjectField>
+	{
+			ApiCall__c.RequestParameters__c,
+			ApiCall__c.URL__c,
+			ApiCall__c.Response__c
+	};
 
 	/**
 	 * @description The field types the masking framework treats as text: Text, Text Area, Long Text Area, URL, Email,
@@ -607,8 +717,9 @@ public inherited sharing class UTIL_FrameworkMasker
 	 * 1. The field holds text: its type is in `TEXT_FIELD_TYPES`.
 	 * 2. The field is not a formula, a roll-up or an auto-number. The platform works out those values, and no one
 	 *    writes them.
-	 * 3. `isExcludedFromWildcard` does not skip it. Unique keys, external ids and the fields the framework needs to
-	 *    keep its own data correct are never covered.
+	 * 3. `isExcludedFromWildcard` does not skip it. Unique keys, external ids, the fields the framework needs to keep
+	 *    its own data correct and the fields no masking target ever changes (`FIELDS_NO_TARGET_CHANGES`) are never
+	 *    covered.
 	 * 4. On a platform event, the field is a custom field. The platform sets the standard event fields (`ReplayId`,
 	 *    `EventUuid`) itself.
 	 *
@@ -644,6 +755,20 @@ public inherited sharing class UTIL_FrameworkMasker
 	}
 
 	/**
+	 * @description Builds the fields that no masking target ever changes: the Reusable Data Protection fields and the encrypted fields.
+	 *
+	 * @return The set of field tokens.
+	 */
+	private static Set<SObjectField> buildFieldsNoTargetChanges()
+	{
+		Set<SObjectField> fields = new Set<SObjectField>(REUSABLE_DATA_PROTECTION_FIELD_BY_OBJECT_TYPE.values());
+		fields.add(ApiCall__c.HiddenRequestParameters__c);
+		fields.add(ApiIssue__c.HiddenRequestParameters__c);
+		fields.add(AsyncChainExecution__c.HiddenContextData__c);
+		return fields;
+	}
+
+	/**
 	 * @description Whether the SObjectType is a platform event (its API name ends in `__e`).
 	 *
 	 * @param sObjectType The SObjectType to test
@@ -656,9 +781,11 @@ public inherited sharing class UTIL_FrameworkMasker
 	}
 
 	/**
-	 * @description Whether a wildcard target must skip the field: an identifier (a unique key or an external
-	 * id, `isIdentifierField`) or one of the fields the framework needs to keep its own data correct. Every
-	 * wildcard decision uses this one check (expanding the fields of a record, allowing a wildcard on one
+	 * @description Whether a wildcard target must skip the field: an identifier (a unique key or an external id,
+	 * `isIdentifierField`), one of the fields the framework needs to keep its own data correct, or a field no masking
+	 * target ever changes (`FIELDS_NO_TARGET_CHANGES`).
+	 *
+	 * Every wildcard decision uses this one check (expanding the fields of a record, allowing a wildcard on one
 	 * field, and the coverage the advisor reports), so no page can show or apply wildcard masking that
 	 * record masking refuses. Safe with null: a field that cannot be found is not skipped.
 	 *
@@ -668,12 +795,14 @@ public inherited sharing class UTIL_FrameworkMasker
 	 */
 	public static Boolean isExcludedFromWildcard(SObjectField field)
 	{
-		return field != null && (FRAMEWORK_INTEGRITY_FIELDS.contains(field) || isIdentifierField(field));
+		return field != null && (FRAMEWORK_INTEGRITY_FIELDS.contains(field) || FIELDS_NO_TARGET_CHANGES.contains(field) || isIdentifierField(field));
 	}
 
 	/**
-	 * @description Whether a field identifies its record: a unique key or an external id. One of the two
-	 * parts of `isExcludedFromWildcard`. Safe with null: a field that cannot be found is not an identifier.
+	 * @description Whether a field identifies its record: a unique key or an external id. One of the three
+	 * parts of `isExcludedFromWildcard`; the other two are the fields the framework needs to keep its own data correct
+	 * and the fields no masking target ever changes (`FIELDS_NO_TARGET_CHANGES`). Safe with null: a field that cannot
+	 * be found is not an identifier.
 	 *
 	 * @param field The field token to test; may be null.
 	 *
@@ -699,21 +828,6 @@ public inherited sharing class UTIL_FrameworkMasker
 	private static Boolean isIdentifierField(DescribeFieldResult describe)
 	{
 		return describe.isUnique() || describe.isExternalId();
-	}
-
-	/**
-	 * @description Whether the field that a masking call names by qualified name is one a wildcard must
-	 * skip. `selectApplicableTargets` works with the `Object.Field` text; this method turns that text
-	 * into a field token and runs the check above.
-	 *
-	 * @param sObjectType The SObjectType the qualified name belongs to.
-	 * @param qualifiedFieldName The `Object.Field` qualified name.
-	 *
-	 * @return `true` when the named field resolves and is excluded from wildcard masking.
-	 */
-	private static Boolean isExcludedQualifiedField(SObjectType sObjectType, String qualifiedFieldName)
-	{
-		return isExcludedFromWildcard(UTIL_SObjectDescribe.getDescribe(sObjectType).getField(qualifiedFieldName.substringAfter(UTIL_String.DOT)));
 	}
 
 	/**
@@ -834,24 +948,33 @@ public inherited sharing class UTIL_FrameworkMasker
 	 *
 	 * - if a target names the current field in `Field__c`, it wins
 	 * - otherwise, if a target has a blank `Field__c` (a wildcard), it applies, unless the field
-	 *   is a unique key, an external id, or a field the framework needs to keep its own data correct.
+	 *   is a unique key, an external id, a field the framework needs to keep its own data correct, or a field no
+	 *   masking target ever changes (`FIELDS_NO_TARGET_CHANGES`).
 	 *   Wildcards never touch those on any path (the same `isExcludedFromWildcard` rule used when
 	 *   masking a whole record), so a preview or sample through this path can never show masking that
 	 *   record masking refuses
 	 * - otherwise the rule does not run on this field
 	 *
-	 * Targets whose caller does not match, or whose Log and Continue rule has failed and been turned off
-	 * in this transaction, are skipped first.
+	 * No target applies to a field in `FIELDS_NO_TARGET_CHANGES`, not even one that names it, and each target that
+	 * names one writes a warning. Targets whose caller does not match, or whose Log and Continue rule has failed and
+	 * been turned off in this transaction, are skipped first.
 	 *
 	 * @param sObjectType The target SObjectType
+	 * @param field The field token of the field being masked
 	 * @param qualifiedFieldName The `Object.Field` qualified name for the field being masked
 	 * @param callerClassName Optional caller-class scope passed by the invoker, may be blank
 	 *
 	 * @return The active targets that should run on this field, in the rule order of the source list
 	 */
-	private static List<MaskingTarget__mdt> selectApplicableTargets(SObjectType sObjectType, String qualifiedFieldName, String callerClassName)
+	private static List<MaskingTarget__mdt> selectApplicableTargets(SObjectType sObjectType, SObjectField field, String qualifiedFieldName, String callerClassName)
 	{
-		Boolean excludedField = isExcludedQualifiedField(sObjectType, qualifiedFieldName);
+		if(FIELDS_NO_TARGET_CHANGES.contains(field))
+		{
+			warnNamedTargetsSkippedOnce(sObjectType, qualifiedFieldName);
+			return new List<MaskingTarget__mdt>();
+		}
+
+		Boolean excludedField = isExcludedFromWildcard(field);
 		List<MaskingTarget__mdt> inScopeTargets = new List<MaskingTarget__mdt>();
 		Map<MaskingTarget__mdt, String> resolvedFieldByTarget = new Map<MaskingTarget__mdt, String>();
 
@@ -1033,6 +1156,24 @@ public inherited sharing class UTIL_FrameworkMasker
 	}
 
 	/**
+	 * @description Keys (`prefix` + `ruleName:qualifiedField`) of the targets that name a field no target ever changes
+	 * and have already written their warning. The framework skips such a target; the warning tells the administrator
+	 * why the rule does not run. Used to write that warning once per rule and field pair per transaction.
+	 */
+	private static final Set<String> warnedSkippedNamedTargets
+	{
+		get
+		{
+			if(warnedSkippedNamedTargets == null)
+			{
+				warnedSkippedNamedTargets = new Set<String>();
+			}
+			return warnedSkippedNamedTargets;
+		}
+		set;
+	}
+
+	/**
 	 * @description Parses a target's `ApplicableFieldTypes__c` list into a Set of `DisplayType` enum
 	 * values. Cached per transaction by the raw text of the list: splitting, trimming, upper-casing and
 	 * turning values into enums runs at most once per distinct list, however many targets or fields use
@@ -1173,6 +1314,42 @@ public inherited sharing class UTIL_FrameworkMasker
 						)
 				.withFingerprintInternal(warningKey)
 				.emitAt(UTIL_FrameworkMasker.class.getName() + '.filterTargetsByFieldType');
+	}
+
+	/**
+	 * @description Writes a warning once for each target that names a field no target ever changes
+	 * (`FIELDS_NO_TARGET_CHANGES`). The framework skips such a target. An administrator's explicit target is never
+	 * skipped without a word, so the warning says why the rule does not run. Wildcard targets (`Field__c` blank) do not
+	 * warn: they leave the field alone by design.
+	 *
+	 * @param sObjectType The SObjectType of the field.
+	 * @param qualifiedFieldName The `Object.Field` qualified name of the field.
+	 */
+	private static void warnNamedTargetsSkippedOnce(SObjectType sObjectType, String qualifiedFieldName)
+	{
+		for(MaskingTarget__mdt target : getTargetsFor(sObjectType))
+		{
+			if(resolveQualifiedFieldName(target) != qualifiedFieldName)
+			{
+				continue;
+			}
+
+			String ruleName = ruleFor(target).DeveloperName;
+			String warningKey = NAMED_TARGET_SKIPPED_FINGERPRINT_PREFIX + ruleName + UTIL_String.COLON + qualifiedFieldName;
+			if(!warnedSkippedNamedTargets.add(warningKey))
+			{
+				continue;
+			}
+
+			LOG_Builder.build()
+					.warn
+							('MaskingTarget wires rule ' + ruleName + ' to field ' + qualifiedFieldName +
+									' but no masking target ever changes this field: the framework keeps it for its own use. ' +
+									'The rule will not run on this field: remove the target.'
+							)
+					.withFingerprintInternal(warningKey)
+					.emitAt(UTIL_FrameworkMasker.class.getName() + '.selectApplicableTargets');
+		}
 	}
 
 	/**
@@ -1546,7 +1723,7 @@ public inherited sharing class UTIL_FrameworkMasker
 				continue;
 			}
 
-			List<MaskingTarget__mdt> applicableTargets = selectApplicableTargets(sObjectType, qualifiedField, callerClassName);
+			List<MaskingTarget__mdt> applicableTargets = selectApplicableTargets(sObjectType, field, qualifiedField, callerClassName);
 			if(applicableTargets.isEmpty())
 			{
 				continue;
@@ -1917,7 +2094,8 @@ public inherited sharing class UTIL_FrameworkMasker
 	 *
 	 * A JsonKey rule never reads its `MinInputLength__c`. The two JSON paths do not check it. The first two cases above go
 	 * through `applyJsonKeyTargetsAsTextAtAnyLength`, which does not check it either. A value that looks like JSON but is
-	 * broken, or that holds two JSON values, goes there too. So a short value is masked or marked, never left as it came.
+	 * broken, that holds two JSON values, or that holds a number the token reader cannot copy, goes there too. So a short
+	 * value is masked or marked, never left as it came.
 	 *
 	 * A Write Failure Marker rule whose pattern cannot compile does not run: the value gets `FAILURE_MARKER` instead (see
 	 * `markValueOfBrokenPatternRule`). Once the value holds the marker, the later rules do not run and no masked JSON is
@@ -2055,10 +2233,12 @@ public inherited sharing class UTIL_FrameworkMasker
 	 * so a later rule sees the replacements of an earlier one. Each rule's own number of replacements is counted. One
 	 * pass with all patterns together would not show which rule matched a key that two patterns match.
 	 *
-	 * When the JSON reader refuses the value, the rules go one at a time through the text search instead, whatever the value's length
-	 * (see `applyJsonKeyTargetsAsTextAtAnyLength`). This can only happen at the
-	 * first rule that reads the value, because a rule that reads it to the end has proved the value is valid JSON, so no
-	 * rule has changed the value yet.
+	 * The rules go one at a time through the text search instead, whatever the value's length (see
+	 * `applyJsonKeyTargetsAsTextAtAnyLength`), in two cases. The JSON reader refuses the value, or the value holds a number
+	 * the reader cannot copy because it is outside the range of a Decimal (see `UTIL_String.copyJsonToken`).
+	 *
+	 * This can only happen at the first rule that reads the value, because a rule that reads it to the end has left a
+	 * value that is valid JSON and holds no number the reader cannot copy, so no rule has changed the value yet.
 	 *
 	 * A second JSON value after the first, such as one object per line, is read and masked too (see
 	 * `UTIL_String.maskJsonKeysStreaming`).
@@ -2194,6 +2374,9 @@ public inherited sharing class UTIL_FrameworkMasker
 	 * Such a value has no outline of a JSON object or list, or is long and the transaction is synchronous (see
 	 * `shouldTakeJsonTextPass`), or looked like JSON but is not one JSON value: the JSON reader refused it, or more text
 	 * follows its first JSON value.
+	 *
+	 * A value read one token at a time also comes here when it holds a number the reader
+	 * cannot copy, because it is outside the range of a Decimal (see `UTIL_String.copyJsonToken`).
 	 *
 	 * Unlike `applyTargetsUntilValueIsMarked`, this method does not read the rule's `MinInputLength__c`. A JsonKey rule
 	 * never reads that minimum, so a short value is masked or marked here, never left as it came. The Regex, ExactMatch
@@ -2400,6 +2583,479 @@ public inherited sharing class UTIL_FrameworkMasker
 	}
 
 	/**
+	 * @description Checks whether the framework reads a field back from this record to send it again, answer with it or
+	 * run from it. Such a field is called a working field. Which fields count depends on the kind of record:
+	 *
+	 * - an outbound API call: its request parameters;
+	 * - an inbound API call: its request parameters and its address, and its response when the call carries an
+	 *   Idempotency-Key (the framework sends that response again for a repeat of the request);
+	 * - an outbound API issue: its request parameters;
+	 * - an inbound API issue: its request parameters, request body, request path and request method;
+	 * - a chain run: its context and its first context.
+	 *
+	 * A call or an issue with a blank direction counts as outbound. The logged request and response of an outbound call,
+	 * and the request body of an inbound call, are never working fields. The direction and the Idempotency-Key are read
+	 * from the record given, and only when the answer depends on them. Use this form for a record that holds every
+	 * field, such as a record in a trigger.
+	 *
+	 * @param record The record the field belongs to
+	 * @param field The field to check
+	 *
+	 * @return True when the field is a working field of this record
+	 */
+	public static Boolean isWorkingField(SObject record, SObjectField field)
+	{
+		return WORKING_FIELDS_OF_EVERY_RECORD.contains(field) || (isInboundOnlyField(field) && isWorkingField(record, field, isInboundRecord(record)));
+	}
+
+	/**
+	 * @description Checks whether a field is a working field of a record whose direction the caller already knows (see
+	 * the two-argument form for the list of working fields). The direction is not read from the record.
+	 *
+	 * This form is for an API call in memory that code may have read with a query that left the direction out: the
+	 * handler of the call knows whether it is inbound. The Idempotency-Key is still read from the record, and only for
+	 * the response of an inbound call.
+	 *
+	 * @param record The record the field belongs to
+	 * @param field The field to check
+	 * @param isInbound True when the record is inbound; false when it is outbound
+	 *
+	 * @return True when the field is a working field of this record
+	 */
+	@SuppressWarnings('PMD.AvoidBooleanMethodParameters')
+	public static Boolean isWorkingField(SObject record, SObjectField field, Boolean isInbound)
+	{
+		if(WORKING_FIELDS_OF_EVERY_RECORD.contains(field))
+		{
+			return true;
+		}
+		if(field == ApiCall__c.Response__c)
+		{
+			return isInbound && String.isNotBlank((String)record.get(ApiCall__c.IdempotencyKey__c));
+		}
+		return isInbound && WORKING_FIELDS_OF_INBOUND_RECORDS.contains(field);
+	}
+
+	/**
+	 * @description Checks whether a field is a working field only of an inbound record: the response of an API call (when
+	 * the call carries an Idempotency-Key) and the fields in WORKING_FIELDS_OF_INBOUND_RECORDS. For such a field the
+	 * answer depends on the record's direction.
+	 *
+	 * @param field The field to check
+	 *
+	 * @return True when the field counts only on an inbound record
+	 */
+	private static Boolean isInboundOnlyField(SObjectField field)
+	{
+		return field == ApiCall__c.Response__c || WORKING_FIELDS_OF_INBOUND_RECORDS.contains(field);
+	}
+
+	/**
+	 * @description Checks whether an API call or an API issue is inbound, by its direction. A blank direction is outbound,
+	 * and a record of any other object, such as a chain run, has no direction and is not inbound.
+	 *
+	 * @param record The record to check
+	 *
+	 * @return True when the record is an API call or an API issue whose direction is Inbound
+	 */
+	public static Boolean isInboundRecord(SObject record)
+	{
+		SObjectType objectType = record.getSObjectType();
+		if(objectType == ApiIssue__c.SObjectType)
+		{
+			return SEL_ApiIssue.DIRECTION_INBOUND.equals(record.get(ApiIssue__c.Direction__c));
+		}
+		return objectType == ApiCall__c.SObjectType && SEL_ApiCall.TYPE_INBOUND.equals(record.get(ApiCall__c.Direction__c));
+	}
+
+	/**
+	 * @description Sets the record's Reusable Data Protection field to `Masked` when the given field is a working field of
+	 * the record (see `isWorkingField`). Call it right after masked text, or the failure text, was written into the
+	 * field, on the same copy of the record, so the masked text and the field always sit together, in memory too.
+	 *
+	 * A field that is not a working field changes nothing: a value hidden only in a log does not stop the framework from
+	 * using the record. This method never writes blank. Use this form for a record that holds every field, such as a
+	 * record in a trigger.
+	 *
+	 * @param record The record whose field was masked
+	 * @param field The field that now holds masked text
+	 */
+	public static void setReusableDataProtection(SObject record, SObjectField field)
+	{
+		if(isWorkingField(record, field))
+		{
+			record.put(REUSABLE_DATA_PROTECTION_FIELD_BY_OBJECT_TYPE.get(record.getSObjectType()), REUSABLE_DATA_PROTECTION_MASKED);
+		}
+	}
+
+	/**
+	 * @description Sets the record's Reusable Data Protection field to `Masked` when the given field is a working field of
+	 * a record whose direction the caller already knows (see the three-argument form of `isWorkingField`). The direction
+	 * is not read from the record. This method never writes blank.
+	 *
+	 * The web service framework uses this form for the API call in memory: its handler knows whether the call is
+	 * inbound, and code may have read the call with a query that left the direction out.
+	 *
+	 * @param record The record whose field was masked
+	 * @param field The field that now holds masked text
+	 * @param isInbound True when the record is inbound; false when it is outbound
+	 */
+	@SuppressWarnings('PMD.AvoidBooleanMethodParameters')
+	public static void setReusableDataProtection(SObject record, SObjectField field, Boolean isInbound)
+	{
+		if(isWorkingField(record, field, isInbound))
+		{
+			record.put(REUSABLE_DATA_PROTECTION_FIELD_BY_OBJECT_TYPE.get(record.getSObjectType()), REUSABLE_DATA_PROTECTION_MASKED);
+		}
+	}
+
+	/**
+	 * @description Keeps the value of the Reusable Data Protection field moving forward only on an update:
+	 * - when the stored row says `Masked` and the new value is anything else (blank, or another value of the field), it
+	 *   puts `Masked` back. A record masked once stays masked, because the real value is no longer stored;
+	 * - when the stored row says `Encrypted` and the new value is blank, it puts `Encrypted` back. A value was kept for
+	 *   the record, so the record must not read as clean. `Encrypted` may still change to `Masked`.
+	 *
+	 * The trigger dispatcher calls it on every trigger run, whether the object's trigger is bypassed or not, and whether
+	 * masking is switched on or off, so a record masked earlier never reads as clean because of how it is saved now. It
+	 * returns at once unless the run is a before update of API calls, API issues or chain runs.
+	 *
+	 * It makes no query: the stored rows are the trigger's old records.
+	 *
+	 * @param operation The trigger operation being run; only a before update changes anything
+	 * @param newRecords The records about to be saved; null or empty changes nothing
+	 * @param oldRecords The stored rows of the same records, as the trigger holds them
+	 */
+	public static void keepReusableDataProtection(TriggerOperation operation, List<SObject> newRecords, List<SObject> oldRecords)
+	{
+		SObjectField protectionField = operation != TriggerOperation.BEFORE_UPDATE || newRecords == null || newRecords.isEmpty()
+				? null
+				: REUSABLE_DATA_PROTECTION_FIELD_BY_OBJECT_TYPE.get(newRecords[0].getSObjectType());
+		if(protectionField == null)
+		{
+			return;
+		}
+
+		Map<Id, SObject> previousRecordsById = new Map<Id, SObject>(oldRecords ?? new List<SObject>());
+		for(SObject newRecord : newRecords)
+		{
+			Object previousValue = previousRecordsById.get(newRecord.Id)?.get(protectionField);
+			Object newValue = newRecord.get(protectionField);
+			if(REUSABLE_DATA_PROTECTION_MASKED.equals(previousValue) && !REUSABLE_DATA_PROTECTION_MASKED.equals(newValue))
+			{
+				newRecord.put(protectionField, REUSABLE_DATA_PROTECTION_MASKED);
+			}
+			else if(REUSABLE_DATA_PROTECTION_ENCRYPTED.equals(previousValue) && String.isBlank((String)newValue))
+			{
+				newRecord.put(protectionField, REUSABLE_DATA_PROTECTION_ENCRYPTED);
+			}
+		}
+	}
+
+	/**
+	 * @description Returns the text of a working field (see `isWorkingField`), or refuses it when a masking rule hid a
+	 * value in the record. Every part of the framework that sends, replays, answers with or runs from a stored working
+	 * field reads it through this method.
+	 *
+	 * It looks at the Reusable Data Protection field of the copy of the record it is given, never at that field of the
+	 * stored row:
+	 * - the field is blank: it returns the working field's text from this copy. This holds for a record the framework
+	 *   read, a record a flow hands over, and a record its caller built in memory, saved or not;
+	 * - the field says `Encrypted`: the real text was kept encrypted on the record. SVC_EncryptedValue.readRealText
+	 *   returns it, or refuses it with the reason NO_LONGER_USABLE when it can no longer be used. That method reads the
+	 *   record's encrypted field by its Id when the copy lacks it;
+	 * - the field holds any other value, such as `Masked`: it throws UTIL_Exceptions.HiddenValueException with the
+	 *   reason MASKED and the Custom Label HiddenValue_Reason as its message;
+	 * - the field cannot be read, because the query that read the record left it out: it throws
+	 *   UTIL_Exceptions.HiddenValueException with the reason MASKED too, and writes one warning that names the object,
+	 *   the record's Id and the field to add to the query. It does not read the stored row. Where the framework takes in
+	 *   records from outside, loadReusableDataProtection reads that field first.
+	 *
+	 * Only a blank field says the stored text is the real text. It can make two queries: the read of the encrypted field
+	 * by Id, and the first read of the org's key in a transaction.
+	 *
+	 * @param record An API call, an API issue or a chain run
+	 * @param field The working field to read
+	 *
+	 * @return The text of the working field on this copy of the record, or the real text kept for it
+	 *
+	 * @throws IllegalArgumentException When the record is not an API call, an API issue or a chain run. Records of other
+	 * objects have no Reusable Data Protection field
+	 * @throws UTIL_Exceptions.HiddenValueException When the record's Reusable Data Protection field is not blank and no
+	 * kept real text can be used, or the field cannot be read
+	 */
+	public static String readWorkingFieldValue(SObject record, SObjectField field)
+	{
+		SObjectField protectionField = REUSABLE_DATA_PROTECTION_FIELD_BY_OBJECT_TYPE.get(record.getSObjectType());
+		if(protectionField == null)
+		{
+			throw new IllegalArgumentException(
+					'readWorkingFieldValue takes only an API call, an API issue or a chain run. A '
+					+ UTIL_SObjectDescribe.getObjectNameFromType(record.getSObjectType()) + ' record has no Reusable Data Protection field.'
+			);
+		}
+		Object protection;
+		try
+		{
+			protection = record.get(protectionField);
+		}
+		catch(SObjectException fieldLeftOut)
+		{
+			String objectName = UTIL_SObjectDescribe.getObjectNameFromType(record.getSObjectType());
+			LOG_Builder.build()
+					.warn
+							('The framework refused to use a stored value of the ' + objectName + ' record ' + record.Id + ', because the query that read '
+									+ 'the record left out its Reusable Data Protection field. Without that field the framework cannot tell whether a masking '
+									+ 'rule hid the value. Add the field ' + UTIL_SObjectDescribe.getCachedFieldName(protectionField)
+									+ ' to the query that reads the record before you hand it to the framework.'
+							)
+					.withFingerprintInternal(UNREADABLE_PROTECTION_FINGERPRINT_PREFIX + objectName)
+					.emitAt(UTIL_FrameworkMasker.class.getName() + '.readWorkingFieldValue');
+			throw new UTIL_Exceptions.HiddenValueException(System.Label.HiddenValue_Reason);
+		}
+		if(String.isBlank((String)protection))
+		{
+			return (String)record.get(field);
+		}
+		if(REUSABLE_DATA_PROTECTION_ENCRYPTED.equals(protection))
+		{
+			return SVC_EncryptedValue.readRealText(record, field);
+		}
+		throw new UTIL_Exceptions.HiddenValueException(System.Label.HiddenValue_Reason);
+	}
+
+	/**
+	 * @description Finds out, for each API call that code outside the framework hands in, whether a masking rule hid a
+	 * value in it, and puts the stored Reusable Data Protection value on the call in memory when one did. The framework
+	 * needs this before it uses the call. Nothing is saved.
+	 *
+	 * The field can be unknown in two ways. The query that read the call can have left the field out, so reading it
+	 * throws an SObjectException.
+	 *
+	 * Or the field was never set. The flow that ships with the framework, a flow that reads a call with chosen fields,
+	 * and code that builds a call from its Id all hand over such a call. The field reads blank and throws nothing.
+	 *
+	 * For each call:
+	 * - a call with no Id (built in memory, not saved) is left as it is;
+	 * - a call whose field can be read and was set (read by a query or assigned) is left as it is, whatever the field
+	 *   says;
+	 * - a call whose field cannot be read gets the value its stored row holds. When the row is gone (deleted since the
+	 *   call was read), it gets `Masked`;
+	 * - a call whose field was never set gets `Masked` when its stored row is gone;
+	 * - a call whose field was never set gets the stored value when a masking rule hid a value in its stored row and the
+	 *   call carries a text equal to a stored text of that row: its request parameters, address or response;
+	 * - any other call whose field was never set is left as it is, and the field stays never set. Code that saved a
+	 *   call and still holds the real text in memory sends that text.
+	 *
+	 * A field that was never set is looked up, never taken as blank. The texts are compared for equality, with the
+	 * same letter case. A text is never searched for a mask. When a list holds the same call twice, each copy is judged by
+	 * its own texts.
+	 *
+	 * The first query reads only the Id and the field of every call that needs a look (see
+	 * SEL_ApiCall.findReusableDataProtectionById). It reads no text, so a clean call costs no memory for its texts.
+	 *
+	 * A second query runs only for a never-set call whose stored field is not blank and that carries a text. It reads
+	 * only the texts those calls carry (see SEL_ApiCall.findWorkingTextsById). A call whose row is missing from the answer
+	 * of this second query gets `Masked` too.
+	 *
+	 * Last, a call that has an Id, says `Encrypted` and lacks its encrypted field gets that field from its stored row
+	 * (see SVC_EncryptedValue.loadEncryptedFields). The field holds the real parameters, encrypted, and the framework
+	 * reads them from it when it sends the call.
+	 *
+	 * A call whose row is gone gets an empty field, so its value is refused. A field that was read or set is left as it
+	 * is, even when it is empty.
+	 *
+	 * Each query runs once for the whole list, never once for each call. All of them run in system mode and ignore
+	 * sharing, so the answer does not depend on what the running user may see. When no call needs a look, no query runs.
+	 *
+	 * @param apiCalls The calls handed to the framework; null items are skipped
+	 */
+	public static void loadReusableDataProtection(List<ApiCall__c> apiCalls)
+	{
+		loadStoredReusableDataProtection(apiCalls);
+		SVC_EncryptedValue.loadEncryptedFields(apiCalls);
+	}
+
+	/**
+	 * @description Puts the stored Reusable Data Protection value on the calls whose field cannot be read or was never
+	 * set, as loadReusableDataProtection describes.
+	 *
+	 * @param apiCalls The calls handed to the framework; null items are skipped
+	 */
+	private static void loadStoredReusableDataProtection(List<ApiCall__c> apiCalls)
+	{
+		List<ApiCall__c> callsLeftOut = new List<ApiCall__c>();
+		List<ApiCall__c> callsNeverSet = new List<ApiCall__c>();
+		Set<Id> callIds = new Set<Id>();
+		for(ApiCall__c apiCall : apiCalls)
+		{
+			if(apiCall?.Id == null)
+			{
+				continue;
+			}
+			if(isReusableDataProtectionLeftOut(apiCall))
+			{
+				callsLeftOut.add(apiCall);
+				callIds.add(apiCall.Id);
+			}
+			else if(isReusableDataProtectionNeverSet(apiCall))
+			{
+				callsNeverSet.add(apiCall);
+				callIds.add(apiCall.Id);
+			}
+		}
+		if(callIds.isEmpty())
+		{
+			return;
+		}
+
+		Map<Id, ApiCall__c> storedCallsById = new Map<Id, ApiCall__c>(new SEL_ApiCall().findReusableDataProtectionById(callIds));
+		for(ApiCall__c apiCall : callsLeftOut)
+		{
+			ApiCall__c storedCall = storedCallsById.get(apiCall.Id);
+			apiCall.ReusableDataProtection__c = storedCall == null ? REUSABLE_DATA_PROTECTION_MASKED : storedCall.ReusableDataProtection__c;
+		}
+		loadNeverSetCalls(callsNeverSet, storedCallsById);
+	}
+
+	/**
+	 * @description Loads the Reusable Data Protection value of calls whose field was never set, from the stored rows the
+	 * first query read (see loadReusableDataProtection). A call whose row is gone gets `Masked`. A call whose stored field
+	 * is blank is left as it is.
+	 *
+	 * For a call whose stored field is not blank, one query reads only the texts that these calls carry. The call gets
+	 * the stored value when a text it carries equals the stored text of the same field. No such query runs when none of
+	 * them carries a text.
+	 *
+	 * A call whose row is not in the answer of that query is a call whose row is gone, and it gets `Masked`. A list can
+	 * hold the same call twice, and each copy is judged by its own texts.
+	 *
+	 * @param callsNeverSet The calls with an Id whose field was never set
+	 * @param storedCallsById The stored rows with the field, by call Id; a call whose row is gone has no entry
+	 */
+	private static void loadNeverSetCalls(List<ApiCall__c> callsNeverSet, Map<Id, ApiCall__c> storedCallsById)
+	{
+		List<ApiCall__c> callsCarryingText = new List<ApiCall__c>();
+		Set<Id> idsCarryingText = new Set<Id>();
+		Set<SObjectField> carriedTextFields = new Set<SObjectField>();
+		for(ApiCall__c apiCall : callsNeverSet)
+		{
+			ApiCall__c storedCall = storedCallsById.get(apiCall.Id);
+			if(storedCall == null)
+			{
+				apiCall.ReusableDataProtection__c = REUSABLE_DATA_PROTECTION_MASKED;
+			}
+			else if(String.isNotBlank(storedCall.ReusableDataProtection__c))
+			{
+				List<SObjectField> textFields = getCarriedTextFields(apiCall);
+				if(!textFields.isEmpty())
+				{
+					callsCarryingText.add(apiCall);
+					idsCarryingText.add(apiCall.Id);
+					carriedTextFields.addAll(textFields);
+				}
+			}
+		}
+		if(callsCarryingText.isEmpty())
+		{
+			return;
+		}
+
+		Map<Id, ApiCall__c> storedTextsById = new Map<Id, ApiCall__c>(new SEL_ApiCall().findWorkingTextsById(idsCarryingText, new List<SObjectField>(carriedTextFields)));
+		for(ApiCall__c apiCall : callsCarryingText)
+		{
+			ApiCall__c storedTexts = storedTextsById.get(apiCall.Id);
+			if(storedTexts == null)
+			{
+				apiCall.ReusableDataProtection__c = REUSABLE_DATA_PROTECTION_MASKED;
+			}
+			else if(isCarryingStoredText(apiCall, storedTexts))
+			{
+				apiCall.ReusableDataProtection__c = storedCallsById.get(apiCall.Id).ReusableDataProtection__c;
+			}
+		}
+	}
+
+	/**
+	 * @description Checks whether the call was read with a query that left out its Reusable Data Protection field. It
+	 * tries to read the field: reading a field a query left out throws an SObjectException.
+	 *
+	 * @param apiCall A call with an Id
+	 *
+	 * @return True when reading the field throws
+	 */
+	private static Boolean isReusableDataProtectionLeftOut(ApiCall__c apiCall)
+	{
+		try
+		{
+			apiCall.get(ApiCall__c.ReusableDataProtection__c);
+			return false;
+		}
+		catch(SObjectException fieldLeftOut)
+		{
+			return true;
+		}
+	}
+
+	/**
+	 * @description Checks whether nobody set the call's Reusable Data Protection field: no query read it and no code
+	 * assigned it, so it reads blank and throws nothing. A record a query read with the field, and a record where code
+	 * assigned the field, count as set, even when the value is blank.
+	 *
+	 * @param apiCall A call with an Id whose field can be read
+	 *
+	 * @return True when the field was never set
+	 */
+	private static Boolean isReusableDataProtectionNeverSet(ApiCall__c apiCall)
+	{
+		return !apiCall.isSet(ApiCall__c.ReusableDataProtection__c);
+	}
+
+	/**
+	 * @description Lists the working texts a call carries: the request parameters, the address and the response, each
+	 * when it is set on the call and is not null. A text the call does not carry is never read, because a query that left
+	 * it out would throw.
+	 *
+	 * @param apiCall A call with an Id whose field can be read
+	 *
+	 * @return The text fields the call carries; empty when it carries none
+	 */
+	private static List<SObjectField> getCarriedTextFields(ApiCall__c apiCall)
+	{
+		List<SObjectField> carriedTextFields = new List<SObjectField>();
+		for(SObjectField textField : CALL_TEXT_FIELDS_COMPARED_WITH_STORED_ROW)
+		{
+			if(apiCall.isSet(textField) && apiCall.get(textField) != null)
+			{
+				carriedTextFields.add(textField);
+			}
+		}
+		return carriedTextFields;
+	}
+
+	/**
+	 * @description Checks whether a text the call carries equals the stored text of the same field. The texts are
+	 * compared with the same letter case. The stored row says that a masking rule hid a value in it, so a call that carries
+	 * a text equal to a stored text of that row may hold a text the framework must not use.
+	 *
+	 * @param apiCall The call handed in, with the field never set
+	 * @param storedTexts The stored row of the call with at least the texts the call carries
+	 *
+	 * @return True when one carried text equals the stored text
+	 */
+	private static Boolean isCarryingStoredText(ApiCall__c apiCall, ApiCall__c storedTexts)
+	{
+		for(SObjectField textField : getCarriedTextFields(apiCall))
+		{
+			if(((String)apiCall.get(textField)).equals(storedTexts.get(textField)))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * @description Builds an empty MaskingResult seeded with the input value and its length.
 	 *
 	 * @param rawValue The input value
@@ -2521,7 +3177,7 @@ public inherited sharing class UTIL_FrameworkMasker
 			SObjectType sObjectType = UTIL_SObjectDescribe.getCachedFieldDescribe(targetField).getSObjectType();
 			String qualifiedFieldName = getQualifiedFieldName(targetField);
 
-			List<MaskingTarget__mdt> applicableTargets = selectApplicableTargets(sObjectType, qualifiedFieldName, callerClassName);
+			List<MaskingTarget__mdt> applicableTargets = selectApplicableTargets(sObjectType, targetField, qualifiedFieldName, callerClassName);
 			applicableTargets = filterTargetsByFieldType(applicableTargets, targetField);
 
 			FieldPlan adhocPlan = new FieldPlan();
@@ -2563,6 +3219,13 @@ public inherited sharing class UTIL_FrameworkMasker
 		private String callerClassName;
 
 		/**
+		 * @description The text each working field held when it arrived, for the working fields of every record (see
+		 * `WORKING_FIELDS_OF_EVERY_RECORD`) into which this pass wrote a mask. It is handed to
+		 * `SVC_EncryptedValue.keepHiddenValue` at the end of the pass, and then let go. Null until a mask is written.
+		 */
+		private Map<SObjectField, String> arrivingTextsByMaskedWorkingField;
+
+		/**
 		 * @description Constructs a RecordMasker. Do not call it directly: use `UTIL_FrameworkMasker.forRecord()`.
 		 *
 		 * @param recordToMask The SObject to mask
@@ -2593,6 +3256,14 @@ public inherited sharing class UTIL_FrameworkMasker
 		 * as masked already for this caller is left as it is and counted in `fieldsSkippedAsAlreadyMasked` (see
 		 * `applyFieldPlanToRecord`).
 		 *
+		 * An API call, an API issue or a chain run can keep the real text of a working field it reads back. For such a
+		 * record, the pass reads the Reusable Data Protection value once, before any field is masked, because masking a
+		 * working field sets it to `Masked`.
+		 *
+		 * At the end of the pass, once every field is masked, it hands each working field into which it wrote a mask to
+		 * `SVC_EncryptedValue.keepHiddenValue`, with the field's text as it arrived and that first value. The masker
+		 * decides nothing else about keeping.
+		 *
 		 * @return A MaskingResult aggregating the effect across all masked fields on the record
 		 *
 		 * @throws UTIL_Exceptions.MaskingBlockedException when any rule with FailureAction = BlockDml fails
@@ -2601,25 +3272,49 @@ public inherited sharing class UTIL_FrameworkMasker
 		{
 			MaskingResult aggregate = newResult(null);
 
-			if(this.recordToMask == null)
+			if(recordToMask == null)
 			{
 				return aggregate;
 			}
 
-			SObjectType sObjectType = this.recordToMask.getSObjectType();
-			BatchPlan plan = getOrBuildBatchPlan(sObjectType, this.callerClassName);
+			SObjectType sObjectType = recordToMask.getSObjectType();
+			BatchPlan plan = getOrBuildBatchPlan(sObjectType, callerClassName);
 
 			if(plan.fieldPlans.isEmpty())
 			{
 				return aggregate;
 			}
 
+			SObjectField protectionField = REUSABLE_DATA_PROTECTION_FIELD_BY_OBJECT_TYPE.get(sObjectType);
+			String arrivingProtection = protectionField == null ? null : (String)recordToMask.get(protectionField);
+
 			for(FieldPlan fieldPlan : plan.fieldPlans)
 			{
 				applyFieldPlanToRecord(fieldPlan, aggregate);
 			}
 
+			handOverMaskedWorkingFields(arrivingProtection);
+
 			return aggregate;
+		}
+
+		/**
+		 * @description Hands each working field into which this pass wrote a mask to `SVC_EncryptedValue.keepHiddenValue`,
+		 * with its text as it arrived, then lets go of those texts.
+		 *
+		 * @param arrivingProtection The record's Reusable Data Protection value as it arrived, before any field was masked
+		 */
+		private void handOverMaskedWorkingFields(String arrivingProtection)
+		{
+			if(arrivingTextsByMaskedWorkingField == null)
+			{
+				return;
+			}
+			for(SObjectField workingField : arrivingTextsByMaskedWorkingField.keySet())
+			{
+				SVC_EncryptedValue.keepHiddenValue(recordToMask, workingField, arrivingTextsByMaskedWorkingField.get(workingField), arrivingProtection);
+			}
+			arrivingTextsByMaskedWorkingField = null;
 		}
 
 		/**
@@ -2631,6 +3326,11 @@ public inherited sharing class UTIL_FrameworkMasker
 		 * If it is, the field is left as it is, no rule runs, and the skip is counted in
 		 * `aggregate.fieldsSkippedAsAlreadyMasked`. A text that changed, or a registration for another caller, does not
 		 * match, so the field is masked as usual and what the pass did is recorded (see `maskAndRememberValue`).
+		 *
+		 * When the masked value is written and the field is one the framework reads back from this kind of record, the
+		 * record's Reusable Data Protection field is set to `Masked` in the same step (see `setReusableDataProtection`).
+		 * For a working field of every record (see `WORKING_FIELDS_OF_EVERY_RECORD`), the text as it arrived is noted for
+		 * the hand-over at the end of the pass (see `apply`).
 		 *
 		 * Some fields a wildcard target covers cannot be changed by anyone, so the platform refuses the masked value
 		 * (see `getTextFieldsCoveredByWildcard`). Then the field keeps its value, the record's other fields are still
@@ -2687,6 +3387,12 @@ public inherited sharing class UTIL_FrameworkMasker
 				{
 					skipFieldThePlatformRefusesToWrite(fieldPlan, recordToMask.getSObjectType(), writeError);
 					return;
+				}
+				setReusableDataProtection(recordToMask, fieldPlan.field);
+				if(WORKING_FIELDS_OF_EVERY_RECORD.contains(fieldPlan.field))
+				{
+					arrivingTextsByMaskedWorkingField = arrivingTextsByMaskedWorkingField ?? new Map<SObjectField, String>();
+					arrivingTextsByMaskedWorkingField.put(fieldPlan.field, rawValue);
 				}
 			}
 

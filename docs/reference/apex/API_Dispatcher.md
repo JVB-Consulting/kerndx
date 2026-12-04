@@ -5,7 +5,7 @@ pageClass: reference
 description: "Factory class for orchestrating the execution of web service handlers. Manages the lifecycle of API calls, including handler initiation, error handling, and change commitment. Supports both single and"
 author: "Jason Van Beukering"
 group: "Web Services"
-date: "February 2026, November 2026"
+date: "February 2026, December 2026"
 since: "1.0"
 category: apex
 ---
@@ -80,6 +80,14 @@ global static List<API_Base> execute(List<ApiCall__c> apiCalls)
 Processes a list of API callout requests by executing multiple web service handlers.
 Manages batch processing, commits successful transactions, and logs failures for retries.
 
+First, for each saved call handed in without them, the method reads from the saved row the Reusable Data Protection
+field (the field that says a masking rule hid a value in data the framework sends again) and, for a call whose field
+says Encrypted, the encrypted copy of the hidden value, with queries that ignore the running user's permissions and
+record sharing. It may put the field on the call you handed in, in memory, and it refuses a call whose saved row is
+gone.
+
+The Data Masking guide gives the full rules, under "What does the field not tell you?".
+
 **Parameters**
 
 | Parameter | Type | Description |
@@ -91,7 +99,11 @@ Manages batch processing, commits successful transactions, and logs failures for
 **Example**
 
 ```apex
-List<ApiCall__c> apiCalls = [SELECT Id, Service__c FROM ApiCall__c WHERE Status__c = 'Pending'];
+// The selector reads every field execute needs, ServiceName__c and LoggerContext__c among them.
+List<ApiCall__c> apiCalls = new SEL_ApiCall().query
+    .condition(ApiCall__c.ServiceName__c).equals('MyExternalService')
+    .andCondition(ApiCall__c.Status__c).equals('Queued')
+    .toList();
 List<API_Base> handlers = API_Dispatcher.execute(apiCalls);
 ```
 

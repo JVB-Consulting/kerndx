@@ -5,7 +5,7 @@ pageClass: reference
 description: "Selector for the ApiCall__c object. Provides query methods for service call management, status tracking, and assertion utilities for test verification."
 author: "Jason Van Beukering"
 group: "Web Services"
-date: "February 2026, November 2026"
+date: "February 2026, December 2026"
 since: "1.0"
 category: apex
 ---
@@ -198,7 +198,7 @@ Retrieves ApiCall__c records by a specific service name.
 |-----------|------|-------------|
 | `serviceName` | [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) | The name of the service to filter on. |
 
-**Returns** [ApiCall__c](../objects/ApiCall__c.md) — List of ApiCall__c records with the specified Service__c value.
+**Returns** [ApiCall__c](../objects/ApiCall__c.md) — List of ApiCall__c records with the specified ServiceName__c value.
 
 **Example**
 

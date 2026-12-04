@@ -57,7 +57,7 @@ global with sharing class API_Echo
 | global override virtual [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) [getEncoding](#getencoding)() | Retrieves the HTTP character encoding for the request. |
 | global override [API_Base.HttpMethod](API_Base.HttpMethod.md) [getHttpMethod](#gethttpmethod)() | Retrieves the HTTP method of the current inbound request. |
 | global override virtual void [handleError](#handleerror)([Exception](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_classes_exception_methods.htm) error) | Handles exceptions during request processing, setting appropriate status codes and writing the response. |
-| global override [Boolean](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_boolean.htm) [isDisabled](#isdisabled)() | Checks custom settings to determine if the API has been disabled for the current user. |
+| global override [Boolean](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_boolean.htm) [isDisabled](#isdisabled)() | Checks whether inbound APIs are switched off for the current user: the DisableAllAPIs feature flag, or the DisableAllInboundAPIs flag. |
 | global override virtual void [onCommitWorkFinishing](#oncommitworkfinishing)() | Performs actions after a commit is completed, such as setting the response and updating the API call. |
 | global override virtual void [onCommitWorkStarting](#oncommitworkstarting)() | Performs actions before committing changes to the database. |
 | global override virtual void [onSuccess](#onsuccess)() | Registers database changes after a successful call. |
@@ -169,18 +169,13 @@ global override void handleError(Exception error)
 global override Boolean isDisabled()
 ```
 
-Checks custom settings to determine if the API has been disabled for the current user.
+Checks whether inbound APIs are switched off for the current user: the `DisableAllAPIs` feature flag,
+or the `DisableAllInboundAPIs` flag.
+A service that extends `API_Inbound` or `API_Outbound` cannot override this method. To switch one service off,
+untick `IsActive__c` on its `ApiSetting__mdt` record, or set a `RequiredFeatureFlag__c` or `BypassFeatureFlag__c`
+on that record.
 
-**Returns** [Boolean](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_boolean.htm) — True if the API is disabled, false otherwise.
-
-**Example**
-
-```apex
-global override Boolean isDisabled()
-{
-    return super.isDisabled() || customDisableCheck();
-}
-```
+**Returns** [Boolean](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_boolean.htm) — True if the API is switched off, false otherwise.
 
 </div>
 

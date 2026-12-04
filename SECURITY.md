@@ -75,6 +75,15 @@ The `Component` and `Navigation` Lightning Message Channels are marked `isExpose
 
 The scanner flags any field whose name contains a word such as Key, Hash, Credential, Bypass or Encrypted. The fields it finds here hold idempotency keys, request hashes, deduplication keys, bypass switches, and the name of a Named Credential (a stored, reusable connection definition). None holds a password, token or secret, so none needs to move into protected metadata, which would also hide the value from your own admins. Released field names cannot be renamed.
 
+The package does store one key: the key it uses to encrypt the hidden values it keeps on API calls, API issues and chain runs. It is kept in a protected custom setting, `EncryptionKey__c`, which in the managed package only the framework can read.
+
+### Constant names that look like secrets
+
+The scanner also flags a constant whose name contains a word such as Encrypt or Hash and whose value is a piece of text. It finds two such constants here. Neither holds a password, key or secret:
+
+- `UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED` holds the word `Encrypted`. That is one of the two values of the Reusable Data Protection field on an API call, an API issue or a chain run. The value says that a masking rule hid part of the record's data, and that the real value was kept, encrypted, on the record so a retry or the next step can use it.
+- `SVC_EncryptedValue.MASKED_TEXT_HASH_PREFIX` holds the fixed text `maskedText:`. The framework puts it in front of a masked text before it makes a hash of that text, so that an empty masked text still gets a hash. Anyone can read this text in the source, and knowing it opens nothing.
+
 ### Test files for the streaming monitor
 
 The Jest tests for the streaming monitor, under `lwc/streamingMonitor/__tests__/`, dispatch events with `bubbles` and `composed` set to true. The component itself sends its events with neither option, and its parent listens on the child tag in its own template, so in a browser no event crosses a component boundary. The scanner reads test files like any other file, so it reports each of those test events. A `__tests__` folder is never part of the package, so none of them runs in your org.

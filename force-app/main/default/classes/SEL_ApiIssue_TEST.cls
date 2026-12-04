@@ -8,7 +8,7 @@
  *
  * @group Web Services
  *
- * @date February 2026, November 2026
+ * @date February 2026, December 2026
  */
 @IsTest(seeAllData=false isParallel=false)
 @SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs,PMD.CognitiveComplexity,PMD.CyclomaticComplexity')
@@ -70,6 +70,17 @@ private class SEL_ApiIssue_TEST
 	private static final String INDEX_ACTION_NAME = TRG_SetTriggeringRecordIndex.class.getName();
 
 	/**
+	 * @description The request parameters an issue is saved with, in the test that reads its encrypted field by Id.
+	 */
+	private static final String STORED_PARAMETERS = 'the stored parameters';
+
+	/**
+	 * @description The text an issue is saved with in its Hidden Request Parameters field, in the test that reads that
+	 * field by Id. The selector reads the field as it is and never opens it, so any text will do.
+	 */
+	private static final String STORED_ENCRYPTED_TEXT = 'the stored encrypted text';
+
+	/**
 	 * @description Saves a test administrator and a low-privilege user once, before the tests run, so a test can run as
 	 * either of them. A user cannot be saved in the same transaction as the test's other records (Salesforce refuses that
 	 * mix with a MIXED_DML_OPERATION error), so the users are saved here, in a transaction of their own.
@@ -118,6 +129,41 @@ private class SEL_ApiIssue_TEST
 		List<ApiIssue__c> results = new SEL_ApiIssue().findByFailedApiCall(record.Id, serviceName, hashParameter);
 
 		Assert.areEqual(1, results.size(), 'Should return the matching failure record');
+	}
+
+	/**
+	 * @description Tests that findOpenByFailedApiCallHashes returns the open issues of one record and service whose hash
+	 * is any of the hashes given, a blank hash included. It leaves out an issue with another hash and a resolved issue
+	 * with a hash it was given.
+	 */
+	@IsTest
+	private static void shouldFindTheOpenIssuesOfARequestByAnyOfItsHashes()
+	{
+		Foobar__c record = (Foobar__c)TST_Builder.of(Foobar__c.SObjectType).build();
+		String serviceName = UTIL_Random.randomName();
+		String plainHash = UTIL_Crypto.generateMD5Hash(serviceName);
+		String keyedHash = UTIL_Crypto.generateMD5Hash(plainHash);
+		String otherHash = UTIL_Crypto.generateMD5Hash(keyedHash);
+		List<Object> hashes = new List<Object> {plainHash, keyedHash, null, otherHash, keyedHash};
+		List<ApiIssue__c> issues = TST_Builder.of(ApiIssue__c.SObjectType)
+				.withCount(hashes.size())
+				.withOverrides(new Map<SObjectField, Object>
+				{
+						ApiIssue__c.TriggeringRecordId__c => record.Id,
+						ApiIssue__c.ServiceName__c => serviceName
+				})
+				.withCycle(ApiIssue__c.RequestParametersHash__c, hashes)
+				.withCycle(ApiIssue__c.Status__c, new List<Object>
+				{
+						SEL_ApiIssue.STATUS_OPEN, SEL_ApiIssue.STATUS_OPEN, SEL_ApiIssue.STATUS_OPEN, SEL_ApiIssue.STATUS_OPEN, SEL_ApiIssue.STATUS_RESOLVED
+				})
+				.buildList();
+
+		List<ApiIssue__c> byTwoHashes = new SEL_ApiIssue().findOpenByFailedApiCallHashes(record.Id, serviceName, new Set<String> {plainHash, keyedHash});
+		List<ApiIssue__c> byNoHash = new SEL_ApiIssue().findOpenByFailedApiCallHashes(record.Id, serviceName, new Set<String> {null});
+
+		Assert.areEqual(new Set<Id> {issues[0].Id, issues[1].Id}, new Map<Id, ApiIssue__c>(byTwoHashes).keySet(), 'Expected the two open issues of the two hashes');
+		Assert.areEqual(new Set<Id> {issues[2].Id}, new Map<Id, ApiIssue__c>(byNoHash).keySet(), 'Expected the open issue with no hash');
 	}
 
 	/**
@@ -319,7 +365,7 @@ private class SEL_ApiIssue_TEST
 
 		System.runAs(getLowPrivilegeUser())
 		{
-			results = new SharingEnforcedReader().findOpenByTriggeringRecordValue(reference, serviceName, hashParameter);
+			results = new SharingEnforcedReader().findOpenByTriggeringRecordValue(reference, serviceName, new Set<String> {hashParameter});
 		}
 
 		Assert.areEqual(new List<Id> {issues[0].Id}, extractIdsInOrder(results), 'Expected only the open issue for the reference, got ' + results);
@@ -341,7 +387,7 @@ private class SEL_ApiIssue_TEST
 		String hashParameter = UTIL_Crypto.generateMD5Hash(serviceName);
 		List<ApiIssue__c> issues = insertTwoOpenIssues(serviceName, hashParameter, new List<Object> {reference, lowerCaseReference});
 
-		List<ApiIssue__c> results = new SEL_ApiIssue().findOpenByTriggeringRecordValue(reference, serviceName, hashParameter);
+		List<ApiIssue__c> results = new SEL_ApiIssue().findOpenByTriggeringRecordValue(reference, serviceName, new Set<String> {hashParameter});
 
 		Assert.areEqual(new List<Id> {issues[0].Id}, extractIdsInOrder(results), 'Expected only the issue whose reference has the same case, got ' + results);
 	}
@@ -361,7 +407,7 @@ private class SEL_ApiIssue_TEST
 		String hashParameter = UTIL_Crypto.generateMD5Hash(serviceName);
 		List<ApiIssue__c> issues = insertTwoOpenIssues(serviceName, hashParameter, new List<Object> {null, reference});
 
-		List<ApiIssue__c> results = new SEL_ApiIssue().findOpenByTriggeringRecordValue(null, serviceName, hashParameter);
+		List<ApiIssue__c> results = new SEL_ApiIssue().findOpenByTriggeringRecordValue(null, serviceName, new Set<String> {hashParameter});
 
 		Assert.areEqual(new List<Id> {issues[0].Id}, extractIdsInOrder(results), 'Expected only the issue with a blank Triggering Record Id, got ' + results);
 	}
@@ -1185,6 +1231,265 @@ private class SEL_ApiIssue_TEST
 	}
 
 	/**
+	 * @description The read of issues by Id for running their request again returns the Reusable Data Protection field:
+	 * `Masked` on an issue whose stored value is `Masked`, and blank on a clean issue. A retry or a replay reads the issue
+	 * this way, so it can refuse a request whose value was hidden.
+	 *
+	 * @see SEL_ApiIssue.findByIdForRunAgain
+	 */
+	@IsTest
+	private static void shouldLoadTheReusableDataProtectionOfIssuesToRunAgain()
+	{
+		Map<Id, String> expectedValueByIssueId = insertMaskedAndCleanIssues(new Map<SObjectField, Object>());
+
+		List<ApiIssue__c> foundIssues = new SEL_ApiIssue().findByIdForRunAgain(expectedValueByIssueId.keySet());
+
+		Assert.areEqual(expectedValueByIssueId.size(), foundIssues.size(), 'Expected both seeded issues, got ' + foundIssues.size());
+		assertStoredReusableDataProtection(expectedValueByIssueId, foundIssues);
+	}
+
+	/**
+	 * @description A user with the fewest permissions, who owns none of the issues, still reads the Hidden Request
+	 * Parameters field of an issue by its Id, and no other text of the issue. The read runs in system mode and ignores
+	 * sharing: users are not given access to the field, and the issue may belong to another user.
+	 *
+	 * @see SEL_ApiIssue.findEncryptedFieldsById
+	 */
+	@IsTest
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	private static void shouldFindTheEncryptedFieldOfAnotherUsersIssueById()
+	{
+		ApiIssue__c issue = (ApiIssue__c)TST_Builder.of(ApiIssue__c.SObjectType)
+				.withOverrides(new Map<SObjectField, Object>
+				{
+						ApiIssue__c.Status__c => SEL_ApiIssue.STATUS_OPEN,
+						ApiIssue__c.RequestParameters__c => STORED_PARAMETERS,
+						ApiIssue__c.HiddenRequestParameters__c => STORED_ENCRYPTED_TEXT,
+						ApiIssue__c.ReusableDataProtection__c => UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED
+				})
+				.withoutInsertion()
+				.build();
+		DML_Builder.newTransaction().withSystemMode().doInsert(issue).execute();
+		List<ApiIssue__c> foundIssues;
+
+		System.runAs(getLowPrivilegeUser())
+		{
+			foundIssues = new SEL_ApiIssue().findEncryptedFieldsById(new Set<Id> {issue.Id});
+		}
+
+		Assert.areEqual(1, foundIssues.size(), 'Expected the issue another user wrote, got ' + foundIssues.size() + ' issues');
+		Assert.areEqual(STORED_ENCRYPTED_TEXT, foundIssues[0].HiddenRequestParameters__c, 'Expected the stored encrypted text');
+		Assert.isFalse(foundIssues[0].isSet(ApiIssue__c.RequestParameters__c), 'Expected the request parameters not to be read');
+	}
+
+	/**
+	 * @description The read of issues by Id for running their request again returns an empty list for a null set of Ids,
+	 * and makes no query.
+	 *
+	 * @see SEL_ApiIssue.findByIdForRunAgain
+	 */
+	@IsTest
+	private static void shouldReturnAnEmptyListWithNoQueryWhenTheIdsToRunAgainAreNull()
+	{
+		Integer queriesBefore = UTIL_Limits.soqlQueries().used();
+
+		List<ApiIssue__c> foundIssues = new SEL_ApiIssue().findByIdForRunAgain(null);
+
+		Integer queriesUsed = UTIL_Limits.soqlQueries().used() - queriesBefore;
+		Assert.isTrue(foundIssues.isEmpty(), 'Expected an empty list, got ' + foundIssues.size());
+		Assert.areEqual(0, queriesUsed, 'Expected no query, got ' + queriesUsed);
+	}
+
+	/**
+	 * @description The read of issues by Id for running their request again returns an empty list for an empty set of
+	 * Ids, and makes no query.
+	 *
+	 * @see SEL_ApiIssue.findByIdForRunAgain
+	 */
+	@IsTest
+	private static void shouldReturnAnEmptyListWithNoQueryWhenTheIdsToRunAgainAreEmpty()
+	{
+		Integer queriesBefore = UTIL_Limits.soqlQueries().used();
+
+		List<ApiIssue__c> foundIssues = new SEL_ApiIssue().findByIdForRunAgain(new Set<Id>());
+
+		Integer queriesUsed = UTIL_Limits.soqlQueries().used() - queriesBefore;
+		Assert.isTrue(foundIssues.isEmpty(), 'Expected an empty list, got ' + foundIssues.size());
+		Assert.areEqual(0, queriesUsed, 'Expected no query, got ' + queriesUsed);
+	}
+
+	/**
+	 * @description The read of the open issues of a service returns the Reusable Data Protection field: `Masked` on an
+	 * issue whose stored value is `Masked`, and blank on a clean issue. Retrying every open issue of a service reads them
+	 * this way.
+	 *
+	 * @see SEL_ApiIssue.findUnresolvedByService
+	 */
+	@IsTest
+	private static void shouldLoadTheReusableDataProtectionOfTheOpenIssuesOfAService()
+	{
+		String serviceName = UTIL_Random.randomName();
+		Map<Id, String> expectedValueByIssueId = insertMaskedAndCleanIssues(new Map<SObjectField, Object> {ApiIssue__c.ServiceName__c => serviceName});
+
+		List<ApiIssue__c> foundIssues = new SEL_ApiIssue().findUnresolvedByService(serviceName);
+
+		Assert.areEqual(expectedValueByIssueId.size(), foundIssues.size(), 'Expected both seeded issues, got ' + foundIssues.size());
+		assertStoredReusableDataProtection(expectedValueByIssueId, foundIssues);
+	}
+
+	/**
+	 * @description The read of the open inbound issues returns the Reusable Data Protection field: `Masked` on an issue
+	 * whose stored value is `Masked`, and blank on a clean issue.
+	 *
+	 * @see SEL_ApiIssue.findUnresolvedInbound
+	 */
+	@IsTest
+	private static void shouldLoadTheReusableDataProtectionOfTheOpenInboundIssues()
+	{
+		Map<Id, String> expectedValueByIssueId = insertMaskedAndCleanIssues(new Map<SObjectField, Object>
+		{
+				ApiIssue__c.Direction__c => SEL_ApiIssue.DIRECTION_INBOUND
+		});
+
+		List<ApiIssue__c> foundIssues = new SEL_ApiIssue().findUnresolvedInbound();
+
+		Assert.areEqual(expectedValueByIssueId.size(), foundIssues.size(), 'Expected both seeded issues, got ' + foundIssues.size());
+		assertStoredReusableDataProtection(expectedValueByIssueId, foundIssues);
+	}
+
+	/**
+	 * @description The read of the open outbound issues of a request returns the Reusable Data Protection field, though it
+	 * reads only a short list of fields: `Masked` on an issue whose stored value is `Masked`, and blank on a clean issue.
+	 * Retry Selected and the bulk retry check these issues before they send a request again.
+	 *
+	 * @see SEL_ApiIssue.findOpenOutboundByRequestParametersHashes
+	 */
+	@IsTest
+	private static void shouldLoadTheReusableDataProtectionFromTheOpenIssuesOfARequest()
+	{
+		String serviceName = UTIL_Random.randomName();
+		String hashParameter = UTIL_Crypto.generateMD5Hash(serviceName);
+		String triggeringRecordId = UTIL_Random.randomId(Foobar__c.SObjectType);
+		Map<Id, String> expectedValueByIssueId = insertMaskedAndCleanIssues(new Map<SObjectField, Object>
+		{
+				ApiIssue__c.ServiceName__c => serviceName,
+				ApiIssue__c.RequestParametersHash__c => hashParameter,
+				ApiIssue__c.TriggeringRecordId__c => triggeringRecordId,
+				ApiIssue__c.Direction__c => SEL_ApiIssue.DIRECTION_OUTBOUND
+		});
+
+		List<ApiIssue__c> foundIssues = new SEL_ApiIssue().findOpenOutboundByRequestParametersHashes
+				(
+						new Set<String> {serviceName},
+						new Set<String> {hashParameter},
+						new Set<String> {triggeringRecordId}
+				);
+
+		Assert.areEqual(expectedValueByIssueId.size(), foundIssues.size(), 'Expected both seeded issues, got ' + foundIssues.size());
+		assertStoredReusableDataProtection(expectedValueByIssueId, foundIssues);
+	}
+
+	/**
+	 * @description A user whose only permission set gives read and edit on issues, and no access at all to the Reusable
+	 * Data Protection field, can still update an issue read by findById. That is the case for every permission set made
+	 * before the field existed.
+	 *
+	 * findById returns the default fields, which leave the field out, so reading it on the issue throws, and the user's
+	 * save in user mode does not carry it. The save succeeds, and the stored field keeps `Masked`.
+	 *
+	 * @see SEL_ApiIssue.getFields
+	 */
+	@IsTest
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	private static void shouldLetAUserWithoutAccessToTheReusableDataProtectionUpdateAnIssueLoadedByFindById()
+	{
+		User editor = TST_Factory.insertUserWithOneHiddenField
+				(
+						SEL_Profile.PROFILE_MINIMUM_ACCESS,
+						new List<SObjectType> {ApiIssue__c.SObjectType},
+						new List<SObjectField> {ObjectPermissions.PermissionsRead, ObjectPermissions.PermissionsEdit},
+						ApiIssue__c.ReusableDataProtection__c
+				);
+		ApiIssue__c savedIssue = (ApiIssue__c)TST_Builder.of(ApiIssue__c.SObjectType)
+				.withOverride(ApiIssue__c.Status__c, SEL_ApiIssue.STATUS_OPEN)
+				.withOverride(ApiIssue__c.OwnerId, editor.Id)
+				.withOverride(ApiIssue__c.ReusableDataProtection__c, UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED)
+				.withoutInsertion()
+				.build();
+		DML_Builder.newTransaction().withSystemMode().doInsert(savedIssue).execute();
+
+		System.runAs(editor)
+		{
+			ApiIssue__c issue = (ApiIssue__c)new SEL_ApiIssue().findById(savedIssue.Id);
+			try
+			{
+				String unreadable = issue.ReusableDataProtection__c;
+				Assert.fail('Expected reading the field on an issue read by findById to throw, got ' + unreadable);
+			}
+			catch(Exception error)
+			{
+				Assert.isInstanceOfType(error, SObjectException.class, 'Expected an SObjectException, got ' + error.getTypeName());
+			}
+			issue.Status__c = SEL_ApiIssue.STATUS_RESOLVED;
+			DML_Builder.newTransaction().doUpdate(issue).execute();
+		}
+
+		ApiIssue__c storedIssue = (ApiIssue__c)QRY_Builder.selectFrom(ApiIssue__c.SObjectType)
+				.fields(new List<SObjectField> {ApiIssue__c.Status__c, ApiIssue__c.ReusableDataProtection__c})
+				.condition(ApiIssue__c.Id).equals(savedIssue.Id)
+				.withSystemMode()
+				.toList()[0];
+		Assert.areEqual(SEL_ApiIssue.STATUS_RESOLVED, storedIssue.Status__c, 'Expected the user\'s update to be saved, got ' + storedIssue.Status__c);
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, storedIssue.ReusableDataProtection__c, 'Expected the stored field to keep Masked, got '
+				+ storedIssue.ReusableDataProtection__c);
+	}
+
+	/**
+	 * @description Saves two open issues with the given values: one whose Reusable Data Protection field says `Masked`,
+	 * and one where it is blank. They are saved in system mode, because the field is read-only for users.
+	 *
+	 * @param overrides The values both issues get
+	 *
+	 * @return The value each issue was saved with, by issue Id; null for the clean issue
+	 */
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	private static Map<Id, String> insertMaskedAndCleanIssues(Map<SObjectField, Object> overrides)
+	{
+		List<ApiIssue__c> issues = new List<ApiIssue__c>();
+		for(String reusableDataProtection : new List<String> {UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, null})
+		{
+			issues.add((ApiIssue__c)TST_Builder.of(ApiIssue__c.SObjectType)
+					.withOverride(ApiIssue__c.Status__c, SEL_ApiIssue.STATUS_OPEN)
+					.withOverrides(overrides)
+					.withOverride(ApiIssue__c.ReusableDataProtection__c, reusableDataProtection)
+					.withoutInsertion()
+					.build());
+		}
+		DML_Builder.newTransaction().withSystemMode().doInsert(issues).execute();
+
+		Map<Id, String> valueByIssueId = new Map<Id, String>();
+		for(ApiIssue__c issue : issues)
+		{
+			valueByIssueId.put(issue.Id, issue.ReusableDataProtection__c);
+		}
+		return valueByIssueId;
+	}
+
+	/**
+	 * @description Checks that each issue found carries the Reusable Data Protection value it was saved with.
+	 *
+	 * @param expectedValueByIssueId The value each issue was saved with, by issue Id; null for a clean issue
+	 * @param foundIssues The issues the read found
+	 */
+	private static void assertStoredReusableDataProtection(Map<Id, String> expectedValueByIssueId, List<ApiIssue__c> foundIssues)
+	{
+		for(ApiIssue__c foundIssue : foundIssues)
+		{
+			Assert.areEqual(expectedValueByIssueId.get(foundIssue.Id), foundIssue.ReusableDataProtection__c, 'Expected the stored value of issue ' + foundIssue.Id);
+		}
+	}
+
+	/**
 	 * @description Saves open issues for one service, all raised for the same triggering value.
 	 *
 	 * @param triggeringValue The value written as the triggering record Id of each issue
@@ -1385,13 +1690,13 @@ private class SEL_ApiIssue_TEST
 		 *
 		 * @param triggeringRecordValue The text of the Triggering Record Id field of the request
 		 * @param serviceName The name of the web service
-		 * @param hashParameter The request parameters hash to match
+		 * @param hashParameters The request parameters hashes to match
 		 *
 		 * @return The open issues for the request
 		 */
-		public List<ApiIssue__c> findOpenByTriggeringRecordValue(String triggeringRecordValue, String serviceName, String hashParameter)
+		public List<ApiIssue__c> findOpenByTriggeringRecordValue(String triggeringRecordValue, String serviceName, Set<String> hashParameters)
 		{
-			return new SEL_ApiIssue().findOpenByTriggeringRecordValue(triggeringRecordValue, serviceName, hashParameter);
+			return new SEL_ApiIssue().findOpenByTriggeringRecordValue(triggeringRecordValue, serviceName, hashParameters);
 		}
 
 		/**

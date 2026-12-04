@@ -15,7 +15,7 @@
  *
  * @group Controllers
  *
- * @date August 2026, October 2026
+ * @date August 2026, December 2026
  */
 public inherited sharing class CTRL_ChainMonitorTypes
 {
@@ -283,16 +283,18 @@ public inherited sharing class CTRL_ChainMonitorTypes
 
 		/**
 		 * @description Why the retry-from-failed-step action is or is not available: Available,
-		 * ChainNotRetryable, ChainProcessingSuspended, ContextUnavailable, FailurePermanent,
-		 * StepNotIdempotent, CapabilityDisabled, or PermissionMissing. A stable code, not display
-		 * text; the client maps it to a label.
+		 * ChainNotRetryable, ChainProcessingSuspended, ContextValueHidden (a masking rule hid a value
+		 * in the data the run keeps, and the real value was not kept), ContextUnavailable,
+		 * FailurePermanent, StepNotIdempotent, CapabilityDisabled, or PermissionMissing. A stable code,
+		 * not display text; the client maps it to a label.
 		 */
 		@AuraEnabled
 		public String retryAvailability;
 
 		/**
 		 * @description Why the restart-from-start action is or is not available: Available,
-		 * ChainNotRestartable, ChainProcessingSuspended, RestartNotDeclared, CapabilityDisabled, or
+		 * ChainNotRestartable, ChainProcessingSuspended, RestartNotDeclared, ContextValueHidden (a
+		 * masking rule hid a value in the data the run keeps), CapabilityDisabled, or
 		 * PermissionMissing. A stable code, not display text; the client maps it to a label.
 		 */
 		@AuraEnabled

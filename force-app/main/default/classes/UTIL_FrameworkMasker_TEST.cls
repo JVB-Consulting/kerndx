@@ -8,10 +8,10 @@
  *
  * @group Data Masking
  *
- * @date April 2026, November 2026
+ * @date April 2026, December 2026
  */
 @IsTest(seeAllData=false isParallel=false)
-@SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs,PMD.ExcessiveParameterList,PMD.CyclomaticComplexity,PMD.NcssTypeCount')
+@SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs,PMD.CognitiveComplexity,PMD.ExcessiveParameterList,PMD.CyclomaticComplexity,PMD.NcssTypeCount')
 private class UTIL_FrameworkMasker_TEST
 {
 	/**
@@ -233,6 +233,11 @@ private class UTIL_FrameworkMasker_TEST
 	private static final String PLAIN_VALUE = 'some value';
 
 	/**
+	 * @description The service name of the API call whose kept value a test saves.
+	 */
+	private static final String KEPT_VALUE_SERVICE_NAME = UTIL_FrameworkMasker_TEST.class.getName();
+
+	/**
 	 * @description A JSON key pattern that matches only the key named password.
 	 */
 	private static final String PASSWORD_KEY_PATTERN = '^password$';
@@ -267,6 +272,47 @@ private class UTIL_FrameworkMasker_TEST
 	 * other.
 	 */
 	private static final Integer SECRET_VALUE_LENGTH = 12;
+
+	/**
+	 * @description A valid JSON number whose exponent is too large for an Apex Decimal, so it cannot be turned into one.
+	 */
+	private static final String NUMBER_A_DECIMAL_CANNOT_HOLD = '1e9999999999';
+
+	/**
+	 * @description The example pattern of the masking guide for secrets in text that is not JSON. It finds a secret key
+	 * name, with or without quotes, followed by a colon or an equals sign, and captures everything up to the start of the
+	 * value. The value runs up to the next space, comma, quote, ampersand or closing bracket.
+	 */
+	private static final String GUIDE_EXAMPLE_PATTERN =
+			'(?i)(["\']?(?:password|passwd|secret|token|api[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token)["\']?\\s*[:=]\\s*["\']?)[^\\s"\',&}\\]]+';
+
+	/**
+	 * @description The example replacement of the masking guide: the captured key and separator, followed by three stars
+	 * in place of the value.
+	 */
+	private static final String GUIDE_EXAMPLE_REPLACEMENT = '$1***';
+
+	/**
+	 * @description Each text the guide's example pattern is tested on, mapped to the text expected after masking. The
+	 * first six hold the secret `hunter2` in a shape that is not JSON; the last three hold no secret and stay unchanged.
+	 */
+	private static final Map<String, String> GUIDE_EXAMPLE_EXPECTED_RESULTS = new Map<String, String>
+	{
+			'{password=hunter2, user=bob}' => '{password=***, user=bob}',
+			'Request failed for {password=hunter2, user=bob}' => 'Request failed for {password=***, user=bob}',
+			'grant_type=password&client_secret=hunter2&username=bob' => 'grant_type=password&client_secret=***&username=bob',
+			'Login failed: password: hunter2' => 'Login failed: password: ***',
+			'{\'password\':\'hunter2\'}' => '{\'password\':\'***\'}',
+			'{password: "hunter2"}' => '{password: "***"}',
+			'{"token_type":"bearer","expires":3600}' => '{"token_type":"bearer","expires":3600}',
+			'Your token expired, please sign in again' => 'Your token expired, please sign in again',
+			'{"user":"bob","city":"Paris"}' => '{"user":"bob","city":"Paris"}'
+	};
+
+	/**
+	 * @description The secret held by the texts the guide's example pattern is tested on.
+	 */
+	private static final String GUIDE_EXAMPLE_SECRET = 'hunter2';
 
 	/**
 	 * @description A minimum input length longer than every short value in the tests of a JsonKey rule with a minimum
@@ -376,6 +422,52 @@ private class UTIL_FrameworkMasker_TEST
 	 * @description A 16-digit Visa test number that passes the Luhn check, placed in the middle of the long digit texts.
 	 */
 	private static final String VISA_TEST_CARD = '4111111111111111';
+
+	/**
+	 * @description Name of the test rule that hides the word `Masked`, a value of the Reusable Data Protection field.
+	 */
+	private static final String MASKED_WORD_RULE_NAME = 'MaskedWordRule';
+
+	/**
+	 * @description Where the masker writes its warning that a target names a field no target ever changes.
+	 */
+	private static final String NAMED_TARGET_SKIPPED_WARNING_LOCATION = UTIL_FrameworkMasker.class.getName() + UTIL_String.DOT + 'selectApplicableTargets';
+
+	/**
+	 * @description The flood-control key the masker puts on its warning that a target names a field no target ever
+	 * changes, for the test rule and the Reusable Data Protection field of an API call.
+	 */
+	private static final String NAMED_TARGET_SKIPPED_FINGERPRINT = 'masking:named-target-skipped:' + MASKED_WORD_RULE_NAME + UTIL_String.COLON
+			+ UTIL_SObjectDescribe.getObjectNameFromType(ApiCall__c.SObjectType) + UTIL_String.DOT
+			+ UTIL_SObjectDescribe.getCachedFieldName(ApiCall__c.ReusableDataProtection__c);
+
+	/**
+	 * @description The text the test rule puts where it finds the word `Masked`.
+	 */
+	private static final String MASKED_WORD_REPLACEMENT = '[WORD_HIDDEN]';
+
+	/**
+	 * @description The word the encrypted fields test saves in an encrypted field and in an ordinary text field.
+	 */
+	private static final String ENCRYPTED_FIELD_WORD = 'EncryptedFieldWord';
+
+	/**
+	 * @description The Reusable Data Protection field of each object that has one: an API call, an API issue and a chain
+	 * run. The tests read it back from the stored row beside the field the rule changed. The list is written out here
+	 * on purpose, apart from the masker's own list, so a field missing from the masker's list makes a test fail.
+	 */
+	private static final Map<SObjectType, SObjectField> REUSABLE_DATA_PROTECTION_FIELD_BY_OBJECT_TYPE = new Map<SObjectType, SObjectField>
+	{
+			ApiCall__c.SObjectType => ApiCall__c.ReusableDataProtection__c,
+			ApiIssue__c.SObjectType => ApiIssue__c.ReusableDataProtection__c,
+			AsyncChainExecution__c.SObjectType => AsyncChainExecution__c.ReusableDataProtection__c
+	};
+
+	/**
+	 * @description An Idempotency-Key an inbound test call carries. The framework keeps the response of such a call so it
+	 * can send it again when the same request comes back.
+	 */
+	private static final String TEST_IDEMPOTENCY_KEY = 'order-' + UTIL_Random.randomAlphanumeric(12);
 
 	/**
 	 * @description A 19-digit number that passes the Luhn check, followed by a space: the unit the long text of 19-digit
@@ -568,6 +660,46 @@ private class UTIL_FrameworkMasker_TEST
 	 * the 255 characters `Foobar__c.Text__c` can hold.
 	 */
 	private static final Integer GROWING_LETTER_COUNT = 200;
+
+	/**
+	 * @description Where the warning is written when a stored value is refused because the record was read without its
+	 * Reusable Data Protection field.
+	 */
+	private static final String UNREADABLE_PROTECTION_WARNING_LOCATION = UTIL_FrameworkMasker.class.getName() + UTIL_String.DOT + 'readWorkingFieldValue';
+
+	/**
+	 * @description The flood-control key of that warning for an API call: one key for each object, so the repeats for
+	 * calls are counted under one key.
+	 */
+	private static final String UNREADABLE_PROTECTION_FINGERPRINT = 'masking:unreadable-protection:'
+			+ UTIL_SObjectDescribe.getObjectNameFromType(ApiCall__c.SObjectType);
+
+	/**
+	 * @description The number of calls in the tests that load the Reusable Data Protection field for a list.
+	 */
+	private static final Integer CALLS_IN_A_LIST = 5;
+
+	/**
+	 * @description The request parameters a call is saved with in the tests that load the Reusable Data Protection of a
+	 * call whose field was never set.
+	 */
+	private static final String STORED_PARAMETERS = 'the stored parameters';
+
+	/**
+	 * @description The address a call is saved with in the same tests.
+	 */
+	private static final String STORED_ADDRESS = 'https://example.com/the-stored-address';
+
+	/**
+	 * @description The response a call is saved with in the same tests.
+	 */
+	private static final String STORED_RESPONSE = 'the stored response';
+
+	/**
+	 * @description A text that differs from every text a call is saved with in the same tests. It stands for the real text
+	 * that code still holds in memory after it saved a call.
+	 */
+	private static final String REAL_PARAMETERS = 'the real parameters';
 
 	/**
 	 * @description A letter the growing rule leaves as it is. It pads a growing text so that its masked text has an exact
@@ -2562,6 +2694,33 @@ private class UTIL_FrameworkMasker_TEST
 	}
 
 	/**
+	 * @description A JsonKey rule reads JSON only, so the masking guide shows a Regex rule for secrets in text that is not
+	 * JSON.
+	 *
+	 * This test runs the guide's example pattern and replacement as a Regex rule. It replaces the secret in each of
+	 * six shapes that are not JSON (an Apex map written as text, a form body, a sentence, single quotes, a key without
+	 * quotes), and leaves three texts without a secret unchanged.
+	 */
+	@IsTest
+	private static void shouldMaskASecretInTextThatIsNotJsonWithTheExamplePatternOfTheGuide()
+	{
+		System.runAs(getTestAdmin())
+		{
+			mockTargetForFoobarText(SEL_MaskingRule.MODE_REGEX, GUIDE_EXAMPLE_PATTERN, GUIDE_EXAMPLE_REPLACEMENT, null);
+			UTIL_FrameworkMasker.FieldMasker masker = UTIL_FrameworkMasker.forField(Foobar__c.Text__c);
+
+			for(String input : GUIDE_EXAMPLE_EXPECTED_RESULTS.keySet())
+			{
+				UTIL_FrameworkMasker.MaskingResult result = masker.mask(input);
+
+				Assert.isFalse(result.maskedValue.contains(GUIDE_EXAMPLE_SECRET), 'Expected no secret left in ' + input);
+				Assert.areEqual(GUIDE_EXAMPLE_EXPECTED_RESULTS.get(input), result.maskedValue, 'Expected the guide example result for ' + input);
+				Assert.isFalse(result.hadErrors, 'Expected no rule error for ' + input);
+			}
+		}
+	}
+
+	/**
 	 * @description Tests that a rule with an invalid regex is caught, flagged, and that
 	 * LogAndContinue (the default FailureAction when unset) leaves the value unchanged and
 	 * adds the rule to the per-transaction invalidation set.
@@ -3774,6 +3933,123 @@ private class UTIL_FrameworkMasker_TEST
 	}
 
 	/**
+	 * @description A value read one token at a time can hold a valid JSON number that an Apex Decimal cannot hold.
+	 *
+	 * The value goes to the text search, which replaces the secret and keeps the number as written. The rule does not fail:
+	 * no error is recorded, and under Log and Continue the rule still masks a later value in the same transaction.
+	 */
+	@IsTest
+	private static void shouldNotFailTheRuleForANumberTooLargeToCopy()
+	{
+		System.runAs(getTestAdmin())
+		{
+			registerMockJsonKeyRuleOnApiCallRequest(TEST_RULE_NAME, PASSWORD_KEY_PATTERN, PASSWORD_REPLACEMENT, FIRST_RULE_ORDER, SEL_MaskingRule.FAILURE_LOG_AND_CONTINUE);
+			String secret = UTIL_Random.randomAlphabetic(SECRET_VALUE_LENGTH);
+			String laterSecret = UTIL_Random.randomAlphabetic(SECRET_VALUE_LENGTH);
+			UTIL_FrameworkMasker.FieldMasker masker = UTIL_FrameworkMasker.forField(ApiCall__c.Request__c);
+
+			UTIL_FrameworkMasker.MaskingResult result = masker.mask(buildAboveTheStructureLine('{"amount":' + NUMBER_A_DECIMAL_CANNOT_HOLD + ',"password":"' + secret + '"}'));
+			UTIL_FrameworkMasker.MaskingResult laterResult = masker.mask(buildAboveTheStructureLine(buildPasswordObject(laterSecret)));
+
+			Assert.areEqual(buildAboveTheStructureLine('{"amount":' + NUMBER_A_DECIMAL_CANNOT_HOLD + ',"password":"' + PASSWORD_REPLACEMENT + '"}'), result.maskedValue,
+					'Expected the secret replaced and the number kept as written');
+			Assert.isFalse(result.hadErrors, 'Expected no error recorded');
+			Assert.isFalse(result.failedRuleDeveloperNames.contains(TEST_RULE_NAME), 'Expected the rule not to be named as failed');
+			Assert.areEqual(buildAboveTheStructureLine(MASKED_PASSWORD_PAIR), laterResult.maskedValue, 'Expected the rule to mask a later value in the same transaction');
+		}
+	}
+
+	/**
+	 * @description Under Write Failure Marker, a value read one token at a time that holds a valid JSON number an Apex
+	 * Decimal cannot hold is masked by the text search. It does not get the failure marker, because it is valid JSON and
+	 * its secret can be replaced safely.
+	 */
+	@IsTest
+	private static void shouldMaskAndNotMarkAValueWithANumberTooLargeToCopy()
+	{
+		System.runAs(getTestAdmin())
+		{
+			registerMockJsonKeyRuleOnApiCallRequest(TEST_RULE_NAME, PASSWORD_KEY_PATTERN, PASSWORD_REPLACEMENT, FIRST_RULE_ORDER, SEL_MaskingRule.FAILURE_WRITE_FAILURE_MARKER);
+			String secret = UTIL_Random.randomAlphabetic(SECRET_VALUE_LENGTH);
+
+			UTIL_FrameworkMasker.MaskingResult result = UTIL_FrameworkMasker.forField(ApiCall__c.Request__c)
+					.mask(buildAboveTheStructureLine('[' + NUMBER_A_DECIMAL_CANNOT_HOLD + ',' + buildPasswordObject(secret) + ']'));
+
+			Assert.areNotEqual(UTIL_FrameworkMasker.FAILURE_MARKER, result.maskedValue, 'Expected the value masked, not replaced by the failure marker');
+			Assert.areEqual(buildAboveTheStructureLine('[' + NUMBER_A_DECIMAL_CANNOT_HOLD + ',' + MASKED_PASSWORD_PAIR + ']'), result.maskedValue,
+					'Expected the secret replaced and the number kept as written');
+		}
+	}
+
+	/**
+	 * @description Under Block DML, a value read one token at a time that holds a valid JSON number an Apex Decimal cannot
+	 * hold is masked by the text search and saved. The rule does not fail, so it does not stop the save.
+	 */
+	@IsTest
+	private static void shouldSaveAValueWithANumberTooLargeToCopyMaskedUnderBlockDml()
+	{
+		System.runAs(getTestAdmin())
+		{
+			registerMockJsonKeyRuleOnApiCallRequest(TEST_RULE_NAME, PASSWORD_KEY_PATTERN, PASSWORD_REPLACEMENT, FIRST_RULE_ORDER, SEL_MaskingRule.FAILURE_BLOCK_DML);
+			String secret = UTIL_Random.randomAlphabetic(SECRET_VALUE_LENGTH);
+
+			UTIL_FrameworkMasker.MaskingResult result = UTIL_FrameworkMasker.forField(ApiCall__c.Request__c)
+					.mask(buildAboveTheStructureLine('[' + NUMBER_A_DECIMAL_CANNOT_HOLD + ',' + buildPasswordObject(secret) + ']'));
+
+			Assert.areEqual(buildAboveTheStructureLine('[' + NUMBER_A_DECIMAL_CANNOT_HOLD + ',' + MASKED_PASSWORD_PAIR + ']'), result.maskedValue,
+					'Expected the secret replaced and the number kept as written');
+			Assert.isFalse(result.hadErrors, 'Expected no error recorded');
+		}
+	}
+
+	/**
+	 * @description A value read one token at a time that holds a valid JSON number an Apex Decimal cannot hold goes to
+	 * the text search. When the secret key there holds an object, the text search cannot hide it safely, so the stored
+	 * value is the failure marker. No secret is stored, and no error is recorded. The rule is on Log and Continue: a rule
+	 * that failed there would store the value as it came, so the marker with no error shows the rule did not fail.
+	 */
+	@IsTest
+	private static void shouldStoreTheMarkerForAnObjectUnderASecretKeyBesideANumberTooLargeToCopy()
+	{
+		System.runAs(getTestAdmin())
+		{
+			registerMockJsonKeyRuleOnApiCallRequest(TEST_RULE_NAME, PASSWORD_KEY_PATTERN, PASSWORD_REPLACEMENT, FIRST_RULE_ORDER, SEL_MaskingRule.FAILURE_LOG_AND_CONTINUE);
+			String secret = UTIL_Random.randomAlphabetic(SECRET_VALUE_LENGTH);
+
+			UTIL_FrameworkMasker.MaskingResult result = UTIL_FrameworkMasker.forField(ApiCall__c.Request__c)
+					.mask(buildAboveTheStructureLine('[' + NUMBER_A_DECIMAL_CANNOT_HOLD + ',' + buildPasswordObjectHoldingAnObject(secret) + ']'));
+
+			Assert.areEqual(UTIL_FrameworkMasker.FAILURE_MARKER, result.maskedValue, 'Expected the failure marker stored in place of the value');
+			Assert.isFalse(result.maskedValue.contains(secret), 'Expected no secret stored');
+			Assert.isFalse(result.hadErrors, 'Expected no error recorded');
+		}
+	}
+
+	/**
+	 * @description Under Block DML, a value read one token at a time that holds a valid JSON number an Apex Decimal cannot
+	 * hold goes to the text search. When the secret key there holds a list, the text search cannot hide it safely, so the
+	 * stored value is the failure marker.
+	 *
+	 * Nothing stops the save, no secret is stored, and no error is recorded.
+	 */
+	@IsTest
+	private static void shouldStoreTheMarkerForAListUnderASecretKeyBesideANumberTooLargeToCopy()
+	{
+		System.runAs(getTestAdmin())
+		{
+			registerMockJsonKeyRuleOnApiCallRequest(TEST_RULE_NAME, PASSWORD_KEY_PATTERN, PASSWORD_REPLACEMENT, FIRST_RULE_ORDER, SEL_MaskingRule.FAILURE_BLOCK_DML);
+			String secret = UTIL_Random.randomAlphabetic(SECRET_VALUE_LENGTH);
+
+			UTIL_FrameworkMasker.MaskingResult result = UTIL_FrameworkMasker.forField(ApiCall__c.Request__c)
+					.mask(buildAboveTheStructureLine('[' + NUMBER_A_DECIMAL_CANNOT_HOLD + ',' + buildPasswordObjectHoldingAList(secret) + ']'));
+
+			Assert.areEqual(UTIL_FrameworkMasker.FAILURE_MARKER, result.maskedValue, 'Expected the failure marker stored in place of the value');
+			Assert.isFalse(result.maskedValue.contains(secret), 'Expected no secret stored');
+			Assert.isFalse(result.hadErrors, 'Expected no error recorded');
+		}
+	}
+
+	/**
 	 * @description Two JSON objects can follow each other with nothing between them. The value is still not one JSON
 	 * value, and the secret in the second object is not stored.
 	 */
@@ -4393,6 +4669,1560 @@ private class UTIL_FrameworkMasker_TEST
 			Assert.areEqual('fb1f69f6-6768-4768-' + CARD_REPLACEMENT, result.maskedValue, 'An explicit target on the run key is the administrator\'s deliberate choice and fires');
 			Assert.areEqual(1, result.rulesMatched, 'The explicit rule should report its match');
 		}
+	}
+
+	/**
+	 * @description Tests that a target that covers every field of an API issue leaves the issue's Idempotency-Key as it was
+	 * saved. A retry sends the key to the other system again, so a hidden key would make the retry look like a new
+	 * request. The same card number in an ordinary text field is hidden, which shows that the rule ran.
+	 */
+	@IsTest
+	private static void shouldLeaveTheIssueIdempotencyKeyAloneUnderACoverAllTarget()
+	{
+		System.runAs(getTestAdmin())
+		{
+			TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+			MaskingRule__mdt cardRule = registerShippedCardRuleOnEveryFieldOf(ApiIssue__c.SObjectType);
+
+			SObject storedIssue = saveWithValueInTwoFields(ApiIssue__c.IdempotencyKey__c, ApiIssue__c.ErrorMessages__c, VISA_TEST_CARD, new SEL_ApiIssue());
+
+			Assert.areEqual(VISA_TEST_CARD, storedIssue.get(ApiIssue__c.IdempotencyKey__c), 'Expected the Idempotency-Key to be stored as it was given');
+			Assert.areEqual(cardRule.Replacement__c, storedIssue.get(ApiIssue__c.ErrorMessages__c), 'Expected the card number in an ordinary text field to be hidden');
+		}
+	}
+
+	/**
+	 * @description Tests that a target that covers every field leaves the Triggering Record Id as it was saved, on an API
+	 * call and on an API issue. The framework finds the calls and issues of a record by this field, so a hidden value
+	 * would never match the record again. A card number in an ordinary text field is hidden, so the rule ran.
+	 */
+	@IsTest
+	private static void shouldLeaveTheTriggeringRecordIdAloneUnderACoverAllTarget()
+	{
+		System.runAs(getTestAdmin())
+		{
+			TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+			MaskingRule__mdt callCardRule = registerShippedCardRuleOnEveryFieldOf(ApiCall__c.SObjectType);
+			MaskingRule__mdt issueCardRule = registerShippedCardRuleOnEveryFieldOf(ApiIssue__c.SObjectType);
+
+			SObject storedCall = saveWithValueInTwoFields(ApiCall__c.TriggeringRecordId__c, ApiCall__c.Response__c, VISA_TEST_CARD, new SEL_ApiCall());
+			SObject storedIssue = saveWithValueInTwoFields(ApiIssue__c.TriggeringRecordId__c, ApiIssue__c.ErrorMessages__c, VISA_TEST_CARD, new SEL_ApiIssue());
+
+			Assert.areEqual(VISA_TEST_CARD, storedCall.get(ApiCall__c.TriggeringRecordId__c), 'Expected the Triggering Record Id of the call to be stored as it was given');
+			Assert.areEqual(callCardRule.Replacement__c, storedCall.get(ApiCall__c.Response__c), 'Expected the card number in an ordinary text field of the call to be hidden');
+			Assert.areEqual(VISA_TEST_CARD, storedIssue.get(ApiIssue__c.TriggeringRecordId__c), 'Expected the Triggering Record Id of the issue to be stored as it was given');
+			Assert.areEqual(issueCardRule.Replacement__c, storedIssue.get(ApiIssue__c.ErrorMessages__c), 'Expected the card number in a text field of the issue to be hidden');
+		}
+	}
+
+	/**
+	 * @description Tests that a target that covers every field of a chain run leaves the run's deduplication key as it was
+	 * saved. The chain engine compares this key to stop a second run of the same work, so a hidden key would never match.
+	 * A card number in an ordinary text field is hidden, so the rule ran.
+	 */
+	@IsTest
+	private static void shouldLeaveTheDeduplicationKeyAloneUnderACoverAllTarget()
+	{
+		System.runAs(getTestAdmin())
+		{
+			TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+			MaskingRule__mdt cardRule = registerShippedCardRuleOnEveryFieldOf(AsyncChainExecution__c.SObjectType);
+
+			SObject storedRun = saveWithValueInTwoFields
+					(
+							AsyncChainExecution__c.DeclaredDeduplicationKey__c,
+							AsyncChainExecution__c.ErrorMessage__c,
+							VISA_TEST_CARD,
+							new SEL_AsyncChainExecution()
+					);
+
+			Assert.areEqual(VISA_TEST_CARD, storedRun.get(AsyncChainExecution__c.DeclaredDeduplicationKey__c), 'Expected the deduplication key to be stored as it was given');
+			Assert.areEqual(cardRule.Replacement__c, storedRun.get(AsyncChainExecution__c.ErrorMessage__c), 'Expected the card number in an ordinary text field to be hidden');
+		}
+	}
+
+	/**
+	 * @description Tests that a target that covers every field of a chain run leaves the chain's name as it was saved. The
+	 * chain engine and the chain monitor find runs by this name, so a hidden name would never match. The same card number
+	 * in an ordinary text field is hidden, which shows that the rule ran.
+	 */
+	@IsTest
+	private static void shouldLeaveTheChainNameAloneUnderACoverAllTarget()
+	{
+		System.runAs(getTestAdmin())
+		{
+			TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+			MaskingRule__mdt cardRule = registerShippedCardRuleOnEveryFieldOf(AsyncChainExecution__c.SObjectType);
+
+			SObject storedRun = saveWithValueInTwoFields
+					(
+							AsyncChainExecution__c.ChainName__c,
+							AsyncChainExecution__c.ErrorMessage__c,
+							VISA_TEST_CARD,
+							new SEL_AsyncChainExecution()
+					);
+
+			Assert.areEqual(VISA_TEST_CARD, storedRun.get(AsyncChainExecution__c.ChainName__c), 'Expected the chain name to be stored as it was given');
+			Assert.areEqual(cardRule.Replacement__c, storedRun.get(AsyncChainExecution__c.ErrorMessage__c), 'Expected the card number in an ordinary text field to be hidden');
+		}
+	}
+
+	/**
+	 * @description Tests that a target that names one of the identifier fields is still applied. A target that covers every
+	 * field leaves these fields alone, but a target that names one is the administrator's own choice, so the card number
+	 * in the issue's Idempotency-Key is hidden.
+	 */
+	@IsTest
+	private static void shouldStillApplyATargetThatNamesAnIdentifierField()
+	{
+		System.runAs(getTestAdmin())
+		{
+			TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+			MaskingRule__mdt cardRule = shippedRule(SEL_MaskingRule.RULE_MASK_PAYMENT_CARD);
+			registerMockTargetOn(ApiIssue__c.SObjectType, cardRule, UTIL_SObjectDescribe.getCachedFieldName(ApiIssue__c.IdempotencyKey__c), null);
+
+			ApiIssue__c issue = (ApiIssue__c)TST_Builder.of(ApiIssue__c.SObjectType).withOverride(ApiIssue__c.IdempotencyKey__c, VISA_TEST_CARD).build();
+
+			ApiIssue__c storedIssue = (ApiIssue__c)new SEL_ApiIssue().findById(issue.Id);
+			Assert.areEqual(cardRule.Replacement__c, storedIssue.IdempotencyKey__c, 'Expected a target that names the Idempotency-Key to hide the card number in it');
+		}
+	}
+
+	/**
+	 * @description Tests that no masking target ever changes the Reusable Data Protection field, on an API call, an API
+	 * issue and a chain run. A hidden value is not one of the values the field allows, so the save would fail.
+	 *
+	 * The test rule hides the word `Masked`, one of the field's values, and names no field types. One target names the
+	 * field, and one covers every field. Each record saves, and the field still reads `Masked`. The word in an ordinary
+	 * text field is hidden, so the rule ran.
+	 */
+	@IsTest
+	private static void shouldNeverMaskTheReusableDataProtection()
+	{
+		System.runAs(getTestAdmin())
+		{
+			TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+			MaskingRule__mdt maskedWordRule = (MaskingRule__mdt)mockRuleBuilder
+					(
+							MASKED_WORD_RULE_NAME,
+							SEL_MaskingRule.MODE_REGEX,
+							UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED,
+							MASKED_WORD_REPLACEMENT,
+							FIRST_RULE_ORDER
+					)
+					.withoutInsertion(true)
+					.build();
+			Map<SObjectField, SObjectField> textFieldByProtectionField = new Map<SObjectField, SObjectField>
+			{
+					ApiCall__c.ReusableDataProtection__c => ApiCall__c.Response__c,
+					ApiIssue__c.ReusableDataProtection__c => ApiIssue__c.ErrorMessages__c,
+					AsyncChainExecution__c.ReusableDataProtection__c => AsyncChainExecution__c.ErrorMessage__c
+			};
+			for(SObjectField protectionField : textFieldByProtectionField.keySet())
+			{
+				SObjectType sObjectType = UTIL_SObjectDescribe.getCachedFieldDescribe(protectionField).getSObjectType();
+				registerMockTargetOn(sObjectType, maskedWordRule, UTIL_SObjectDescribe.getCachedFieldName(protectionField), null);
+				registerMockTargetOn(sObjectType, maskedWordRule, null, null);
+			}
+
+			for(SObjectField protectionField : textFieldByProtectionField.keySet())
+			{
+				SObjectField textField = textFieldByProtectionField.get(protectionField);
+				StoredValueSelector selector = new StoredValueSelector(new List<SObjectField> {protectionField, textField});
+
+				SObject storedRecord = saveWithValueInTwoFields(protectionField, textField, UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, selector);
+
+				String objectName = UTIL_SObjectDescribe.getObjectNameFromType(UTIL_SObjectDescribe.getCachedFieldDescribe(protectionField).getSObjectType());
+				Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, storedRecord.get(protectionField), 'Expected the field of ' + objectName + ' to read Masked');
+				Assert.areEqual(MASKED_WORD_REPLACEMENT, storedRecord.get(textField), 'Expected the word in an ordinary text field of ' + objectName + ' to be hidden');
+			}
+		}
+	}
+
+	/**
+	 * @description Tests that a wildcard skips each encrypted field, so the advisor never reports one as masked.
+	 */
+	@IsTest
+	private static void shouldExcludeAnEncryptedFieldFromEveryWildcard()
+	{
+		List<SObjectField> encryptedFields = new List<SObjectField>
+		{
+				ApiCall__c.HiddenRequestParameters__c,
+				ApiIssue__c.HiddenRequestParameters__c,
+				AsyncChainExecution__c.HiddenContextData__c
+		};
+		for(SObjectField encryptedField : encryptedFields)
+		{
+			Assert.isTrue
+					(
+							UTIL_FrameworkMasker.isExcludedFromWildcard(encryptedField),
+							'Expected the encrypted field ' + UTIL_SObjectDescribe.getCachedFieldName(encryptedField) + ' to be excluded from every wildcard'
+					);
+		}
+	}
+
+	/**
+	 * @description Tests that no masking target ever changes an encrypted field, on an API call, an API issue and a chain
+	 * run. The field holds the real text in encrypted form, so a hidden value in it would be lost for good.
+	 *
+	 * The test rule hides the word it is given. One target on each object covers every field. Each record saves with the
+	 * word in the encrypted field and in an ordinary text field. The encrypted field still holds the word. The word in
+	 * the ordinary text field is hidden, so the rule ran. Each record says `Encrypted` and its work has not ended, so the
+	 * save keeps its encrypted field.
+	 */
+	@IsTest
+	private static void shouldNeverChangeAnEncryptedField()
+	{
+		System.runAs(getTestAdmin())
+		{
+			TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+			MaskingRule__mdt wordRule = (MaskingRule__mdt)mockRuleBuilder
+					(
+							MASKED_WORD_RULE_NAME,
+							SEL_MaskingRule.MODE_REGEX,
+							ENCRYPTED_FIELD_WORD,
+							MASKED_WORD_REPLACEMENT,
+							FIRST_RULE_ORDER
+					)
+					.withoutInsertion(true)
+					.build();
+			Map<SObjectField, SObjectField> textFieldByEncryptedField = new Map<SObjectField, SObjectField>
+			{
+					ApiCall__c.HiddenRequestParameters__c => ApiCall__c.Response__c,
+					ApiIssue__c.HiddenRequestParameters__c => ApiIssue__c.ErrorMessages__c,
+					AsyncChainExecution__c.HiddenContextData__c => AsyncChainExecution__c.ErrorMessage__c
+			};
+			for(SObjectField encryptedField : textFieldByEncryptedField.keySet())
+			{
+				registerMockTargetOn(UTIL_SObjectDescribe.getCachedFieldDescribe(encryptedField).getSObjectType(), wordRule, null, null);
+			}
+
+			for(SObjectField encryptedField : textFieldByEncryptedField.keySet())
+			{
+				SObjectField textField = textFieldByEncryptedField.get(encryptedField);
+				SObjectType objectType = UTIL_SObjectDescribe.getCachedFieldDescribe(encryptedField).getSObjectType();
+				TST_Builder.Builder builder = TST_Builder.of(objectType)
+						.withOverride(encryptedField, ENCRYPTED_FIELD_WORD)
+						.withOverride(textField, ENCRYPTED_FIELD_WORD)
+						.withOverride(REUSABLE_DATA_PROTECTION_FIELD_BY_OBJECT_TYPE.get(objectType), UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED);
+				if(objectType == ApiCall__c.SObjectType)
+				{
+					builder.withOverride(ApiCall__c.Status__c, SEL_ApiCall.STATUS_PROCESSING);
+				}
+
+				SObject storedRecord = new StoredValueSelector(new List<SObjectField> {encryptedField, textField}).findById(builder.build().Id);
+
+				String objectName = UTIL_SObjectDescribe.getObjectNameFromType(objectType);
+				Assert.areEqual(ENCRYPTED_FIELD_WORD, storedRecord.get(encryptedField), 'Expected the encrypted field to be left as it is on ' + objectName);
+				Assert.areEqual(MASKED_WORD_REPLACEMENT, storedRecord.get(textField), 'Expected the word in an ordinary text field of ' + objectName + ' to be hidden');
+			}
+		}
+	}
+
+	/**
+	 * @description Tests that a target that names the Reusable Data Protection field writes a warning, once in a
+	 * transaction. The framework skips the target, and an administrator's explicit target is never skipped without a
+	 * word.
+	 *
+	 * The test asks the masker for the field's value twice, and each call reaches the code that writes the warning. The
+	 * log holds one detail row and a counter that says the warning was written once.
+	 */
+	@IsTest
+	private static void shouldWarnOnceWhenATargetNamesTheReusableDataProtection()
+	{
+		System.runAs(getTestAdmin())
+		{
+			TST_Factory.setupLoggerForTest();
+			LOG_Engine.ignoreTestMode = true;
+			MaskingRule__mdt maskedWordRule = (MaskingRule__mdt)mockRuleBuilder
+					(
+							MASKED_WORD_RULE_NAME,
+							SEL_MaskingRule.MODE_REGEX,
+							UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED,
+							MASKED_WORD_REPLACEMENT,
+							FIRST_RULE_ORDER
+					)
+					.withoutInsertion(true)
+					.build();
+			registerMockTargetOn(ApiCall__c.SObjectType, maskedWordRule, UTIL_SObjectDescribe.getCachedFieldName(ApiCall__c.ReusableDataProtection__c), null);
+
+			Test.startTest();
+			UTIL_FrameworkMasker.MaskingResult firstResult = UTIL_FrameworkMasker.forField(ApiCall__c.ReusableDataProtection__c)
+					.mask(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+			UTIL_FrameworkMasker.MaskingResult secondResult = UTIL_FrameworkMasker.forField(ApiCall__c.ReusableDataProtection__c)
+					.mask(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+			Test.stopTest();
+
+			Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, firstResult.maskedValue, 'Expected the first masking to leave the value as it is');
+			Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, secondResult.maskedValue, 'Expected the second masking to leave the value as it is');
+			assertStoredUnderFloodControl(new SEL_LogEntry().findAllByMethod(NAMED_TARGET_SKIPPED_WARNING_LOCATION), NAMED_TARGET_SKIPPED_FINGERPRINT, 1);
+		}
+	}
+
+	/**
+	 * @description Tests that a card number hidden in the request parameters of an outbound API call sets the call's
+	 * Reusable Data Protection field to `Masked` in the same save. A retry sends the stored parameters again, and they no
+	 * longer hold the real number.
+	 */
+	@IsTest
+	private static void shouldSetMaskedWhenARuleHidesAValueInAnOutboundCallsParameters()
+	{
+		System.runAs(getTestAdmin())
+		{
+			TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+			MaskingRule__mdt cardRule = registerShippedCardRuleOn(ApiCall__c.RequestParameters__c);
+
+			SObject storedCall = saveAndReadBack(ApiCall__c.SObjectType, new Map<SObjectField, Object>
+			{
+					ApiCall__c.Direction__c => SEL_ApiCall.TYPE_OUTBOUND,
+					ApiCall__c.RequestParameters__c => VISA_TEST_CARD
+			});
+
+			Assert.areEqual(cardRule.Replacement__c, storedCall.get(ApiCall__c.RequestParameters__c), 'Expected the card number in the parameters to be hidden');
+			Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, storedCall.get(ApiCall__c.ReusableDataProtection__c), 'Expected the record to read Masked');
+		}
+	}
+
+	/**
+	 * @description Tests that a card number hidden only in the logged request and response of an outbound API call leaves
+	 * the call's Reusable Data Protection field blank. The framework never sends those logs again, so a retry is still
+	 * sent. The test checks that the rule hid both values, so the blank field is not an accident.
+	 */
+	@IsTest
+	private static void shouldLeaveTheReusableDataProtectionBlankWhenARuleHidesAValueOnlyInALogField()
+	{
+		System.runAs(getTestAdmin())
+		{
+			TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+			MaskingRule__mdt cardRule = registerShippedCardRuleOn(ApiCall__c.Response__c);
+			registerShippedCardRuleOn(ApiCall__c.Request__c);
+
+			SObject storedCall = saveAndReadBack(ApiCall__c.SObjectType, new Map<SObjectField, Object>
+			{
+					ApiCall__c.Direction__c => SEL_ApiCall.TYPE_OUTBOUND,
+					ApiCall__c.Request__c => VISA_TEST_CARD,
+					ApiCall__c.Response__c => VISA_TEST_CARD
+			});
+
+			Assert.areEqual(cardRule.Replacement__c, storedCall.get(ApiCall__c.Response__c), 'Expected the card number in the response to be hidden');
+			Assert.areEqual(cardRule.Replacement__c, storedCall.get(ApiCall__c.Request__c), 'Expected the card number in the request to be hidden');
+			Assert.isNull(storedCall.get(ApiCall__c.ReusableDataProtection__c), 'Expected the record to stay blank');
+		}
+	}
+
+	/**
+	 * @description Tests that a value hidden in the request parameters or in the address of an inbound API call sets the
+	 * call's Reusable Data Protection field to `Masked`. The framework reads both again when it answers a repeat of the
+	 * request. The address is a URL field, which the shipped card rule does not cover, so the address case uses a test rule
+	 * that hides a word.
+	 */
+	@IsTest
+	private static void shouldSetMaskedWhenARuleHidesAValueInAnInboundCallsAddress()
+	{
+		System.runAs(getTestAdmin())
+		{
+			TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+			MaskingRule__mdt cardRule = registerShippedCardRuleOn(ApiCall__c.RequestParameters__c);
+			registerMockTargetOn(ApiCall__c.SObjectType, mockSecretWordRule(), UTIL_SObjectDescribe.getCachedFieldName(ApiCall__c.URL__c), null);
+
+			SObject callWithParameters = saveAndReadBack(ApiCall__c.SObjectType, new Map<SObjectField, Object>
+			{
+					ApiCall__c.Direction__c => SEL_ApiCall.TYPE_INBOUND,
+					ApiCall__c.RequestParameters__c => VISA_TEST_CARD
+			});
+			SObject callWithAddress = saveAndReadBack(ApiCall__c.SObjectType, new Map<SObjectField, Object>
+			{
+					ApiCall__c.Direction__c => SEL_ApiCall.TYPE_INBOUND,
+					ApiCall__c.URL__c => SECRET_WORD
+			});
+
+			Assert.areEqual(cardRule.Replacement__c, callWithParameters.get(ApiCall__c.RequestParameters__c), 'Expected the card number in the parameters to be hidden');
+			Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, callWithParameters.get(ApiCall__c.ReusableDataProtection__c), 'Expected the call to read Masked');
+			Assert.areEqual(SECRET_WORD_REPLACEMENT, callWithAddress.get(ApiCall__c.URL__c), 'Expected the word in the address to be hidden');
+			Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, callWithAddress.get(ApiCall__c.ReusableDataProtection__c), 'Expected the record to read Masked');
+		}
+	}
+
+	/**
+	 * @description Tests that a card number hidden in the response of an inbound API call that carries an
+	 * Idempotency-Key sets the call's Reusable Data Protection field to `Masked`. The framework sends that stored response
+	 * again when the same request comes back with the same key.
+	 */
+	@IsTest
+	private static void shouldSetMaskedWhenARuleHidesAValueInAKeptInboundResponse()
+	{
+		System.runAs(getTestAdmin())
+		{
+			TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+			MaskingRule__mdt cardRule = registerShippedCardRuleOn(ApiCall__c.Response__c);
+
+			SObject storedCall = saveAndReadBack(ApiCall__c.SObjectType, new Map<SObjectField, Object>
+			{
+					ApiCall__c.Direction__c => SEL_ApiCall.TYPE_INBOUND,
+					ApiCall__c.IdempotencyKey__c => TEST_IDEMPOTENCY_KEY,
+					ApiCall__c.Response__c => VISA_TEST_CARD
+			});
+
+			Assert.areEqual(cardRule.Replacement__c, storedCall.get(ApiCall__c.Response__c), 'Expected the card number in the response to be hidden');
+			Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, storedCall.get(ApiCall__c.ReusableDataProtection__c), 'Expected the record to read Masked');
+		}
+	}
+
+	/**
+	 * @description Tests that a card number hidden in the response of an inbound API call without an Idempotency-Key
+	 * leaves the call's Reusable Data Protection field blank. Without a key the framework never sends the response again,
+	 * so it is only a log.
+	 */
+	@IsTest
+	private static void shouldLeaveTheReusableDataProtectionBlankForAnInboundResponseWithoutAKey()
+	{
+		System.runAs(getTestAdmin())
+		{
+			TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+			MaskingRule__mdt cardRule = registerShippedCardRuleOn(ApiCall__c.Response__c);
+
+			SObject storedCall = saveAndReadBack(ApiCall__c.SObjectType, new Map<SObjectField, Object>
+			{
+					ApiCall__c.Direction__c => SEL_ApiCall.TYPE_INBOUND,
+					ApiCall__c.Response__c => VISA_TEST_CARD
+			});
+
+			Assert.areEqual(cardRule.Replacement__c, storedCall.get(ApiCall__c.Response__c), 'Expected the card number in the response to be hidden');
+			Assert.isNull(storedCall.get(ApiCall__c.ReusableDataProtection__c), 'Expected the record to stay blank');
+		}
+	}
+
+	/**
+	 * @description Tests that a card number hidden only in the request body of an inbound API call leaves the call's
+	 * Reusable Data Protection field blank. A request run again from its body has its own check: the body must match the
+	 * hash of the body as it was received.
+	 */
+	@IsTest
+	private static void shouldLeaveTheReusableDataProtectionBlankWhenOnlyAnInboundBodyIsHidden()
+	{
+		System.runAs(getTestAdmin())
+		{
+			TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+			MaskingRule__mdt cardRule = registerShippedCardRuleOn(ApiCall__c.Request__c);
+
+			SObject storedCall = saveAndReadBack(ApiCall__c.SObjectType, new Map<SObjectField, Object>
+			{
+					ApiCall__c.Direction__c => SEL_ApiCall.TYPE_INBOUND,
+					ApiCall__c.IdempotencyKey__c => TEST_IDEMPOTENCY_KEY,
+					ApiCall__c.Request__c => VISA_TEST_CARD
+			});
+
+			Assert.areEqual(cardRule.Replacement__c, storedCall.get(ApiCall__c.Request__c), 'Expected the card number in the request body to be hidden');
+			Assert.isNull(storedCall.get(ApiCall__c.ReusableDataProtection__c), 'Expected the record to stay blank');
+		}
+	}
+
+	/**
+	 * @description Tests that a card number hidden in the request parameters of an outbound API issue sets the issue's
+	 * Reusable Data Protection field to `Masked`. A Retry of the issue sends those parameters again. Keeping hidden
+	 * values is switched off, so the issue is only masked.
+	 */
+	@IsTest
+	private static void shouldSetMaskedWhenARuleHidesAValueInAnIssuesParameters()
+	{
+		System.runAs(getTestAdmin())
+		{
+			TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+			TST_Factory.newDisabledFeatureFlag(SVC_EncryptedValue.FLAG_KEEP_HIDDEN_VALUES_FOR_REUSE);
+			MaskingRule__mdt cardRule = registerShippedCardRuleOn(ApiIssue__c.RequestParameters__c);
+
+			SObject storedIssue = saveAndReadBack(ApiIssue__c.SObjectType, new Map<SObjectField, Object>
+			{
+					ApiIssue__c.Direction__c => SEL_ApiIssue.DIRECTION_OUTBOUND,
+					ApiIssue__c.RequestParameters__c => VISA_TEST_CARD
+			});
+
+			Assert.areEqual(cardRule.Replacement__c, storedIssue.get(ApiIssue__c.RequestParameters__c), 'Expected the card number in the parameters to be hidden');
+			Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, storedIssue.get(ApiIssue__c.ReusableDataProtection__c), 'Expected the record to read Masked');
+		}
+	}
+
+	/**
+	 * @description Tests that a value hidden in the request a person typed on an inbound API issue sets the issue's
+	 * Reusable Data Protection field to `Masked`: in the request body, in the request path and in the request method. A
+	 * replay of the issue runs that request. The request method holds at most 10 characters, so that case uses a test
+	 * rule that hides a short word instead of a card number.
+	 */
+	@IsTest
+	private static void shouldSetMaskedWhenARuleHidesAValueInARequestTypedOnAnIssue()
+	{
+		System.runAs(getTestAdmin())
+		{
+			TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+			MaskingRule__mdt cardRule = registerShippedCardRuleOn(ApiIssue__c.RequestBody__c);
+			registerShippedCardRuleOn(ApiIssue__c.RequestPath__c);
+			registerMockTargetOn(ApiIssue__c.SObjectType, mockSecretWordRule(), UTIL_SObjectDescribe.getCachedFieldName(ApiIssue__c.RequestMethod__c), null);
+			Map<SObjectField, String> valueByField = new Map<SObjectField, String>
+			{
+					ApiIssue__c.RequestBody__c => VISA_TEST_CARD,
+					ApiIssue__c.RequestPath__c => VISA_TEST_CARD,
+					ApiIssue__c.RequestMethod__c => SECRET_WORD
+			};
+			Map<SObjectField, String> hiddenValueByField = new Map<SObjectField, String>
+			{
+					ApiIssue__c.RequestBody__c => cardRule.Replacement__c,
+					ApiIssue__c.RequestPath__c => cardRule.Replacement__c,
+					ApiIssue__c.RequestMethod__c => SECRET_WORD_REPLACEMENT
+			};
+
+			for(SObjectField requestField : valueByField.keySet())
+			{
+				SObject storedIssue = saveAndReadBack(ApiIssue__c.SObjectType, new Map<SObjectField, Object>
+				{
+						ApiIssue__c.Direction__c => SEL_ApiIssue.DIRECTION_INBOUND,
+						requestField => valueByField.get(requestField)
+				});
+
+				String fieldName = UTIL_SObjectDescribe.getCachedFieldName(requestField);
+				Assert.areEqual(hiddenValueByField.get(requestField), storedIssue.get(requestField), 'Expected the value in ' + fieldName + ' to be hidden');
+				Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, storedIssue.get(ApiIssue__c.ReusableDataProtection__c),
+						'Expected the issue to read Masked when ' + fieldName + ' was hidden');
+			}
+		}
+	}
+
+	/**
+	 * @description Tests that a card number hidden in the context of a chain run sets the run's Reusable Data Protection
+	 * field to `Masked`: in the context the next step reads, and in the first context a restart reads. Keeping hidden
+	 * values is switched off, so the run is only masked.
+	 */
+	@IsTest
+	private static void shouldSetMaskedWhenARuleHidesAValueInAChainContext()
+	{
+		System.runAs(getTestAdmin())
+		{
+			TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+			TST_Factory.newDisabledFeatureFlag(SVC_EncryptedValue.FLAG_KEEP_HIDDEN_VALUES_FOR_REUSE);
+			MaskingRule__mdt cardRule = registerShippedCardRuleOn(AsyncChainExecution__c.ContextData__c);
+			registerShippedCardRuleOn(AsyncChainExecution__c.InitialContextData__c);
+
+			for(SObjectField contextField : new List<SObjectField> {AsyncChainExecution__c.ContextData__c, AsyncChainExecution__c.InitialContextData__c})
+			{
+				SObject storedRun = saveAndReadBack(AsyncChainExecution__c.SObjectType, new Map<SObjectField, Object> {contextField => VISA_TEST_CARD});
+
+				String fieldName = UTIL_SObjectDescribe.getCachedFieldName(contextField);
+				Assert.areEqual(cardRule.Replacement__c, storedRun.get(contextField), 'Expected the card number in ' + fieldName + ' to be hidden');
+				Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, storedRun.get(AsyncChainExecution__c.ReusableDataProtection__c),
+						'Expected the run to read Masked when ' + fieldName + ' was hidden');
+			}
+		}
+	}
+
+	/**
+	 * @description Tests that an API call whose stored row says `Encrypted` keeps that value when an update writes a
+	 * blank value over it, and that its kept value still opens afterwards. The value was kept for this call, so the call
+	 * must not read as clean.
+	 */
+	@IsTest
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite,PMD.KernUseTestBuilder')
+	private static void keepsAStoredEncryptedRecordEncryptedWhenTheStatusIsBlanked()
+	{
+		System.runAs(getTestAdmin())
+		{
+			Blob key = UTIL_Crypto.generateEncryptionKey();
+			ApiCall__c call = (ApiCall__c)TST_Builder.of(ApiCall__c.SObjectType)
+					.withOverride(ApiCall__c.ServiceName__c, KEPT_VALUE_SERVICE_NAME)
+					.withOverride(ApiCall__c.Direction__c, SEL_ApiCall.TYPE_OUTBOUND)
+					.withOverride(ApiCall__c.Status__c, SEL_ApiCall.STATUS_PROCESSING)
+					.withOverride(ApiCall__c.RequestParameters__c, PLAIN_VALUE)
+					.withOverride(ApiCall__c.ReusableDataProtection__c, UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED)
+					.withoutInsertion()
+					.build();
+			call.HiddenRequestParameters__c = SVC_EncryptedValue.encryptKeptValue(new SVC_EncryptedValue.KeptValue(call, VISA_TEST_CARD, PLAIN_VALUE, Datetime.now()), key);
+			DML_Builder.newTransaction().withSystemMode().doInsert(call).execute();
+
+			DML_Builder.newTransaction().withSystemMode().doUpdate(new ApiCall__c(Id = call.Id, ReusableDataProtection__c = null)).execute();
+
+			ApiCall__c stored = (ApiCall__c)new StoredValueSelector(new List<SObjectField>
+			{
+					ApiCall__c.ServiceName__c, ApiCall__c.TriggeringRecordId__c, ApiCall__c.RequestParameters__c, ApiCall__c.ReusableDataProtection__c,
+					ApiCall__c.HiddenRequestParameters__c
+			}).findById(call.Id);
+			Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED, stored.ReusableDataProtection__c, 'Expected the call to still say Encrypted');
+			Assert.areEqual(SVC_EncryptedValue.OpeningOutcome.OPENED,
+					SVC_EncryptedValue.openKeptValue(stored.HiddenRequestParameters__c, stored, ApiCall__c.RequestParameters__c, key).outcome,
+					'Expected the kept value to still open');
+		}
+	}
+
+	/**
+	 * @description Tests that a rule that fails and writes the failure text in place of the request parameters of an
+	 * outbound API call sets the call's Reusable Data Protection field to `Masked`. The real value is gone, so a retry
+	 * would send the failure text.
+	 */
+	@IsTest
+	private static void shouldSetMaskedWhenAWorkingFieldGetsTheFailureText()
+	{
+		System.runAs(getTestAdmin())
+		{
+			TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+			MaskingRule__mdt brokenRule = (MaskingRule__mdt)mockRuleBuilder(MARKER_RULE_NAME, SEL_MaskingRule.MODE_REGEX, BROKEN_PATTERN, UNUSED_REPLACEMENT, FIRST_RULE_ORDER)
+					.withOverride(MaskingRule__mdt.FailureAction__c, SEL_MaskingRule.FAILURE_WRITE_FAILURE_MARKER)
+					.withoutInsertion(true)
+					.build();
+			registerMockTargetOn(ApiCall__c.SObjectType, brokenRule, UTIL_SObjectDescribe.getCachedFieldName(ApiCall__c.RequestParameters__c), null);
+
+			SObject storedCall = saveAndReadBack(ApiCall__c.SObjectType, new Map<SObjectField, Object>
+			{
+					ApiCall__c.Direction__c => SEL_ApiCall.TYPE_OUTBOUND,
+					ApiCall__c.RequestParameters__c => VISA_TEST_CARD
+			});
+
+			Assert.areEqual(UTIL_FrameworkMasker.FAILURE_MARKER, storedCall.get(ApiCall__c.RequestParameters__c), 'Expected the failure text in the parameters');
+			Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, storedCall.get(ApiCall__c.ReusableDataProtection__c), 'Expected the record to read Masked');
+		}
+	}
+
+	/**
+	 * @description Tests that a value hidden only in the address of an outbound API call leaves the call's Reusable Data
+	 * Protection field blank. The address of an outbound call is a log: the handler works the address out again for
+	 * every send. The address is a URL field, which the shipped card rule does not cover, so the test uses a rule that
+	 * hides a word. The test checks that the rule hid the word, so the blank field is not an accident.
+	 */
+	@IsTest
+	private static void shouldLeaveTheReusableDataProtectionBlankWhenOnlyAnOutboundAddressIsHidden()
+	{
+		System.runAs(getTestAdmin())
+		{
+			TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+			registerMockTargetOn(ApiCall__c.SObjectType, mockSecretWordRule(), UTIL_SObjectDescribe.getCachedFieldName(ApiCall__c.URL__c), null);
+
+			SObject storedCall = saveAndReadBack(ApiCall__c.SObjectType, new Map<SObjectField, Object>
+			{
+					ApiCall__c.Direction__c => SEL_ApiCall.TYPE_OUTBOUND,
+					ApiCall__c.URL__c => SECRET_WORD
+			});
+
+			Assert.areEqual(SECRET_WORD_REPLACEMENT, storedCall.get(ApiCall__c.URL__c), 'Expected the word in the address to be hidden');
+			Assert.isNull(storedCall.get(ApiCall__c.ReusableDataProtection__c), 'Expected the record to stay blank');
+		}
+	}
+
+	/**
+	 * @description Tests that a value hidden in the request body, the request path or the request method of an outbound
+	 * API issue leaves the issue's Reusable Data Protection field blank. A Retry of an outbound issue sends only its
+	 * request parameters, so these fields are only a log on an outbound issue. The request method holds at most 10
+	 * characters, so that case uses a test rule that hides a short word instead of a card number. The test checks that
+	 * each value was hidden, so the blank field is not an accident.
+	 */
+	@IsTest
+	private static void shouldLeaveTheReusableDataProtectionBlankWhenARequestFieldOfAnOutboundIssueIsHidden()
+	{
+		System.runAs(getTestAdmin())
+		{
+			TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+			MaskingRule__mdt cardRule = registerShippedCardRuleOn(ApiIssue__c.RequestBody__c);
+			registerShippedCardRuleOn(ApiIssue__c.RequestPath__c);
+			registerMockTargetOn(ApiIssue__c.SObjectType, mockSecretWordRule(), UTIL_SObjectDescribe.getCachedFieldName(ApiIssue__c.RequestMethod__c), null);
+			Map<SObjectField, String> valueByField = new Map<SObjectField, String>
+			{
+					ApiIssue__c.RequestBody__c => VISA_TEST_CARD,
+					ApiIssue__c.RequestPath__c => VISA_TEST_CARD,
+					ApiIssue__c.RequestMethod__c => SECRET_WORD
+			};
+			Map<SObjectField, String> hiddenValueByField = new Map<SObjectField, String>
+			{
+					ApiIssue__c.RequestBody__c => cardRule.Replacement__c,
+					ApiIssue__c.RequestPath__c => cardRule.Replacement__c,
+					ApiIssue__c.RequestMethod__c => SECRET_WORD_REPLACEMENT
+			};
+
+			for(SObjectField requestField : valueByField.keySet())
+			{
+				SObject storedIssue = saveAndReadBack(ApiIssue__c.SObjectType, new Map<SObjectField, Object>
+				{
+						ApiIssue__c.Direction__c => SEL_ApiIssue.DIRECTION_OUTBOUND,
+						requestField => valueByField.get(requestField)
+				});
+
+				String fieldName = UTIL_SObjectDescribe.getCachedFieldName(requestField);
+				Assert.areEqual(hiddenValueByField.get(requestField), storedIssue.get(requestField), 'Expected the value in ' + fieldName + ' to be hidden');
+				Assert.isNull(storedIssue.get(ApiIssue__c.ReusableDataProtection__c), 'Expected the issue to stay blank when ' + fieldName + ' was hidden');
+			}
+		}
+	}
+
+	/**
+	 * @description Tests that an API call and an API issue with a blank direction count as outbound: a value hidden in
+	 * the address of the call, or in the request body of the issue, leaves the Reusable Data Protection field blank.
+	 * Those fields count only on an inbound record, and every inbound record gets its direction from the framework. The
+	 * test checks that the direction was saved blank and that each value was hidden, so the blank field is not an
+	 * accident.
+	 */
+	@IsTest
+	private static void shouldLeaveTheReusableDataProtectionBlankForARecordWithABlankDirection()
+	{
+		System.runAs(getTestAdmin())
+		{
+			TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+			MaskingRule__mdt cardRule = registerShippedCardRuleOn(ApiIssue__c.RequestBody__c);
+			registerMockTargetOn(ApiCall__c.SObjectType, mockSecretWordRule(), UTIL_SObjectDescribe.getCachedFieldName(ApiCall__c.URL__c), null);
+
+			SObject storedCall = saveAndReadBack(ApiCall__c.SObjectType, new Map<SObjectField, Object>
+			{
+					ApiCall__c.Direction__c => null,
+					ApiCall__c.URL__c => SECRET_WORD
+			});
+			SObject storedIssue = saveAndReadBack(ApiIssue__c.SObjectType, new Map<SObjectField, Object>
+			{
+					ApiIssue__c.Direction__c => null,
+					ApiIssue__c.RequestBody__c => VISA_TEST_CARD
+			});
+
+			Assert.isNull(storedCall.get(ApiCall__c.Direction__c), 'Expected the call to be saved with a blank direction');
+			Assert.areEqual(SECRET_WORD_REPLACEMENT, storedCall.get(ApiCall__c.URL__c), 'Expected the word in the address to be hidden');
+			Assert.isNull(storedCall.get(ApiCall__c.ReusableDataProtection__c), 'Expected the call to stay blank');
+			Assert.isNull(storedIssue.get(ApiIssue__c.Direction__c), 'Expected the issue to be saved with a blank direction');
+			Assert.areEqual(cardRule.Replacement__c, storedIssue.get(ApiIssue__c.RequestBody__c), 'Expected the card number in the request body to be hidden');
+			Assert.isNull(storedIssue.get(ApiIssue__c.ReusableDataProtection__c), 'Expected the issue to stay blank');
+		}
+	}
+
+	/**
+	 * @description Records how Apex answers when code reads the Reusable Data Protection field of a clean call that a
+	 * framework selector loaded with that field: the read gives blank and throws nothing, both as a field and through
+	 * `get`. The method that reads a working field trusts a blank value on such a call.
+	 */
+	@IsTest
+	private static void shouldReadBlankFromACleanCallLoadedWithItsReusableDataProtection()
+	{
+		List<ApiCall__c> savedCalls = insertCallsWithReusableDataProtection(new List<String> {null});
+
+		ApiCall__c call = new SEL_ApiCall().findReusableDataProtectionById(new Set<Id> {savedCalls[0].Id})[0];
+
+		Assert.isNull(call.ReusableDataProtection__c, 'Expected the field to read blank, got ' + call.ReusableDataProtection__c);
+		Assert.isNull(call.get(ApiCall__c.ReusableDataProtection__c), 'Expected get to read blank, got ' + call.get(ApiCall__c.ReusableDataProtection__c));
+	}
+
+	/**
+	 * @description Records how Apex answers when code reads the Reusable Data Protection field of a call loaded by a
+	 * query that left that field out: the read throws an SObjectException, both as a field and through `get`. The method
+	 * that reads a working field refuses such a call, because it cannot know the stored value.
+	 */
+	@IsTest
+	private static void shouldThrowWhenReadingTheReusableDataProtectionOfACallLoadedWithoutIt()
+	{
+		List<ApiCall__c> savedCalls = insertCallsWithReusableDataProtection(new List<String> {null});
+
+		ApiCall__c call = (ApiCall__c)new SEL_ApiCall().findById(savedCalls[0].Id);
+
+		try
+		{
+			String unreadable = call.ReusableDataProtection__c;
+			Assert.fail('Expected reading the field to throw, got ' + unreadable);
+		}
+		catch(Exception error)
+		{
+			Assert.isInstanceOfType(error, SObjectException.class, 'Expected an SObjectException from the field, got ' + error.getTypeName());
+		}
+		try
+		{
+			Object unreadable = call.get(ApiCall__c.ReusableDataProtection__c);
+			Assert.fail('Expected get to throw, got ' + unreadable);
+		}
+		catch(Exception error)
+		{
+			Assert.isInstanceOfType(error, SObjectException.class, 'Expected an SObjectException from get, got ' + error.getTypeName());
+		}
+	}
+
+	/**
+	 * @description Records how Apex answers when code reads the Reusable Data Protection field of a saved call that was
+	 * built in memory from its Id alone, with no query: the read gives blank and throws nothing, even though the stored
+	 * row says `Masked`.
+	 *
+	 * A record built in memory carries only what its code put on it, so the framework uses it as it is.
+	 */
+	@IsTest
+	private static void shouldReadBlankFromACallBuiltFromItsIdAlone()
+	{
+		List<ApiCall__c> savedCalls = insertCallsWithReusableDataProtection(new List<String> {UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED});
+
+		ApiCall__c call = (ApiCall__c)ApiCall__c.SObjectType.newSObject(savedCalls[0].Id);
+
+		Assert.isNull(call.ReusableDataProtection__c, 'Expected the field to read blank, got ' + call.ReusableDataProtection__c);
+		Assert.isNull(call.get(ApiCall__c.ReusableDataProtection__c), 'Expected get to read blank, got ' + call.get(ApiCall__c.ReusableDataProtection__c));
+	}
+
+	/**
+	 * @description Tests that the method that reads a working field returns the stored text of a clean call. The call is
+	 * read by the selector the framework uses to run a request again, which reads the Reusable Data Protection field, so
+	 * the field reads blank and the text is used as it is.
+	 */
+	@IsTest
+	private static void shouldReturnTheStoredValueWhenTheReusableDataProtectionIsBlank()
+	{
+		List<ApiCall__c> savedCalls = insertCallsWithReusableDataProtection(new List<String> {null});
+		ApiCall__c call = new SEL_ApiCall().findRequestById(new Set<Id> {savedCalls[0].Id})[0];
+
+		String value = UTIL_FrameworkMasker.readWorkingFieldValue(call, ApiCall__c.RequestParameters__c);
+
+		Assert.areEqual(PLAIN_VALUE, value, 'Expected the stored request parameters, got ' + value);
+	}
+
+	/**
+	 * @description Tests that the method that reads a working field refuses a call whose Reusable Data Protection field
+	 * says `Masked`: a masking rule hid a value in it, so the real value is no longer stored. The refusal is a
+	 * HiddenValueException with the reason MASKED, whose message is the label that says why.
+	 */
+	@IsTest
+	private static void shouldRefuseAMaskedRecord()
+	{
+		List<ApiCall__c> savedCalls = insertCallsWithReusableDataProtection(new List<String> {UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED});
+		ApiCall__c call = new SEL_ApiCall().findRequestById(new Set<Id> {savedCalls[0].Id})[0];
+
+		try
+		{
+			String value = UTIL_FrameworkMasker.readWorkingFieldValue(call, ApiCall__c.RequestParameters__c);
+			Assert.fail('Expected the masked call to be refused, got ' + value);
+		}
+		catch(Exception error)
+		{
+			Assert.isInstanceOfType(error, UTIL_Exceptions.HiddenValueException.class, 'Expected a HiddenValueException, got ' + error.getTypeName());
+			Assert.areEqual(UTIL_Exceptions.HiddenValueReason.MASKED, ((UTIL_Exceptions.HiddenValueException)error).reason, 'Expected the reason MASKED');
+			Assert.areEqual(System.Label.HiddenValue_Reason, error.getMessage(), 'Expected the reason label as the message, got ' + error.getMessage());
+		}
+	}
+
+	/**
+	 * @description Tests that the method that reads a working field refuses a call built in memory, with no Id, whose
+	 * Reusable Data Protection field says `Encrypted` but which carries no encrypted text. Nothing was kept on it, and it
+	 * has no Id to read the encrypted field by, so the value can no longer be used.
+	 */
+	@IsTest
+	private static void shouldRefuseAnEncryptedRecordBuiltInMemory()
+	{
+		ApiCall__c call = (ApiCall__c)TST_Builder.of(ApiCall__c.SObjectType)
+				.withOverride(ApiCall__c.RequestParameters__c, PLAIN_VALUE)
+				.withOverride(ApiCall__c.ReusableDataProtection__c, UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED)
+				.withoutInsertion()
+				.build();
+
+		try
+		{
+			String value = UTIL_FrameworkMasker.readWorkingFieldValue(call, ApiCall__c.RequestParameters__c);
+			Assert.fail('Expected the encrypted call to be refused, got ' + value);
+		}
+		catch(Exception error)
+		{
+			assertRefusedAsNoLongerUsable(error);
+		}
+	}
+
+	/**
+	 * @description Tests that the method that reads a working field refuses a saved call whose stored Reusable Data
+	 * Protection field says `Encrypted` and whose stored encrypted field is empty. The call is read by a selector that
+	 * leaves the encrypted field out, so the method reads that field by the call's Id, finds it empty, and refuses the
+	 * value as no longer usable.
+	 */
+	@IsTest
+	private static void shouldRefuseAnEncryptedRecordReadFromItsStoredRow()
+	{
+		List<ApiCall__c> savedCalls = insertCallsWithReusableDataProtection(new List<String> {UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED});
+		ApiCall__c call = new SEL_ApiCall().findRequestById(new Set<Id> {savedCalls[0].Id})[0];
+
+		try
+		{
+			String value = UTIL_FrameworkMasker.readWorkingFieldValue(call, ApiCall__c.RequestParameters__c);
+			Assert.fail('Expected the encrypted call to be refused, got ' + value);
+		}
+		catch(Exception error)
+		{
+			assertRefusedAsNoLongerUsable(error);
+		}
+	}
+
+	/**
+	 * @description Tests that the method that reads a working field refuses a record of an object that has no Reusable
+	 * Data Protection field. It takes only an API call, an API issue or a chain run, and says so with an
+	 * IllegalArgumentException that names the object it was given.
+	 */
+	@IsTest
+	private static void shouldRejectARecordOfAnotherObject()
+	{
+		SObject recordOfAnotherObject = TST_Builder.of(Account.SObjectType).withoutInsertion().build();
+		String objectName = UTIL_SObjectDescribe.getObjectNameFromType(Account.SObjectType);
+
+		try
+		{
+			String value = UTIL_FrameworkMasker.readWorkingFieldValue(recordOfAnotherObject, Account.Name);
+			Assert.fail('Expected the record of another object to be rejected, got ' + value);
+		}
+		catch(Exception error)
+		{
+			Assert.isInstanceOfType(error, IllegalArgumentException.class, 'Expected an IllegalArgumentException, got ' + error.getTypeName());
+			Assert.isTrue(error.getMessage().contains(objectName), 'Expected the message to name the object ' + objectName + ', got ' + error.getMessage());
+		}
+	}
+
+	/**
+	 * @description Tests that the method that reads a working field uses a record built in memory as it is, with no
+	 * query, in two cases:
+	 * 1. a call with no Id, which was never saved;
+	 * 2. a call that was saved and is then read from the same record in memory, whose field is blank while its stored
+	 *    row says `Masked`. The framework trusts the copy it is given and never reads the stored row.
+	 */
+	@IsTest
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	private static void shouldReturnTheValueOfARecordBuiltInMemory()
+	{
+		ApiCall__c unsavedCall = (ApiCall__c)TST_Builder.of(ApiCall__c.SObjectType)
+				.withOverride(ApiCall__c.RequestParameters__c, PLAIN_VALUE)
+				.withoutInsertion()
+				.build();
+		ApiCall__c savedCall = insertCallsWithReusableDataProtection(new List<String> {null})[0];
+		ApiCall__c storedCopy = (ApiCall__c)ApiCall__c.SObjectType.newSObject(savedCall.Id);
+		storedCopy.ReusableDataProtection__c = UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED;
+		DML_Builder.newTransaction().withSystemMode().doUpdate(storedCopy).execute();
+		String storedValue = new SEL_ApiCall().findReusableDataProtectionById(new Set<Id> {savedCall.Id})[0].ReusableDataProtection__c;
+		Integer queriesBefore = UTIL_Limits.soqlQueries().used();
+
+		String unsavedValue = UTIL_FrameworkMasker.readWorkingFieldValue(unsavedCall, ApiCall__c.RequestParameters__c);
+		String savedValue = UTIL_FrameworkMasker.readWorkingFieldValue(savedCall, ApiCall__c.RequestParameters__c);
+
+		Integer queriesUsed = UTIL_Limits.soqlQueries().used() - queriesBefore;
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, storedValue, 'Expected the stored row to say Masked, got ' + storedValue);
+		Assert.areEqual(PLAIN_VALUE, unsavedValue, 'Expected the value of the unsaved call, got ' + unsavedValue);
+		Assert.areEqual(PLAIN_VALUE, savedValue, 'Expected the value of the saved call in memory, got ' + savedValue);
+		Assert.areEqual(0, queriesUsed, 'Expected no query, got ' + queriesUsed);
+	}
+
+	/**
+	 * @description Tests that the method that reads a working field refuses a saved call read by a query that left out
+	 * its Reusable Data Protection field, when nothing loaded that field first. It cannot tell whether a value was
+	 * hidden, so it refuses and makes no query to find out.
+	 *
+	 * It writes one warning that names the object, the call's Id and the field to add to the query.
+	 */
+	@IsTest
+	private static void shouldRefuseARecordWhoseQueryLeftOutTheReusableDataProtection()
+	{
+		System.runAs(getTestAdmin())
+		{
+			TST_Factory.setupLoggerForTest();
+			LOG_Engine.ignoreTestMode = true;
+			List<ApiCall__c> savedCalls = insertCallsWithReusableDataProtection(new List<String> {null});
+			ApiCall__c call = (ApiCall__c)new SEL_ApiCall().findById(savedCalls[0].Id);
+			Integer queriesUsed;
+
+			Test.startTest();
+			Integer queriesBefore = UTIL_Limits.soqlQueries().used();
+			try
+			{
+				String value = UTIL_FrameworkMasker.readWorkingFieldValue(call, ApiCall__c.RequestParameters__c);
+				Assert.fail('Expected the call to be refused, got ' + value);
+			}
+			catch(Exception error)
+			{
+				Assert.isInstanceOfType(error, UTIL_Exceptions.HiddenValueException.class, 'Expected a HiddenValueException, got ' + error.getTypeName());
+			}
+			queriesUsed = UTIL_Limits.soqlQueries().used() - queriesBefore;
+			Test.stopTest();
+
+			Assert.areEqual(0, queriesUsed, 'Expected no query, got ' + queriesUsed);
+			List<LogEntry__c> warnings = new SEL_LogEntry().findAllByMethod(UNREADABLE_PROTECTION_WARNING_LOCATION);
+			assertStoredUnderFloodControl(warnings, UNREADABLE_PROTECTION_FINGERPRINT, 1);
+			String objectName = UTIL_SObjectDescribe.getObjectNameFromType(ApiCall__c.SObjectType);
+			String fieldName = UTIL_SObjectDescribe.getCachedFieldName(ApiCall__c.ReusableDataProtection__c);
+			for(LogEntry__c warning : warnings)
+			{
+				if(warning.Fingerprint__c == TRG_PersistLogEntry.buildDetailKey(UNREADABLE_PROTECTION_FINGERPRINT))
+				{
+					Assert.isTrue(warning.Message__c?.contains(String.valueOf(call.Id)) == true, 'Expected the warning to name the call, got ' + warning.Message__c);
+					Assert.isTrue(warning.Message__c?.contains(objectName) == true, 'Expected the warning to name the object ' + objectName + ', got ' + warning.Message__c);
+					Assert.isTrue(warning.Message__c?.contains(fieldName) == true, 'Expected the warning to name the field ' + fieldName + ', got ' + warning.Message__c);
+				}
+			}
+		}
+	}
+
+	/**
+	 * @description Tests that the loader leaves every call whose Reusable Data Protection field can be read as it is,
+	 * with no query: five calls read by a selector that carries the field, and one call built in memory.
+	 */
+	@IsTest
+	private static void shouldLeaveEveryCallWhoseReusableDataProtectionCanBeReadAlone()
+	{
+		List<String> storedValues = new List<String>
+		{
+				UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, null, UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, null, null
+		};
+		Map<Id, ApiCall__c> savedCallsById = new Map<Id, ApiCall__c>(insertCallsWithReusableDataProtection(storedValues));
+		List<ApiCall__c> calls = new SEL_ApiCall().findReusableDataProtectionById(savedCallsById.keySet());
+		calls.add((ApiCall__c)TST_Builder.of(ApiCall__c.SObjectType).withoutInsertion().build());
+		Integer queriesBefore = UTIL_Limits.soqlQueries().used();
+
+		UTIL_FrameworkMasker.loadReusableDataProtection(calls);
+
+		Integer queriesUsed = UTIL_Limits.soqlQueries().used() - queriesBefore;
+		Assert.areEqual(0, queriesUsed, 'Expected no query, got ' + queriesUsed);
+		Assert.areEqual(CALLS_IN_A_LIST + 1, calls.size(), 'Expected the five saved calls and the call built in memory, got ' + calls.size());
+		for(ApiCall__c call : calls)
+		{
+			String expectedValue = call.Id == null ? null : savedCallsById.get(call.Id).ReusableDataProtection__c;
+			Assert.areEqual(expectedValue, call.ReusableDataProtection__c, 'Expected call ' + call.Id + ' to keep its value, got ' + call.ReusableDataProtection__c);
+		}
+	}
+
+	/**
+	 * @description Tests that a call read with a query that left out its Reusable Data Protection field gets `Masked`
+	 * from its stored row. Code outside the framework can hand the framework such a call, and the framework must not use
+	 * it as if it were clean.
+	 */
+	@IsTest
+	private static void shouldLoadMaskedForACallReadWithoutTheReusableDataProtection()
+	{
+		List<ApiCall__c> calls = readCallsWithoutReusableDataProtection(insertCallsWithReusableDataProtection(new List<String>
+		{
+				UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED
+		}));
+
+		UTIL_FrameworkMasker.loadReusableDataProtection(calls);
+
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, calls[0].ReusableDataProtection__c, 'Expected the call to read Masked, got '
+				+ calls[0].ReusableDataProtection__c);
+	}
+
+	/**
+	 * @description Tests that a call read with a query that left out its Reusable Data Protection field, whose stored
+	 * row is blank, can be read afterwards and reads blank. The framework then uses the call as usual.
+	 */
+	@IsTest
+	private static void shouldLoadBlankForACleanCallReadWithoutTheReusableDataProtection()
+	{
+		List<ApiCall__c> calls = readCallsWithoutReusableDataProtection(insertCallsWithReusableDataProtection(new List<String> {null}));
+
+		UTIL_FrameworkMasker.loadReusableDataProtection(calls);
+
+		Assert.isNull(calls[0].ReusableDataProtection__c, 'Expected the call to read blank, got ' + calls[0].ReusableDataProtection__c);
+	}
+
+	/**
+	 * @description Tests that a call read with a query that left out its Reusable Data Protection field, whose stored
+	 * row was deleted after the read, gets `Masked` in memory. Nothing is known about the value it held, so the
+	 * framework must not use it.
+	 *
+	 * The test turns on the feature flag that lets the running user delete API calls, because who may delete is not what
+	 * it tests. It does so before it saves any call: the framework decides which trigger actions run when the first call
+	 * is saved.
+	 */
+	@IsTest
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	private static void shouldLoadMaskedForACallWhoseRowIsGone()
+	{
+		TST_Factory.newFeatureFlag(API_Base.FLAG_BYPASS_API_RECORD_DELETE_GUARD);
+		List<ApiCall__c> calls = readCallsWithoutReusableDataProtection(insertCallsWithReusableDataProtection(new List<String> {null}));
+		DML_Builder.newTransaction().withSystemMode().doDelete(calls[0]).execute();
+
+		UTIL_FrameworkMasker.loadReusableDataProtection(calls);
+
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, calls[0].ReusableDataProtection__c, 'Expected the call to read Masked, got '
+				+ calls[0].ReusableDataProtection__c);
+	}
+
+	/**
+	 * @description Tests that a call whose Reusable Data Protection field can be read is left as it is, with no query,
+	 * even when its stored row says something else. The framework trusts the copy of the record it is handed: here the
+	 * copy in memory was changed to blank after it was read.
+	 */
+	@IsTest
+	private static void shouldLeaveACallThatCarriesTheReusableDataProtectionAsItIs()
+	{
+		List<ApiCall__c> savedCalls = insertCallsWithReusableDataProtection(new List<String> {UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED});
+		ApiCall__c call = (ApiCall__c)new SEL_ApiCall().query.addField(ApiCall__c.ReusableDataProtection__c).condition(ApiCall__c.Id).equals(savedCalls[0].Id).getFirst();
+		call.ReusableDataProtection__c = null;
+		Integer queriesBefore = UTIL_Limits.soqlQueries().used();
+
+		UTIL_FrameworkMasker.loadReusableDataProtection(new List<ApiCall__c> {call});
+
+		Integer queriesUsed = UTIL_Limits.soqlQueries().used() - queriesBefore;
+		Assert.areEqual(0, queriesUsed, 'Expected no query, got ' + queriesUsed);
+		Assert.isNull(call.ReusableDataProtection__c, 'Expected the call to keep its blank value, got ' + call.ReusableDataProtection__c);
+	}
+
+	/**
+	 * @description Tests that a call built in memory, with no Id, is left as it is and costs no query: it has no stored
+	 * row to read.
+	 */
+	@IsTest
+	private static void shouldLeaveACallWithoutAnIdAsItIs()
+	{
+		ApiCall__c call = (ApiCall__c)TST_Builder.of(ApiCall__c.SObjectType)
+				.withOverride(ApiCall__c.ReusableDataProtection__c, UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED)
+				.withoutInsertion()
+				.build();
+		Integer queriesBefore = UTIL_Limits.soqlQueries().used();
+
+		UTIL_FrameworkMasker.loadReusableDataProtection(new List<ApiCall__c> {call});
+
+		Integer queriesUsed = UTIL_Limits.soqlQueries().used() - queriesBefore;
+		Assert.areEqual(0, queriesUsed, 'Expected no query, got ' + queriesUsed);
+		Assert.isNull(call.Id, 'Expected the call to stay unsaved');
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, call.ReusableDataProtection__c, 'Expected the call to keep its value, got '
+				+ call.ReusableDataProtection__c);
+	}
+
+	/**
+	 * @description Tests that several calls read with a query that left out their Reusable Data Protection field are
+	 * loaded with one query for all of them, and that each call gets the value of its own row. A list of calls from a
+	 * flow or a scheduled job can be long, and a query for each call would use up the query limit.
+	 */
+	@IsTest
+	private static void shouldLoadTheReusableDataProtectionOfSeveralCallsWithOneQuery()
+	{
+		List<String> storedValues = new List<String>
+		{
+				UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, null, UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, null, null
+		};
+		List<ApiCall__c> calls = readCallsWithoutReusableDataProtection(insertCallsWithReusableDataProtection(storedValues));
+		Integer queriesBefore = UTIL_Limits.soqlQueries().used();
+
+		UTIL_FrameworkMasker.loadReusableDataProtection(calls);
+
+		Integer queriesUsed = UTIL_Limits.soqlQueries().used() - queriesBefore;
+		Assert.areEqual(1, queriesUsed, 'Expected one query for every call, got ' + queriesUsed);
+		for(Integer index = 0; index < calls.size(); index++)
+		{
+			Assert.areEqual(storedValues[index], calls[index].ReusableDataProtection__c, 'Expected call ' + index + ' to read its stored value, got '
+					+ calls[index].ReusableDataProtection__c);
+		}
+	}
+
+	/**
+	 * @description Tests that a call whose Reusable Data Protection field was never set, and that carries the masked text a
+	 * rule stored, gets `Masked` in memory. A flow that reads a call with chosen fields hands the framework such a call,
+	 * and sending its text would send the masked text.
+	 *
+	 * The call is saved through its trigger with a card number in its request parameters. The call handed in is built from
+	 * its Id and the stored (masked) parameters alone.
+	 */
+	@IsTest
+	private static void shouldLoadMaskedForANeverSetCallThatCarriesTheStoredMaskedText()
+	{
+		System.runAs(getTestAdmin())
+		{
+			TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+			MaskingRule__mdt cardRule = registerShippedCardRuleOn(ApiCall__c.RequestParameters__c);
+			SObject storedCall = saveAndReadBack(ApiCall__c.SObjectType, new Map<SObjectField, Object>
+			{
+					ApiCall__c.Direction__c => SEL_ApiCall.TYPE_OUTBOUND,
+					ApiCall__c.RequestParameters__c => VISA_TEST_CARD
+			});
+			Assert.areEqual(cardRule.Replacement__c, storedCall.get(ApiCall__c.RequestParameters__c), 'Expected the rule to hide the card number');
+			Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, storedCall.get(ApiCall__c.ReusableDataProtection__c), 'Expected the row to read Masked');
+			ApiCall__c call = newNeverSetCall(storedCall.Id, (String)storedCall.get(ApiCall__c.RequestParameters__c), null, null);
+
+			UTIL_FrameworkMasker.loadReusableDataProtection(new List<ApiCall__c> {call});
+
+			Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, call.ReusableDataProtection__c, 'Expected the call to read Masked, got '
+					+ call.ReusableDataProtection__c);
+			try
+			{
+				String text = UTIL_FrameworkMasker.readWorkingFieldValue(call, ApiCall__c.RequestParameters__c);
+				Assert.fail('Expected the framework to refuse the call, got ' + text);
+			}
+			catch(Exception error)
+			{
+				Assert.isInstanceOfType(error, UTIL_Exceptions.HiddenValueException.class, 'Expected a HiddenValueException, got ' + error.getTypeName());
+			}
+		}
+	}
+
+	/**
+	 * @description Tests that a call whose Reusable Data Protection field was never set, and that carries a text that
+	 * differs from the stored text, is left as it is. Code that saved a call and then sends the real text it still holds in
+	 * memory must keep working: the field stays never set, and the framework reads the real text.
+	 */
+	@IsTest
+	private static void shouldLeaveANeverSetCallThatCarriesTheRealTextWhileTheStoredRowIsMasked()
+	{
+		ApiCall__c storedCall = insertCallWithStoredTexts(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+		ApiCall__c call = newNeverSetCall(storedCall.Id, REAL_PARAMETERS, null, null);
+
+		UTIL_FrameworkMasker.loadReusableDataProtection(new List<ApiCall__c> {call});
+
+		assertNeverSetAndBlank(call);
+		Assert.areEqual(REAL_PARAMETERS, UTIL_FrameworkMasker.readWorkingFieldValue(call, ApiCall__c.RequestParameters__c), 'Expected the real text to be read');
+	}
+
+	/**
+	 * @description Tests that a call whose Reusable Data Protection field was never set, that carries the stored text of a
+	 * row whose field is blank, is left as it is: nothing was hidden, so the call is not marked and the field stays
+	 * never set.
+	 */
+	@IsTest
+	private static void shouldLeaveANeverSetCallThatCarriesTheStoredTextOfACleanRow()
+	{
+		ApiCall__c storedCall = insertCallWithStoredTexts(null);
+		ApiCall__c call = newNeverSetCall(storedCall.Id, STORED_PARAMETERS, STORED_ADDRESS, STORED_RESPONSE);
+
+		UTIL_FrameworkMasker.loadReusableDataProtection(new List<ApiCall__c> {call});
+
+		assertNeverSetAndBlank(call);
+	}
+
+	/**
+	 * @description Tests that a call whose Reusable Data Protection field was never set, and whose stored row was deleted
+	 * after the call was read, gets `Masked` in memory. Nothing is known about the text the row held, so the framework must
+	 * not use the call. The call carries no working text at all.
+	 *
+	 * The test turns on the feature flag that lets the running user delete API calls, because who may delete is not what
+	 * it tests. It does so before it saves any call: the framework decides which trigger actions run when the first call
+	 * is saved.
+	 */
+	@IsTest
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	private static void shouldLoadMaskedForANeverSetCallWhoseRowIsGone()
+	{
+		TST_Factory.newFeatureFlag(API_Base.FLAG_BYPASS_API_RECORD_DELETE_GUARD);
+		ApiCall__c storedCall = insertCallWithStoredTexts(null);
+		ApiCall__c call = newNeverSetCall(storedCall.Id, null, null, null);
+		DML_Builder.newTransaction().withSystemMode().doDelete(storedCall).execute();
+
+		UTIL_FrameworkMasker.loadReusableDataProtection(new List<ApiCall__c> {call});
+
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, call.ReusableDataProtection__c, 'Expected the call to read Masked, got '
+				+ call.ReusableDataProtection__c);
+	}
+
+	/**
+	 * @description Tests that each of the three working texts counts when a never-set call carries it alone: the request
+	 * parameters, the address and the response. Each call below carries one text of its stored row, and the row says
+	 * `Masked`.
+	 */
+	@IsTest
+	private static void shouldLoadMaskedForANeverSetCallThatCarriesOnlyOneStoredText()
+	{
+		ApiCall__c firstRow = insertCallWithStoredTexts(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+		ApiCall__c secondRow = insertCallWithStoredTexts(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+		ApiCall__c thirdRow = insertCallWithStoredTexts(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+		List<ApiCall__c> calls = new List<ApiCall__c>
+		{
+				newNeverSetCall(firstRow.Id, STORED_PARAMETERS, null, null),
+				newNeverSetCall(secondRow.Id, null, STORED_ADDRESS, null),
+				newNeverSetCall(thirdRow.Id, null, null, STORED_RESPONSE)
+		};
+
+		UTIL_FrameworkMasker.loadReusableDataProtection(calls);
+
+		for(Integer index = 0; index < calls.size(); index++)
+		{
+			Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, calls[index].ReusableDataProtection__c, 'Expected call ' + index
+					+ ' to read Masked, got ' + calls[index].ReusableDataProtection__c);
+		}
+	}
+
+	/**
+	 * @description Tests that a never-set call that carries no working text at all is left as it is, even when its stored
+	 * row says `Masked`. Only a text the call carries can show that it holds the stored text. The call costs one query, for
+	 * its stored field. No second query reads a text, because the call carries none.
+	 */
+	@IsTest
+	private static void shouldLeaveANeverSetCallThatCarriesNoWorkingText()
+	{
+		ApiCall__c storedCall = insertCallWithStoredTexts(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+		ApiCall__c call = new ApiCall__c(Id = storedCall.Id);
+		Integer queriesBefore = UTIL_Limits.soqlQueries().used();
+
+		UTIL_FrameworkMasker.loadReusableDataProtection(new List<ApiCall__c> {call});
+
+		Integer queriesUsed = UTIL_Limits.soqlQueries().used() - queriesBefore;
+		Assert.areEqual(1, queriesUsed, 'Expected one query, for the stored field only, got ' + queriesUsed);
+		assertNeverSetAndBlank(call);
+	}
+
+	/**
+	 * @description Tests that a list of clean never-set calls that carry their texts costs one query for the whole list,
+	 * and that no second query reads their texts. The flow that ships with the framework sends a clean call this way, so
+	 * the check must stay small. That the one query reads no text field is proved where the query is built, in
+	 * SEL_ApiCall_TEST: a test cannot see inside the loader's query, and the heap is freed again when the loader returns.
+	 */
+	@IsTest
+	private static void shouldCostOneQueryForCleanNeverSetCallsThatCarryTexts()
+	{
+		List<ApiCall__c> calls = new List<ApiCall__c>();
+		for(Integer index = 0; index < CALLS_IN_A_LIST; index++)
+		{
+			ApiCall__c storedCall = insertCallWithStoredTexts(null);
+			calls.add(newNeverSetCall(storedCall.Id, STORED_PARAMETERS, STORED_ADDRESS, null));
+		}
+		Integer queriesBefore = UTIL_Limits.soqlQueries().used();
+
+		UTIL_FrameworkMasker.loadReusableDataProtection(calls);
+
+		Integer queriesUsed = UTIL_Limits.soqlQueries().used() - queriesBefore;
+		Assert.areEqual(1, queriesUsed, 'Expected one query for the list, got ' + queriesUsed);
+		for(ApiCall__c call : calls)
+		{
+			assertNeverSetAndBlank(call);
+		}
+	}
+
+	/**
+	 * @description Tests that a never-set call whose stored row says `Masked` and that carries its parameters costs two
+	 * queries: one for the stored field and one for the texts it carries. The call gets the stored value.
+	 */
+	@IsTest
+	private static void shouldCostTwoQueriesForAMaskedNeverSetCallThatCarriesParameters()
+	{
+		ApiCall__c storedCall = insertCallWithStoredTexts(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+		ApiCall__c call = newNeverSetCall(storedCall.Id, STORED_PARAMETERS, null, null);
+		Integer queriesBefore = UTIL_Limits.soqlQueries().used();
+
+		UTIL_FrameworkMasker.loadReusableDataProtection(new List<ApiCall__c> {call});
+
+		Integer queriesUsed = UTIL_Limits.soqlQueries().used() - queriesBefore;
+		Assert.areEqual(2, queriesUsed, 'Expected two queries, got ' + queriesUsed);
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, call.ReusableDataProtection__c, 'Expected the call to read Masked, got '
+				+ call.ReusableDataProtection__c);
+	}
+
+	/**
+	 * @description Tests that a marked never-set call gets the value its stored row holds, not a fixed value: a row that
+	 * says `Encrypted` gives `Encrypted`. A call left out of the query gets its stored value the same way.
+	 */
+	@IsTest
+	private static void shouldLoadTheStoredValueOntoANeverSetCallThatCarriesTheStoredText()
+	{
+		ApiCall__c storedCall = insertCallWithStoredTexts(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED);
+		ApiCall__c call = newNeverSetCall(storedCall.Id, null, STORED_ADDRESS, null);
+
+		UTIL_FrameworkMasker.loadReusableDataProtection(new List<ApiCall__c> {call});
+
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED, call.ReusableDataProtection__c,
+				'Expected the stored value, got ' + call.ReusableDataProtection__c);
+	}
+
+	/**
+	 * @description Tests that the texts are compared exactly. A never-set call whose parameters differ from the stored masked
+	 * text only in letter case is left as it is, and its field stays never set.
+	 */
+	@IsTest
+	private static void shouldLeaveANeverSetCallWhoseTextDiffersFromTheStoredTextOnlyInLetterCase()
+	{
+		ApiCall__c storedCall = insertCallWithStoredTexts(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+		ApiCall__c call = newNeverSetCall(storedCall.Id, STORED_PARAMETERS.toUpperCase(), null, null);
+
+		UTIL_FrameworkMasker.loadReusableDataProtection(new List<ApiCall__c> {call});
+
+		assertNeverSetAndBlank(call);
+	}
+
+	/**
+	 * @description Tests the ruled consequence of comparing all three texts: a never-set call that carries the real
+	 * parameters and an address equal to the stored address of a `Masked` row is marked. The address is not changed by
+	 * a rule, but it equals the stored one, and code that sends the same call a second time holds that address by then. The
+	 * call fails closed. This test documents the behaviour.
+	 */
+	@IsTest
+	private static void shouldLoadMaskedForANeverSetCallThatCarriesTheRealParametersAndTheStoredAddress()
+	{
+		ApiCall__c storedCall = insertCallWithStoredTexts(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+		ApiCall__c call = newNeverSetCall(storedCall.Id, REAL_PARAMETERS, STORED_ADDRESS, null);
+
+		UTIL_FrameworkMasker.loadReusableDataProtection(new List<ApiCall__c> {call});
+
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, call.ReusableDataProtection__c, 'Expected the call to read Masked, got '
+				+ call.ReusableDataProtection__c);
+	}
+
+	/**
+	 * @description Tests that a list of never-set calls that carry no text costs one query, even when one of their stored
+	 * rows says `Masked`. Only a text can show that a call holds the stored text, so no second query runs.
+	 */
+	@IsTest
+	private static void shouldCostOneQueryForCallsThatCarryNoText()
+	{
+		List<ApiCall__c> savedCalls = insertCallsWithReusableDataProtection(new List<String> {null, UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED});
+		List<ApiCall__c> neverSetCalls = new List<ApiCall__c>();
+		for(ApiCall__c savedCall : savedCalls)
+		{
+			neverSetCalls.add(newNeverSetCall(savedCall.Id, null, null, null));
+		}
+		Integer queriesBefore = UTIL_Limits.soqlQueries().used();
+
+		UTIL_FrameworkMasker.loadReusableDataProtection(neverSetCalls);
+
+		Integer queriesUsed = UTIL_Limits.soqlQueries().used() - queriesBefore;
+		Assert.areEqual(1, queriesUsed, 'Expected one query for the list, got ' + queriesUsed);
+	}
+
+	/**
+	 * @description Tests that a list with a call read without the field, a call that carries the field and a never-set call
+	 * is loaded with two queries (one for the fields of all three, one for the text the never-set call carries), and that
+	 * each call is treated by its own rule: the first gets the stored value, the second is left as it is, and the third
+	 * gets `Masked` because it carries the stored text.
+	 */
+	@IsTest
+	private static void shouldLoadAMixedListOfCallsWithTwoQueries()
+	{
+		List<ApiCall__c> savedCalls = new List<ApiCall__c>
+		{
+				insertCallWithStoredTexts(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED),
+				insertCallWithStoredTexts(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED),
+				insertCallWithStoredTexts(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED)
+		};
+		ApiCall__c callReadWithoutTheField = readCallsWithoutReusableDataProtection(new List<ApiCall__c> {savedCalls[0]})[0];
+		ApiCall__c callThatCarriesTheField = new SEL_ApiCall().findReusableDataProtectionById(new Set<Id> {savedCalls[1].Id})[0];
+		callThatCarriesTheField.ReusableDataProtection__c = null;
+		ApiCall__c neverSetCall = newNeverSetCall(savedCalls[2].Id, STORED_PARAMETERS, null, null);
+		Integer queriesBefore = UTIL_Limits.soqlQueries().used();
+
+		UTIL_FrameworkMasker.loadReusableDataProtection(new List<ApiCall__c> {callReadWithoutTheField, callThatCarriesTheField, neverSetCall});
+
+		Integer queriesUsed = UTIL_Limits.soqlQueries().used() - queriesBefore;
+		Assert.areEqual(2, queriesUsed, 'Expected two queries for the whole list, got ' + queriesUsed);
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, callReadWithoutTheField.ReusableDataProtection__c, 'Expected the first call to read Masked');
+		Assert.isNull(callThatCarriesTheField.ReusableDataProtection__c, 'Expected the second call to keep its blank value');
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, neverSetCall.ReusableDataProtection__c, 'Expected the third call to read Masked');
+	}
+
+	/**
+	 * @description Tests that two copies of the same never-set call in one list are both marked when both carry the stored
+	 * text. Code can hand the framework the same call twice, and each copy is its own object in memory.
+	 */
+	@IsTest
+	private static void shouldLoadMaskedForTwoCopiesOfANeverSetCallThatBothCarryTheStoredText()
+	{
+		ApiCall__c storedCall = insertCallWithStoredTexts(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+		List<ApiCall__c> copies = new List<ApiCall__c>
+		{
+				newNeverSetCall(storedCall.Id, STORED_PARAMETERS, null, null),
+				newNeverSetCall(storedCall.Id, STORED_PARAMETERS, null, null)
+		};
+
+		UTIL_FrameworkMasker.loadReusableDataProtection(copies);
+
+		for(Integer index = 0; index < copies.size(); index++)
+		{
+			Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, copies[index].ReusableDataProtection__c, 'Expected copy ' + index
+					+ ' to read Masked, got ' + copies[index].ReusableDataProtection__c);
+		}
+	}
+
+	/**
+	 * @description Tests that each copy of the same never-set call is judged by its own texts. The first copy carries the
+	 * stored text and is marked. The second copy carries the real text, so it is left as it is and its field stays never
+	 * set. A copy never decides for another copy.
+	 */
+	@IsTest
+	private static void shouldJudgeEachCopyOfANeverSetCallByItsOwnTexts()
+	{
+		ApiCall__c storedCall = insertCallWithStoredTexts(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+		ApiCall__c copyWithStoredText = newNeverSetCall(storedCall.Id, STORED_PARAMETERS, null, null);
+		ApiCall__c copyWithRealText = newNeverSetCall(storedCall.Id, REAL_PARAMETERS, null, null);
+
+		UTIL_FrameworkMasker.loadReusableDataProtection(new List<ApiCall__c> {copyWithStoredText, copyWithRealText});
+
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, copyWithStoredText.ReusableDataProtection__c, 'Expected the first copy to read Masked, got '
+				+ copyWithStoredText.ReusableDataProtection__c);
+		assertNeverSetAndBlank(copyWithRealText);
+	}
+
+	/**
+	 * @description Tests that a never-set call whose row is found by the first query but is gone when the second query
+	 * runs gets `Masked`. Another transaction can delete the row between the two queries. TST_Mock.registerNext gives the
+	 * first query the row and the second query nothing. A call whose row is gone must not be used.
+	 */
+	@IsTest
+	private static void shouldLoadMaskedForANeverSetCallWhoseRowIsGoneWhenTheSecondQueryRuns()
+	{
+		ApiCall__c storedCall = insertCallWithStoredTexts(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+		ApiCall__c call = newNeverSetCall(storedCall.Id, STORED_PARAMETERS, null, null);
+		TST_Mock.registerNext(ApiCall__c.SObjectType, storedCall);
+		TST_Mock.registerNext(ApiCall__c.SObjectType, new List<SObject>());
+
+		UTIL_FrameworkMasker.loadReusableDataProtection(new List<ApiCall__c> {call});
+
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, call.ReusableDataProtection__c, 'Expected the call to read Masked, got '
+				+ call.ReusableDataProtection__c);
+	}
+
+	/**
+	 * @description Tests that the second query reads only the rows of calls whose stored field is not blank. One call
+	 * says `Masked` among clean calls that all carry texts. The first query reads every row, and the second query reads
+	 * the one row of the masked call. Reading the clean rows too would waste query rows, and each text can hold 131,072
+	 * characters.
+	 */
+	@IsTest
+	private static void shouldReadOnlyTheRowsOfMaskedCallsInTheSecondQuery()
+	{
+		List<ApiCall__c> calls = new List<ApiCall__c>();
+		calls.add(newNeverSetCall(insertCallWithStoredTexts(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED).Id, STORED_PARAMETERS, STORED_ADDRESS, null));
+		for(Integer index = 1; index < CALLS_IN_A_LIST; index++)
+		{
+			calls.add(newNeverSetCall(insertCallWithStoredTexts(null).Id, STORED_PARAMETERS, STORED_ADDRESS, null));
+		}
+		Integer rowsBefore = UTIL_Limits.soqlQueryRows().used();
+
+		UTIL_FrameworkMasker.loadReusableDataProtection(calls);
+
+		Integer rowsRead = UTIL_Limits.soqlQueryRows().used() - rowsBefore;
+		Assert.areEqual(CALLS_IN_A_LIST + 1, rowsRead, 'Expected every row once in the first query and one row in the second, got ' + rowsRead);
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, calls[0].ReusableDataProtection__c, 'Expected the masked call to read Masked');
+		for(Integer index = 1; index < calls.size(); index++)
+		{
+			assertNeverSetAndBlank(calls[index]);
+		}
+	}
+
+	/**
+	 * @description Registers a target that covers every field of the object. Its rule is a copy of the shipped rule that
+	 * hides payment card numbers. The rule and the target are test records, so the org's own rules do not decide the result.
+	 *
+	 * @param sObjectType The object whose fields the target covers
+	 *
+	 * @return The copy of the shipped card rule
+	 */
+	private static MaskingRule__mdt registerShippedCardRuleOnEveryFieldOf(SObjectType sObjectType)
+	{
+		MaskingRule__mdt cardRule = shippedRule(SEL_MaskingRule.RULE_MASK_PAYMENT_CARD);
+		registerMockTargetOn(sObjectType, cardRule, null, null);
+		return cardRule;
+	}
+
+	/**
+	 * @description Saves a record through its trigger with the same value in two fields, and reads the row back.
+	 *
+	 * @param firstField The first field that gets the value
+	 * @param secondField A second field of the same object that gets the value
+	 * @param value The value to put in both fields
+	 * @param selector A selector of the object that reads both fields
+	 *
+	 * @return The row as it was stored
+	 */
+	private static SObject saveWithValueInTwoFields(SObjectField firstField, SObjectField secondField, String value, SEL_Base selector)
+	{
+		SObject record = newSavedRecordBuilder(UTIL_SObjectDescribe.getCachedFieldDescribe(firstField).getSObjectType())
+				.withOverride(firstField, value)
+				.withOverride(secondField, value)
+				.build();
+
+		return selector.findById(record.Id);
+	}
+
+	/**
+	 * @description Starts the build of a record that is saved through its trigger. An API call gets the status Completed.
+	 * A new outbound call starts as Queued, and the shipped flow that resets a queued call clears its request, response
+	 * and error messages before the trigger runs, so the masker would never see them.
+	 *
+	 * @param sObjectType The object of the record
+	 *
+	 * @return The builder, ready for the test's own values
+	 */
+	private static TST_Builder.Builder newSavedRecordBuilder(SObjectType sObjectType)
+	{
+		TST_Builder.Builder builder = TST_Builder.of(sObjectType);
+		if(sObjectType == ApiCall__c.SObjectType)
+		{
+			builder.withOverride(ApiCall__c.Status__c, SEL_ApiCall.STATUS_COMPLETED);
+		}
+		return builder;
 	}
 
 	/**
@@ -5383,9 +7213,12 @@ private class UTIL_FrameworkMasker_TEST
 	}
 
 	/**
-	 * @description Runs the shipped `MaskAddress` rule exactly as it deploys (a Regex rule that
-	 * matches anything and replaces the whole value with a fixed token), proving the new unused rule
-	 * masks a postal address through the framework masker, without the advisor pages.
+	 * @description Runs a copy of the shipped `MaskAddress` rule (a Regex rule that matches anything and replaces the
+	 * whole value with a fixed token), proving the unused rule masks a postal address through the framework masker,
+	 * without the advisor pages.
+	 *
+	 * The copy holds the shipped values, which the build checks against the rule's record file, so an admin's change to
+	 * the org's record cannot fail the test.
 	 */
 	@IsTest
 	private static void shippedMaskAddressRuleRedactsAddressValue()
@@ -5401,8 +7234,9 @@ private class UTIL_FrameworkMasker_TEST
 	}
 
 	/**
-	 * @description Runs the shipped `MaskFreeText` rule, proving the unused rule that matches anything
-	 * masks a free-text value to its fixed token through the framework masker.
+	 * @description Runs a copy of the shipped `MaskFreeText` rule, proving the unused rule that matches anything
+	 * masks a free-text value to its fixed token through the framework masker. The copy holds the shipped values, which
+	 * the build checks against the rule's record file.
 	 */
 	@IsTest
 	private static void shippedMaskFreeTextRuleRedactsTextValue()
@@ -5423,8 +7257,9 @@ private class UTIL_FrameworkMasker_TEST
 	}
 
 	/**
-	 * @description Runs the shipped `MaskPhoneInternational` rule, proving the unused rule that matches
-	 * anything masks an international-format phone value (with a leading country code) to its fixed token.
+	 * @description Runs a copy of the shipped `MaskPhoneInternational` rule, proving the unused rule that matches
+	 * anything masks an international-format phone value (with a leading country code) to its fixed token. The copy holds
+	 * the shipped values, which the build checks against the rule's record file.
 	 */
 	@IsTest
 	private static void shippedMaskPhoneInternationalRuleRedactsValue()
@@ -5440,37 +7275,24 @@ private class UTIL_FrameworkMasker_TEST
 	}
 
 	/**
-	 * @description Returns the shipped `MaskingRule__mdt` record with the given developer name, read
-	 * through the framework's `SEL_MaskingTarget` selector (not a raw `getAll()`), so a round-trip test
-	 * exercises the rule exactly as it ships (pattern, replacement, mode) through the same selector production
-	 * uses, rather than a hand-built mock. Fails the test with a clear message when the rule is not
-	 * deployed, so an un-deployed or renamed record surfaces as "rule not deployed" rather than an opaque
-	 * downstream token-mismatch assertion.
+	 * @description Returns a copy of the shipped masking rule with the given name, built in the test with the values the
+	 * package ships (pattern, replacement, mode and the rest). The test does not read the org's record, because an admin
+	 * may have changed it. The build checks that the copy holds the same values as the rule's record file.
 	 *
-	 * @param developerName The rule developer name to find (for example `MaskAddress`).
+	 * @param developerName The name of the shipped rule (for example `MaskAddress`)
 	 *
-	 * @return The deployed rule (never `null`: a missing rule fails the test).
+	 * @return The copy of the shipped rule, not saved. An unknown name fails the test.
 	 */
 	private static MaskingRule__mdt shippedRule(String developerName)
 	{
-		MaskingRule__mdt found = null;
-		for(MaskingRule__mdt rule : new SEL_MaskingTarget().getAllRulesById().values())
-		{
-			if(rule.DeveloperName == developerName)
-			{
-				found = rule;
-				break;
-			}
-		}
-		Assert.isNotNull(found, 'the shipped rule ' + developerName + ' must be deployed to the org for the round-trip test to run');
-		return found;
+		return MaskingRules_TEST.buildShippedRuleCopy(developerName);
 	}
 
 	/**
 	 * @description Makes the shipped rule that hides payment card numbers the only rule for `ApiCall__c.Request__c`. The
-	 * rule is the deployed record; only the target that links it to the field is a test record.
+	 * rule is a copy of the shipped values, built in the test; the target that links it to the field is a test record too.
 	 *
-	 * @return The shipped card rule
+	 * @return The copy of the shipped card rule
 	 */
 	private static MaskingRule__mdt registerShippedCardRuleOnApiCallRequest()
 	{
@@ -5657,10 +7479,10 @@ private class UTIL_FrameworkMasker_TEST
 	}
 
 	/**
-	 * @description Makes the shipped secret-keys rule the only rule for `ApiCall__c.Request__c`. The rule is the deployed
-	 * record; only the target that links it to the field is a test record.
+	 * @description Makes the shipped secret-keys rule the only rule for `ApiCall__c.Request__c`. The rule is a copy of the
+	 * shipped values, built in the test; the target that links it to the field is a test record too.
 	 *
-	 * @return The shipped secret-keys rule
+	 * @return The copy of the shipped secret-keys rule
 	 */
 	private static MaskingRule__mdt registerShippedSecretKeysRuleOnApiCallRequest()
 	{
@@ -5778,6 +7600,18 @@ private class UTIL_FrameworkMasker_TEST
 	private static String buildPasswordObjectHoldingAnObject(String password)
 	{
 		return '{"password":{"value":"' + password + '"}}';
+	}
+
+	/**
+	 * @description Builds a JSON object whose password key holds a list, and that list holds the given text.
+	 *
+	 * @param password The text to put in the list under the password key
+	 *
+	 * @return The object as JSON text
+	 */
+	private static String buildPasswordObjectHoldingAList(String password)
+	{
+		return '{"password":["' + password + '"]}';
 	}
 
 	/**
@@ -6346,6 +8180,178 @@ private class UTIL_FrameworkMasker_TEST
 	}
 
 	/**
+	 * @description Registers a target that names one field. Its rule is a copy of the shipped rule that hides payment
+	 * card numbers, built in the test, so the org's own rules do not decide the result.
+	 *
+	 * @param field The field the target names
+	 *
+	 * @return The copy of the shipped card rule
+	 */
+	private static MaskingRule__mdt registerShippedCardRuleOn(SObjectField field)
+	{
+		MaskingRule__mdt cardRule = shippedRule(SEL_MaskingRule.RULE_MASK_PAYMENT_CARD);
+		registerMockTargetOn(UTIL_SObjectDescribe.getCachedFieldDescribe(field).getSObjectType(), cardRule, UTIL_SObjectDescribe.getCachedFieldName(field), null);
+		return cardRule;
+	}
+
+	/**
+	 * @description Saves a record through its trigger with the given values, and reads the row back: the fields that were
+	 * given and the record's Reusable Data Protection field.
+	 *
+	 * @param sObjectType The object of the record
+	 * @param valueByField The values to save
+	 *
+	 * @return The row as it was stored
+	 */
+	private static SObject saveAndReadBack(SObjectType sObjectType, Map<SObjectField, Object> valueByField)
+	{
+		SObject record = newSavedRecordBuilder(sObjectType).withOverrides(valueByField).build();
+
+		List<SObjectField> fieldsToRead = new List<SObjectField>(valueByField.keySet());
+		fieldsToRead.add(REUSABLE_DATA_PROTECTION_FIELD_BY_OBJECT_TYPE.get(sObjectType));
+		return new StoredValueSelector(fieldsToRead).findById(record.Id);
+	}
+
+	/**
+	 * @description Checks that a refusal is a HiddenValueException with the reason NO_LONGER_USABLE and the label
+	 * HiddenValue_NoLongerUsableReason as its message.
+	 *
+	 * @param error The error the reading method threw.
+	 */
+	private static void assertRefusedAsNoLongerUsable(Exception error)
+	{
+		Assert.isInstanceOfType(error, UTIL_Exceptions.HiddenValueException.class, 'Expected a HiddenValueException, got ' + error.getTypeName());
+		Assert.areEqual(UTIL_Exceptions.HiddenValueReason.NO_LONGER_USABLE, ((UTIL_Exceptions.HiddenValueException)error).reason, 'Expected the reason NO_LONGER_USABLE');
+		Assert.areEqual(System.Label.HiddenValue_NoLongerUsableReason, error.getMessage(),
+				'Expected the label that says the value can no longer be used, got ' + error.getMessage());
+	}
+
+	/**
+	 * @description Saves one outbound API call with the status Processing for each value given, with that value in its
+	 * Reusable Data Protection field and PLAIN_VALUE as its request parameters. The calls are saved in system mode,
+	 * because the field is read-only for users and these tests are about reading the field, not about the masker.
+	 * Processing does not end the call, so a call saved as `Encrypted` keeps that value.
+	 *
+	 * @param storedValues The value of the field for each call; null for blank
+	 *
+	 * @return The saved calls, in the order of the values
+	 */
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	private static List<ApiCall__c> insertCallsWithReusableDataProtection(List<String> storedValues)
+	{
+		List<ApiCall__c> calls = new List<ApiCall__c>();
+		for(String storedValue : storedValues)
+		{
+			calls.add((ApiCall__c)newSavedRecordBuilder(ApiCall__c.SObjectType)
+					.withOverride(ApiCall__c.Status__c, SEL_ApiCall.STATUS_PROCESSING)
+					.withOverride(ApiCall__c.Direction__c, SEL_ApiCall.TYPE_OUTBOUND)
+					.withOverride(ApiCall__c.RequestParameters__c, PLAIN_VALUE)
+					.withOverride(ApiCall__c.ReusableDataProtection__c, storedValue)
+					.withoutInsertion()
+					.build());
+		}
+		DML_Builder.newTransaction().withSystemMode().doInsert(calls).execute();
+		return calls;
+	}
+
+	/**
+	 * @description Reads saved API calls again through the API call selector's standard field list, which leaves out
+	 * the Reusable Data Protection field, as code with its own query may read them. It checks that reading the field on
+	 * each call throws, so a test that loads the field starts from a call that does not carry it.
+	 *
+	 * @param savedCalls The saved calls
+	 *
+	 * @return The calls as read again, in the order given
+	 */
+	private static List<ApiCall__c> readCallsWithoutReusableDataProtection(List<ApiCall__c> savedCalls)
+	{
+		Map<Id, SObject> callsById = new Map<Id, SObject>(new SEL_ApiCall().findById(new Map<Id, ApiCall__c>(savedCalls).keySet()));
+		List<ApiCall__c> calls = new List<ApiCall__c>();
+		for(ApiCall__c savedCall : savedCalls)
+		{
+			ApiCall__c call = (ApiCall__c)callsById.get(savedCall.Id);
+			try
+			{
+				String unreadable = call.ReusableDataProtection__c;
+				Assert.fail('Expected reading the field to throw, got ' + unreadable);
+			}
+			catch(Exception error)
+			{
+				Assert.isInstanceOfType(error, SObjectException.class, 'Expected an SObjectException, got ' + error.getTypeName());
+			}
+			calls.add(call);
+		}
+		return calls;
+	}
+
+	/**
+	 * @description Saves one outbound API call at Processing in system mode, with its Reusable Data Protection field set
+	 * to the given value and known texts in its request parameters, address and response. The field is read-only for
+	 * users. Processing does not end the call, so a call saved as `Encrypted` keeps that value.
+	 *
+	 * @param storedProtection The value of the field; null for blank
+	 *
+	 * @return The saved call
+	 */
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	private static ApiCall__c insertCallWithStoredTexts(String storedProtection)
+	{
+		ApiCall__c call = (ApiCall__c)newSavedRecordBuilder(ApiCall__c.SObjectType)
+				.withOverride(ApiCall__c.Status__c, SEL_ApiCall.STATUS_PROCESSING)
+				.withOverride(ApiCall__c.Direction__c, SEL_ApiCall.TYPE_OUTBOUND)
+				.withOverride(ApiCall__c.RequestParameters__c, STORED_PARAMETERS)
+				.withOverride(ApiCall__c.URL__c, STORED_ADDRESS)
+				.withOverride(ApiCall__c.Response__c, STORED_RESPONSE)
+				.withOverride(ApiCall__c.ReusableDataProtection__c, storedProtection)
+				.withoutInsertion()
+				.build();
+		DML_Builder.newTransaction().withSystemMode().doInsert(call).execute();
+		return call;
+	}
+
+	/**
+	 * @description Builds a call the way a flow with chosen fields, or code that knows only an Id, hands it over: the
+	 * Reusable Data Protection field was never set on it, so it reads blank and throws nothing.
+	 *
+	 * @param callId The Id of a saved call
+	 * @param parameters The request parameters the call carries; null for none
+	 * @param address The address the call carries; null for none
+	 * @param response The response the call carries; null for none
+	 *
+	 * @return The call, with the Id and only the texts that are not null
+	 */
+	private static ApiCall__c newNeverSetCall(Id callId, String parameters, String address, String response)
+	{
+		ApiCall__c call = new ApiCall__c(Id = callId);
+		if(parameters != null)
+		{
+			call.RequestParameters__c = parameters;
+		}
+		if(address != null)
+		{
+			call.URL__c = address;
+		}
+		if(response != null)
+		{
+			call.Response__c = response;
+		}
+		Assert.isFalse(call.isSet(ApiCall__c.ReusableDataProtection__c), 'Expected the field to be never set on the call');
+		return call;
+	}
+
+	/**
+	 * @description Checks that a call still has its Reusable Data Protection field never set, and that the field reads
+	 * blank. The framework did not assign the field, so a later save of the call does not send it.
+	 *
+	 * @param call The call to check
+	 */
+	private static void assertNeverSetAndBlank(ApiCall__c call)
+	{
+		Assert.isFalse(call.isSet(ApiCall__c.ReusableDataProtection__c), 'Expected the field to stay never set');
+		Assert.isNull(call.ReusableDataProtection__c, 'Expected the field to read blank, got ' + call.ReusableDataProtection__c);
+	}
+
+	/**
 	 * @description A Queueable that masks one value of `ApiCall__c.Request__c` and keeps the result in
 	 * `resultMaskedInQueueable`, so a test can check how the masking reads a value in an asynchronous transaction.
 	 */
@@ -6375,6 +8381,50 @@ private class UTIL_FrameworkMasker_TEST
 		public void execute(QueueableContext context)
 		{
 			resultMaskedInQueueable = UTIL_FrameworkMasker.forField(ApiCall__c.Request__c).maskAndReturnWholeText(value);
+		}
+	}
+
+	/**
+	 * @description Reads the fields it is given from one object, by record Id. The selectors these objects ship with do
+	 * not return the Reusable Data Protection field in their standard field list, so the test that checks that field
+	 * reads the stored row with this selector. It reads in system mode, as the shipped selectors of these objects do.
+	 */
+	private inherited sharing class StoredValueSelector extends SEL_Base
+	{
+		/**
+		 * @description The fields to read, all of the same object.
+		 */
+		private final List<SObjectField> fieldsToRead;
+
+		/**
+		 * @description Prepares a selector for the object of the first field.
+		 *
+		 * @param fieldsToRead The fields to read, all of the same object
+		 */
+		private StoredValueSelector(List<SObjectField> fieldsToRead)
+		{
+			super(UTIL_SObjectDescribe.getCachedFieldDescribe(fieldsToRead[0]).getSObjectType());
+			this.fieldsToRead = fieldsToRead;
+		}
+
+		/**
+		 * @description Returns the fields this selector reads.
+		 *
+		 * @return The fields given to the constructor
+		 */
+		public override List<SObjectField> getFields()
+		{
+			return fieldsToRead;
+		}
+
+		/**
+		 * @description Reads in system mode, so the field permissions of the running user do not decide what the test sees.
+		 *
+		 * @return Always `true`
+		 */
+		public override Boolean systemModeRequired()
+		{
+			return true;
 		}
 	}
 }

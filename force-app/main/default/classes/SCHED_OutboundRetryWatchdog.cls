@@ -31,7 +31,7 @@
  *
  * @group Web Services
  *
- * @date November 2026
+ * @date November 2026, December 2026
  *
  * @since 1.12
  *
@@ -287,6 +287,9 @@ global inherited sharing class SCHED_OutboundRetryWatchdog extends SCHED_Base
 	 * entry, while a live job of the class that sends outbound calls was created after its retry time, but only for one
 	 * day after that time. Every other call is marked Failed (see markCallLost).
 	 *
+	 * The read leaves out the encrypted field of each call. Before the lost calls are marked, one query puts it on the
+	 * lost calls that say Encrypted (their real parameters were kept encrypted), so their API issues can copy it.
+	 *
 	 * @param calls The stale calls at Retrying, as read.
 	 * @param now The time of this run.
 	 * @param changes The list the changes are added to.
@@ -298,18 +301,37 @@ global inherited sharing class SCHED_OutboundRetryWatchdog extends SCHED_Base
 			return;
 		}
 		Datetime newestLiveJobCreatedDate = findNewestLiveSenderJobCreatedDate(findEarliestRetryTime(calls));
-		Map<String, Boolean> logsIssuesByServiceName = new Map<String, Boolean>();
+		List<ApiCall__c> lostCalls = new List<ApiCall__c>();
 		for(ApiCall__c call : calls)
 		{
-			Integer hoursWaited = ((now.getTime() - call.NextRetry__c.getTime()) / MILLISECONDS_PER_HOUR).intValue();
 			Boolean mayStillBeSent = newestLiveJobCreatedDate != null && newestLiveJobCreatedDate > call.NextRetry__c;
-			if(mayStillBeSent && hoursWaited < MAXIMUM_WAIT_FOR_LIVE_JOB_HOURS)
+			if(mayStillBeSent && countHoursWaited(call, now) < MAXIMUM_WAIT_FOR_LIVE_JOB_HOURS)
 			{
 				LOG_Builder.build().info(MESSAGE_LEFT_FOR_LIVE_JOB).forRecord(call.Id).emitAt(LOG_LOCATION);
 				continue;
 			}
-			changes.add(markCallLost(call, hoursWaited, logsIssuesByServiceName));
+			lostCalls.add(call);
 		}
+
+		SVC_EncryptedValue.loadEncryptedFields(lostCalls);
+		Map<String, Boolean> logsIssuesByServiceName = new Map<String, Boolean>();
+		for(ApiCall__c call : lostCalls)
+		{
+			changes.add(markCallLost(call, countHoursWaited(call, now), logsIssuesByServiceName));
+		}
+	}
+
+	/**
+	 * @description Counts the whole hours since a call's retry was due.
+	 *
+	 * @param call The call, with its retry time.
+	 * @param now The time of this run.
+	 *
+	 * @return The whole hours since the retry was due.
+	 */
+	private static Integer countHoursWaited(ApiCall__c call, Datetime now)
+	{
+		return ((now.getTime() - call.NextRetry__c.getTime()) / MILLISECONDS_PER_HOUR).intValue();
 	}
 
 	/**
@@ -323,7 +345,12 @@ global inherited sharing class SCHED_OutboundRetryWatchdog extends SCHED_Base
 	 * The issue takes its text from the call's error text, which this method sets first, so the issue never needs the
 	 * call's response, and the read does not load it.
 	 *
-	 * @param call The call, as read.
+	 * The issue copies the three fields of a kept value of the stored call as they are: the request parameters, the
+	 * Reusable Data Protection field and the encrypted field. The watchdog never reads the real parameters, so the issue
+	 * of a call that says Encrypted gets no hash of its parameters: the plain hash of its mask would be shared by two
+	 * requests with different hidden values. Every other issue gets the plain hash.
+	 *
+	 * @param call The call, as read, with its encrypted field when it says Encrypted.
 	 * @param hoursWaited The whole hours since the call's retry was due.
 	 * @param logsIssuesByServiceName Whether each service logs issues, filled as services are read.
 	 *
@@ -337,7 +364,8 @@ global inherited sharing class SCHED_OutboundRetryWatchdog extends SCHED_Base
 		if(isLoggingIssues(call.ServiceName__c, logsIssuesByServiceName))
 		{
 			call.ErrorMessages__c = lostText;
-			issue = API_Outbound.buildOutboundFailureRecord(call, API_Outbound.buildRequestParametersHash(call.RequestParameters__c));
+			Boolean isKept = UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED.equals(call.ReusableDataProtection__c);
+			issue = API_Outbound.buildOutboundFailureRecord(call, isKept ? null : API_Outbound.buildRequestParametersHash(call.RequestParameters__c));
 			issue.ExternalSystemMayHaveActed__c = true;
 			issue.IdempotencyKey__c = call.IdempotencyKey__c;
 		}

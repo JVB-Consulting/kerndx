@@ -13,7 +13,7 @@
  *
  * @group Async
  *
- * @date April 2026, November 2026
+ * @date April 2026, December 2026
  *
  * @since 1.0
  *
@@ -134,6 +134,10 @@ public inherited sharing class SEL_AsyncChainExecution extends SEL_Base
 	 * on every Chain Monitor detail read, which uses heap for nothing (SUMMARY_FIELDS leaves out long text for the same
 	 * reason). So a read made for a restart must ask for that field by name.
 	 *
+	 * The list holds the Reusable Data Protection field, which says whether a masking rule hid a value in the run's
+	 * context. Every read of a run that the chain engine runs from or restarts carries it, so the engine can refuse
+	 * such a run without a second query.
+	 *
 	 * @return List of SObjectField tokens to include in queries.
 	 *
 	 * @since 1.0
@@ -164,6 +168,7 @@ public inherited sharing class SEL_AsyncChainExecution extends SEL_Base
 				AsyncChainExecution__c.LastManualRetryAt__c,
 				AsyncChainExecution__c.LastModifiedDate,
 				AsyncChainExecution__c.LaunchCorrelationId__c,
+				AsyncChainExecution__c.ReusableDataProtection__c,
 				AsyncChainExecution__c.RootCorrelationId__c,
 				AsyncChainExecution__c.RunKey__c,
 				AsyncChainExecution__c.SourceExecution__c,
@@ -543,6 +548,35 @@ public inherited sharing class SEL_AsyncChainExecution extends SEL_Base
 				.condition(AsyncChainExecution__c.DeclaredDeduplicationKey__c).equals(deduplicationKey)
 				.orderBy(AsyncChainExecution__c.CreatedDate).descending()
 				.getFirst();
+	}
+
+	/**
+	 * @description Reads only the Hidden Context Data field of the given runs. When a masking rule hid a value in a
+	 * run's context, this field holds the real context, encrypted, so the run can go on or be retried.
+	 *
+	 * The framework reads it for a run handed in without it, such as a run the Chain Monitor opens (see
+	 * SVC_EncryptedValue.readRealText). The standard fields of this selector leave it out, because it can hold 131,072
+	 * characters.
+	 *
+	 * The read runs in system mode, so it ignores the running user's object and field permissions: users are not given
+	 * access to this field.
+	 *
+	 * It also bypasses sharing rules for this one read on purpose: AsyncChainExecution__c is Private, and the run may
+	 * have been started by another user. Without the bypass, the run would seem to have no encrypted text, and a value
+	 * that can still be used would be refused.
+	 *
+	 * @param runIds The ids of the runs to read
+	 *
+	 * @return The runs found, each with its id and that field only
+	 */
+	public List<AsyncChainExecution__c> findEncryptedFieldsById(Set<Id> runIds)
+	{
+		return query
+				.bypassSharingInternal()
+				.onlyFields(new List<SObjectField> {AsyncChainExecution__c.HiddenContextData__c})
+				.condition(AsyncChainExecution__c.Id).isIn(new List<Id>(runIds))
+				.withLimit(UTIL_Limits.soqlQueryRows().maximum())
+				.toList();
 	}
 
 	/**

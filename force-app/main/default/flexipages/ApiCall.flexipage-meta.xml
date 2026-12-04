@@ -740,6 +740,16 @@
                     <name>uiBehavior</name>
                     <value>readonly</value>
                 </fieldInstanceProperties>
+                <fieldItem>Record.ReusableDataProtection__c</fieldItem>
+                <identifier>RecordReusableDataProtection_cField</identifier>
+            </fieldInstance>
+        </itemInstances>
+        <itemInstances>
+            <fieldInstance>
+                <fieldInstanceProperties>
+                    <name>uiBehavior</name>
+                    <value>readonly</value>
+                </fieldInstanceProperties>
                 <fieldItem>Record.PreviousAttempt__c</fieldItem>
                 <identifier>RecordPreviousAttempt_cField</identifier>
             </fieldInstance>

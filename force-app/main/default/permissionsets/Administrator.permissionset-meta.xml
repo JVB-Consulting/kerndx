@@ -858,6 +858,11 @@
         <readable>true</readable>
     </fieldPermissions>
     <fieldPermissions>
+        <editable>false</editable>
+        <field>ApiCall__c.ReusableDataProtection__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
         <editable>true</editable>
         <field>ApiCall__c.ServiceName__c</field>
         <readable>true</readable>
@@ -958,6 +963,11 @@
         <readable>true</readable>
     </fieldPermissions>
     <fieldPermissions>
+        <editable>false</editable>
+        <field>ApiIssue__c.ReusableDataProtection__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
         <editable>true</editable>
         <field>ApiIssue__c.ServiceName__c</field>
         <readable>true</readable>
@@ -1055,6 +1065,11 @@
     <fieldPermissions>
         <editable>true</editable>
         <field>AsyncChainExecution__c.LaunchCorrelationId__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
+        <editable>false</editable>
+        <field>AsyncChainExecution__c.ReusableDataProtection__c</field>
         <readable>true</readable>
     </fieldPermissions>
     <fieldPermissions>

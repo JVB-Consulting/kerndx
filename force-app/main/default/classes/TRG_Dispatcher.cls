@@ -18,7 +18,7 @@
 /**
  * @description Factory class for instantiating and executing configured trigger actions.
  * Manages the lifecycle of trigger actions and supports bypassing specific actions.
- * Adapted from: [Apex Trigger Actions Framework](https://github.com/mitchspano/apex-trigger-actions-framework/blob/master/README.md#metadata-driven-trigger-actions)
+ * Adapted from: [Apex Trigger Actions Framework](https://github.com/mitchspano/trigger-actions-framework/blob/main/README.md#metadata-driven-trigger-actions)
  *
  * @see TRG_Dispatcher_TEST
  *
@@ -26,7 +26,7 @@
  *
  * @group Triggers
  *
- * @date February 2026, November 2026
+ * @date February 2026, December 2026
  *
  * @since 1.0
  *
@@ -198,9 +198,35 @@ global inherited sharing class TRG_Dispatcher
 	 * post-actions can fire once per timing per DML operation; post-actions are expected to be
 	 * idempotent or to gate on `touchedSObjectTypes`.
 	 *
+	 * **Bypassed objects are still masked.** When the object's trigger is bypassed (see `TRG_Base.bypass`), `run()`
+	 * still masks the records, then stops. No trigger action runs and no post-trigger action fires. `TRG_Base.bypass`
+	 * says when such records are masked and how to save them without masking.
+	 *
+	 * **A masked record stays masked.** An API call, an API issue and a chain run each have a Reusable Data Protection
+	 * field: the field that says a masking rule hid a value in the data the framework sends again or runs from.
+	 *
+	 * Before every update, and before the bypass check, `run()` keeps that field at `Masked`: when the stored record says
+	 * `Masked` and the update would save anything else, `Masked` is put back. Records of other objects are not touched.
+	 *
+	 * This happens whatever the feature flag, the trigger setting or a bypass say, because the real value behind the mask
+	 * is no longer stored. In the same way, when the stored record says `Encrypted` and the update would save a blank
+	 * value, `Encrypted` is put back.
+	 *
+	 * **A kept value is looked after at every save.** When a masking rule hides a value in one of these three objects,
+	 * the masking step can keep the real value, encrypted, on the record itself. The record then says `Encrypted`.
+	 *
+	 * After the masking step, on every before insert and before update of the three objects, `run()` applies the rules
+	 * for that kept value. This also happens under a bypass and with masking off.
+	 *
+	 * A record that says `Encrypted` and whose work ends in this save says `Masked`, and its kept value is emptied. A
+	 * chain run that says `Encrypted` and is saved with a new context has that context kept encrypted in place of the
+	 * old one. A record that does not say `Encrypted` has its encrypted field emptied.
+	 *
 	 * @throws UTIL_Exceptions.ConfigurationException If a TriggerAction__mdt row reaches dispatch with both `ApexClassName__c` and `FlowName__c` blank.
 	 * The `MutuallyExclusiveTarget` validation rule blocks this configuration at deploy time, so the path is reachable only via Tooling-API insertion that bypasses the VR.
 	 * @throws UTIL_Exceptions.IllegalStateException If called outside of a trigger execution context.
+	 * @throws UTIL_Exceptions.MaskingBlockedException If a masking rule whose `FailureAction__c` is `BlockDml` fails on a
+	 * record before insert or before update, whether the object's trigger is bypassed or not.
 	 *
 	 * @since 1.0
 	 *
@@ -219,8 +245,13 @@ global inherited sharing class TRG_Dispatcher
 			throw new UTIL_Exceptions.IllegalStateException(TRG_Base.HANDLER_OUTSIDE_TRIGGER_MESSAGE);
 		}
 
+		UTIL_FrameworkMasker.keepReusableDataProtection(context, triggerNew, triggerOld);
+
+		// A bypass skips the trigger actions but never masking. Any new early return added above the masking step must
+		// mask first, or the ApexDoc of run() must say why it does not.
 		if(TRG_Base.isBypassed(sObjectName))
 		{
+			applyMaskingAndSaveRules();
 			return;
 		}
 
@@ -234,7 +265,7 @@ global inherited sharing class TRG_Dispatcher
 		try
 		{
 			recordTouchedSObjectType();
-			applyMaskingIfConfigured();
+			applyMaskingAndSaveRules();
 			executeActions(context, triggerNew, triggerOld);
 			completedNormally = true;
 		}
@@ -319,9 +350,22 @@ global inherited sharing class TRG_Dispatcher
 	}
 
 	/**
+	 * @description Runs the masking step (`applyMaskingIfConfigured`), then the rules for a kept value
+	 * (`SVC_EncryptedValue.applySaveRules`) on the same records. The rules run on every save, whether the masking step
+	 * masked anything or not.
+	 */
+	private void applyMaskingAndSaveRules()
+	{
+		applyMaskingIfConfigured();
+		SVC_EncryptedValue.applySaveRules(context, triggerNew, triggerOld);
+	}
+
+	/**
 	 * @description Runs the data masking framework against `Trigger.new` when all three
-	 * gates pass: the operation is before-insert or before-update, the `MaskingFramework_Enabled`
-	 * feature flag is on, and at least one of the object's `TriggerSetting__mdt` records has `ApplyMasking__c` checked.
+	 * conditions hold: the operation is before-insert or before-update, the `MaskingFramework_Enabled`
+	 * feature flag is on, and at least one of the object's `TriggerSetting__mdt` records has `ApplyMasking__c` checked
+	 * and `BypassExecution__c` not checked (a setting with `BypassExecution__c` checked is not read at all).
+	 *
 	 * Masking runs first, before any configured `TriggerAction__mdt` handlers run,
 	 * so the actions after it see the redacted records. A `UTIL_MaskerPerformanceTimer` times
 	 * the run and auto-emits a single aggregate log entry when `LogSetting__c.EnableMaskerPerformanceLogging__c`
@@ -332,6 +376,10 @@ global inherited sharing class TRG_Dispatcher
 	 * `groupRecordsByMaskingCaller`), and each group is masked for its handler class, so a masking target limited to a
 	 * handler in `CallerClass__c` applies to that handler's records only. Records of every other object, and API
 	 * records whose service has no handler class, are masked for no caller, so only the targets for every caller apply.
+	 *
+	 * `run()` also calls this method when the object's trigger is bypassed, and then returns without running any
+	 * action. A bypass skips the trigger actions, but it never skips masking: only the three conditions above decide
+	 * whether records are masked.
 	 */
 	private void applyMaskingIfConfigured()
 	{

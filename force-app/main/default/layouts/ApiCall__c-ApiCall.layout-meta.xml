@@ -195,6 +195,10 @@
                 <field>IsIdempotencyHit__c</field>
             </layoutItems>
             <layoutItems>
+                <behavior>Readonly</behavior>
+                <field>ReusableDataProtection__c</field>
+            </layoutItems>
+            <layoutItems>
                 <behavior>Edit</behavior>
                 <field>IdempotencyKey__c</field>
             </layoutItems>

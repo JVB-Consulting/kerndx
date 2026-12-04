@@ -17,7 +17,7 @@
  *
  * @group Controllers
  *
- * @date April 2026, October 2026
+ * @date April 2026, December 2026
  */
 @SuppressWarnings('PMD.CyclomaticComplexity,PMD.CognitiveComplexity,PMD.ExcessiveClassLength')
 public with sharing class CTRL_ChainMonitor
@@ -378,7 +378,8 @@ public with sharing class CTRL_ChainMonitor
 	 * on and the user has the permission. The check that counts is made here in Apex, so every refusal throws an
 	 * exception with its own Custom Label. Whether the monitor's button is enabled is only a hint.
 	 * Before it acts, the engine reads the chain again and checks again. It may refuse there: another user acted at the
-	 * same moment, or another active run holds the deduplication key. That refusal uses the same labels. Any other
+	 * same moment, another active run holds the deduplication key, or the real context the run kept encrypted can no
+	 * longer be used. That refusal uses the same labels. Any other
 	 * engine failure is logged and shown with the general retry-failed label.
 	 *
 	 * @param executionId The Failed AsyncChainExecution__c record to start again.
@@ -1014,6 +1015,14 @@ public with sharing class CTRL_ChainMonitor
 		{
 			throw new AuraHandledException(System.Label.ChainMonitor_RetryUnavailableContext);
 		}
+		if(availability == UTIL_AsyncChain.REDRIVE_CONTEXT_VALUE_HIDDEN)
+		{
+			throw buildAuraHandledException(String.format(System.Label.ChainMonitor_RetryUnavailableHiddenValue, new List<Object> {System.Label.HiddenValue_Reason}));
+		}
+		if(availability == UTIL_AsyncChain.REDRIVE_CONTEXT_VALUE_NO_LONGER_USABLE)
+		{
+			throw buildAuraHandledException(String.format(System.Label.ChainMonitor_RetryUnavailableHiddenValue, new List<Object> {System.Label.HiddenValue_NoLongerUsableReason}));
+		}
 		throw new AuraHandledException(System.Label.ChainMonitor_RetryUnavailableChainEnded);
 	}
 
@@ -1041,7 +1050,27 @@ public with sharing class CTRL_ChainMonitor
 		{
 			throw new AuraHandledException(System.Label.ChainMonitor_RestartUnavailableContext);
 		}
+		if(availability == UTIL_AsyncChain.RESTART_CONTEXT_VALUE_HIDDEN)
+		{
+			throw buildAuraHandledException(System.Label.ChainMonitor_RestartUnavailableHiddenValue);
+		}
 		throw new AuraHandledException(System.Label.ChainMonitor_RestartUnavailableChainEnded);
+	}
+
+	/**
+	 * @description Builds an AuraHandledException that carries the given text in two places. The constructor gives
+	 * it to the page. setMessage gives it to Apex code that calls getMessage(), which otherwise returns only the
+	 * platform's placeholder text.
+	 *
+	 * @param message The text the user reads.
+	 *
+	 * @return The exception, ready to throw.
+	 */
+	private static AuraHandledException buildAuraHandledException(String message)
+	{
+		AuraHandledException error = new AuraHandledException(message);
+		error.setMessage(message);
+		return error;
 	}
 
 	/**

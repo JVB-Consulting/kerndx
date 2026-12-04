@@ -10,7 +10,7 @@
  *
  * @group Async
  *
- * @date April 2026, November 2026
+ * @date April 2026, December 2026
  *
  * @since 1.0
  *
@@ -455,6 +455,21 @@ global inherited sharing class UTIL_AsyncChain
 	public static final String REDRIVE_CONTEXT_UNAVAILABLE = 'ContextUnavailable';
 
 	/**
+	 * @description Availability code: a masking rule hid a value in the data this run keeps, and its Reusable Data
+	 * Protection field says Masked, or any value other than Encrypted. The real value is no longer stored, so the run
+	 * cannot go on from its failed step.
+	 */
+	public static final String REDRIVE_CONTEXT_VALUE_HIDDEN = 'ContextValueHidden';
+
+	/**
+	 * @description Refusal code of the operator retry: a masking rule hid a value in the data this run keeps, and the real
+	 * value was kept encrypted, but it can no longer be used. For example, the days it can be kept for have passed, it
+	 * does not belong to this run, the encryption key is missing, or masking is switched off. Only the retry action gives
+	 * this code, after it reads the kept value. The check for the screen never opens the kept value, so it never gives it.
+	 */
+	public static final String REDRIVE_CONTEXT_VALUE_NO_LONGER_USABLE = 'ContextValueNoLongerUsable';
+
+	/**
 	 * @description Availability code: chain processing is suspended for the whole org. A re-drive would
 	 * only create runs that the kill switch aborts as soon as their next job starts.
 	 *
@@ -514,6 +529,13 @@ global inherited sharing class UTIL_AsyncChain
 	public static final String RESTART_CONTEXT_UNAVAILABLE = 'ContextUnavailable';
 
 	/**
+	 * @description Availability code: a masking rule hid a value in the data this run keeps, so its Reusable Data
+	 * Protection field is not blank. A restart is refused even when only the later context was hidden, because the
+	 * field speaks for the whole run.
+	 */
+	public static final String RESTART_CONTEXT_VALUE_HIDDEN = 'ContextValueHidden';
+
+	/**
 	 * @description Statuses an operator restart may act on: the two bad endings. Completed chains
 	 * are never re-run through the monitor, and live chains already have an executor.
 	 */
@@ -545,7 +567,7 @@ global inherited sharing class UTIL_AsyncChain
 
 	/**
 	 * @description Upper limit on the number of chains one watchdog sweep may process. Each stale row
-	 * costs the sweep up to three queries and two updates, plus a notification or an executor enqueue.
+	 * costs the sweep up to five queries and two updates, plus a notification or an executor enqueue.
 	 * A batch with no limit would use up a per-transaction governor limit in the middle of the sweep.
 	 * That raises a LimitException, which cannot be caught: it rolls back the whole sweep, and the same
 	 * thing happens every time the sweep runs. It would happen exactly when many chains stall at once,
@@ -560,15 +582,24 @@ global inherited sharing class UTIL_AsyncChain
 
 	/**
 	 * @description The number of synchronous queries that must still be free before the sweep decides what to do
-	 * with a candidate. A candidate costs at most three queries, on the path that starts it again: the check
-	 * that its executor job is still alive, the fresh read of the row before the restart, and the fresh read
-	 * inside the status change. The path that ends a run Failed because it cannot be recovered costs the same
-	 * three; a mark costs one. One more query is held back, so the sweep never spends the transaction's
-	 * last query on its own work. When the remaining budget drops below this reserve, the sweep stops and
+	 * with a candidate. The number was measured on each path a candidate can take.
+	 *
+	 * The most a candidate costs is five queries. That is a run that keeps its context encrypted, has an
+	 * error handler, and ends Failed: the check that its executor job is still alive, two fresh reads of
+	 * the row, the read of its encrypted context by Id, and the first read of the encryption key in the
+	 * transaction. The handler needs the last two, to be given the real context.
+	 *
+	 * The other paths cost less. Without an encrypted context, ending a run Failed costs three, and so
+	 * does a restart: the job check, the fresh read before the restart and the fresh read inside the
+	 * status change. Marking a run Stalled costs one, or three when the run keeps its context encrypted
+	 * and has an error handler.
+	 *
+	 * One more query is held back, so the sweep never spends the transaction's last query on its own
+	 * work: five plus one is six. When the remaining budget drops below this reserve, the sweep stops and
 	 * leaves the remaining candidates untouched for a later sweep. It does not run a branch into a
 	 * LimitException, which cannot be caught.
 	 */
-	private static final Integer WATCHDOG_CANDIDATE_QUERY_RESERVE = 4;
+	private static final Integer WATCHDOG_CANDIDATE_QUERY_RESERVE = 6;
 
 	/**
 	 * @description Upper limit on the candidates one operator clear-stalled call looks at.
@@ -595,7 +626,8 @@ global inherited sharing class UTIL_AsyncChain
 
 	/**
 	 * @description The number of synchronous queries that must still be free before the operator sweep handles
-	 * each candidate: the watchdog's per-candidate reserve plus one more query. So the single read that counts
+	 * each candidate: the watchdog's per-candidate reserve of six plus one more query, so seven. The six
+	 * cover the most one candidate costs (five) and the query held back. The seventh means the single read that counts
 	 * the outcome after the sweep can always be paid for, even when this check stops the sweep. That
 	 * count turns the sweep's work into the true numbers the operator sees, so it must never be the call
 	 * that fails for lack of the budget the check was protecting. When this check stops the sweep, the
@@ -4429,7 +4461,11 @@ global inherited sharing class UTIL_AsyncChain
 			// Both lists share the same entries, so runtime step results show in both.
 			persistedDefinitions = (List<DTO_StepDefinition>)JSON.deserialize(execution.StepLog__c, List<DTO_StepDefinition>.class);
 			List<DTO_StepDefinition> steps = filterStepEntries(persistedDefinitions);
-			ChainContext context = deserializeContext(execution.ContextData__c, execution.Id, execution.CorrelationId__c);
+			ChainContext context = readContextOrFailRun(execution);
+			if(context == null)
+			{
+				return;
+			}
 			hydrateLogContext(context, execution.CorrelationId__c);
 
 			if(!UTIL_FeatureFlag.isEnabled(FEATURE_FLAG_NAME))
@@ -4583,6 +4619,40 @@ global inherited sharing class UTIL_AsyncChain
 			}
 
 			return execution;
+		}
+
+		/**
+		 * @description Reads the run's saved context through UTIL_FrameworkMasker.readWorkingFieldValue and turns it into
+		 * a ChainContext. When a masking rule hid a value in that context and the real context was kept encrypted (the
+		 * run says Encrypted), the reading method gives the real context, and the step runs from it.
+		 *
+		 * When the real value is gone (the run says Masked), or the kept value can no longer be used, the step cannot
+		 * run. The run then ends Failed here, through markFailed, with the reason the reading method gives. The onError
+		 * handler is not queued.
+		 *
+		 * Two things follow from where this read sits:
+		 * - A run whose context holds a hidden value fails with this reason even when chain processing is switched off
+		 *   for the org. The read comes before the check of that switch. The run could not go on either way.
+		 * - The started marker of the step this executor was to run stays set, although the step never ran. The
+		 *   write that queued this executor set it.
+		 *
+		 * @param execution The execution record being processed.
+		 *
+		 * @return The chain context, or null when the run was failed for a hidden value (the caller exits immediately).
+		 */
+		private ChainContext readContextOrFailRun(AsyncChainExecution__c execution)
+		{
+			try
+			{
+				String savedContext = UTIL_FrameworkMasker.readWorkingFieldValue(execution, AsyncChainExecution__c.ContextData__c);
+				return deserializeContext(savedContext, execution.Id, execution.CorrelationId__c);
+			}
+			catch(UTIL_Exceptions.HiddenValueException hiddenValue)
+			{
+				LOG_Builder.setCorrelationId(execution.CorrelationId__c);
+				markFailed(execution, String.format(System.Label.AsyncChain_HiddenValueStoppedRun, new List<Object> {hiddenValue.getMessage()}));
+				return null;
+			}
 		}
 
 		/**
@@ -5041,10 +5111,12 @@ global inherited sharing class UTIL_AsyncChain
 
 		/**
 		 * @description Ends the run Failed with the given message, for a failure of the chain itself rather than of a step
-		 * (a context grown past its cap): through applyRunTransition with the STEP_FAILED run event and the StepException
-		 * category, fenced by this executor's captured run key, carrying the completed step count and the current step's
-		 * name as caller fields. After a write that went through, it emits the terminal log and the performance log. A
-		 * refused write does nothing.
+		 * (a context grown past its cap, or a saved context in which a masking rule hid a value).
+		 *
+		 * The write goes through applyRunTransition with the STEP_FAILED run event and the StepException category, fenced
+		 * by this executor's captured run key, carrying the completed step count and the current step's name as caller
+		 * fields. After a write that went through, it emits the terminal log and the performance log. A refused write does
+		 * nothing.
 		 *
 		 * @param execution The AsyncChainExecution__c record to update.
 		 * @param message The failure message to record.
@@ -5553,7 +5625,7 @@ global inherited sharing class UTIL_AsyncChain
 	 *
 	 * The batch is lowered to WATCHDOG_SWEEP_BATCH_CEILING before the selector runs. Before each
 	 * candidate, the loop checks that the per-candidate query reserve is still left. A candidate costs
-	 * up to three queries, so a batch within the limit can still use up the transaction's query budget.
+	 * up to five queries, so a batch within the limit can still use up the transaction's query budget.
 	 * When the reserve is not there, the sweep stops and writes nothing more: the candidates it did not
 	 * reach keep their status, their error text and the time of their last change. They stay where
 	 * they are for a later sweep, like candidates beyond the limit, and the queries left stay free for
@@ -5934,8 +6006,10 @@ global inherited sharing class UTIL_AsyncChain
 	 * A recovered chain runs with the framework's default maxSteps and AsyncOptions. The values set
 	 * on the builder are not saved, and the defaults are the safe limits for a chain that has already
 	 * shown it can stall. The context limit is the one exception. It is the larger of the framework
-	 * default and the size of the saved context. A chain correctly built with a larger limit must not
-	 * overflow, every time, as soon as recovery runs it again under the default.
+	 * default and the size of the saved context, or the most the context field can hold when the run
+	 * keeps its real context encrypted (the field then holds only the mask). A chain correctly built
+	 * with a larger limit must not overflow, every time, as soon as recovery runs it again under the
+	 * default.
 	 *
 	 * A successful re-enqueue at once records the new executor's job id on the record
 	 * (stampExecutorJobId), before the WARN log, so the job check follows the re-driven executor from
@@ -6327,13 +6401,25 @@ global inherited sharing class UTIL_AsyncChain
 	 * retryChainFromFailedStep checks again on its own fresh read before acting, so this answer is
 	 * a hint for the screen, and the Apex code still enforces the rule.
 	 *
-	 * Refusal order, most specific last: not Failed; processing suspended; context or step log
-	 * missing, unparseable, or with no failed step that stopped the chain (no state that can be
-	 * trusted to resume from); failed step declared its failure permanent (a second run cannot
-	 * succeed, and a permanent failure wins over the idempotency declaration); failed step never
-	 * declared isIdempotent (running a step again that did not declare this could double its side
-	 * effects; rows from a package version without the declaration always end up here, and a
-	 * null value never counts as allowed).
+	 * Refusal order, most specific last: not Failed; processing suspended; a hidden value (see
+	 * below); context or step log missing, unparseable, or with no failed step that stopped the
+	 * chain (no state that can be trusted to resume from).
+	 *
+	 * Then: failed step declared its failure permanent (a second run cannot succeed, and a
+	 * permanent failure wins over the idempotency declaration); failed step never declared
+	 * isIdempotent (running a step again that did not declare this could double its side effects;
+	 * rows from a package version without the declaration always end up here, and a null value
+	 * never counts as allowed).
+	 *
+	 * A hidden value: a masking rule hid a value in the data the run keeps, so its Reusable Data
+	 * Protection field is not blank. Any value other than Encrypted means the real value is gone,
+	 * and the answer is ContextValueHidden. This check reads only that field, never the context. It
+	 * comes before the checks that read the context and the failed step.
+	 *
+	 * When the field says Encrypted, the real context was kept encrypted, and the run goes on to the
+	 * other checks. This check never opens the kept value, and the check that the context parses is
+	 * skipped for such a run: its context field holds the mask, which need not parse.
+	 * retryChainFromFailedStep reads the kept value before it acts.
 	 *
 	 * @param execution The chain execution row to resolve, as the Chain Monitor's query reads it.
 	 *
@@ -6351,13 +6437,18 @@ global inherited sharing class UTIL_AsyncChain
 		{
 			return REDRIVE_PROCESSING_SUSPENDED;
 		}
+		Boolean isContextKept = UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED.equals(execution.ReusableDataProtection__c);
+		if(String.isNotBlank(execution.ReusableDataProtection__c) && !isContextKept)
+		{
+			return REDRIVE_CONTEXT_VALUE_HIDDEN;
+		}
 		if(String.isBlank(execution.ContextData__c) || String.isBlank(execution.StepLog__c))
 		{
 			return REDRIVE_CONTEXT_UNAVAILABLE;
 		}
 		List<DTO_StepDefinition> stepEntries = filterStepEntries(parseStepLog(execution.StepLog__c) ?? new List<DTO_StepDefinition>());
 		Integer failedIndex = findTerminalFailedIndex(stepEntries);
-		if(failedIndex == null || !contextParsesCleanly(execution))
+		if(failedIndex == null || (!isContextKept && !contextParsesCleanly(execution)))
 		{
 			return REDRIVE_CONTEXT_UNAVAILABLE;
 		}
@@ -6419,13 +6510,39 @@ global inherited sharing class UTIL_AsyncChain
 	 * live executor. Retry and restart answer this same question through one shared method
 	 * (parseContextObject).
 	 *
+	 * The context is read through UTIL_FrameworkMasker.readWorkingFieldValue. This read does not catch the refusal.
+	 * resolveRetryAvailability calls this check only for a row whose Reusable Data Protection field is blank, so the
+	 * reading method cannot refuse here. If it ever did, the exception would show it.
+	 *
 	 * @param execution The chain execution row whose ContextData__c to check.
 	 *
 	 * @return True when the context parses as a JSON object.
 	 */
 	private static Boolean contextParsesCleanly(AsyncChainExecution__c execution)
 	{
-		return parseContextObject(execution.ContextData__c) != null;
+		return parseContextObject(UTIL_FrameworkMasker.readWorkingFieldValue(execution, AsyncChainExecution__c.ContextData__c)) != null;
+	}
+
+	/**
+	 * @description Says whether the real context a run kept encrypted can still be used, by reading it once through
+	 * UTIL_FrameworkMasker.readWorkingFieldValue. The text it returns is not kept. When the reading method refuses, it
+	 * writes its own warning, and this method answers false.
+	 *
+	 * @param execution The run, which says Encrypted.
+	 *
+	 * @return True when the reading method gives the real context; false when it refuses it.
+	 */
+	private static Boolean canReadKeptContext(AsyncChainExecution__c execution)
+	{
+		try
+		{
+			UTIL_FrameworkMasker.readWorkingFieldValue(execution, AsyncChainExecution__c.ContextData__c);
+			return true;
+		}
+		catch(UTIL_Exceptions.HiddenValueException hiddenValue)
+		{
+			return false;
+		}
 	}
 
 	/**
@@ -6458,7 +6575,8 @@ global inherited sharing class UTIL_AsyncChain
 	 *
 	 * The second run uses the framework's default limits, exactly as a watchdog re-drive does: values
 	 * set on the builder are not saved, and the context limit is the larger of the default and the
-	 * size of the saved context. Only the failed step runs again. Entries whose markers were kept
+	 * size of the saved context (for a run whose context is kept encrypted, the most the context
+	 * field can hold). Only the failed step runs again. Entries whose markers were kept
 	 * keep them, so earlier work is never repeated. The new executor's job id is recorded through
 	 * stampExecutorJobId before the WARN log, so the job check follows the re-driven executor from
 	 * the moment it exists.
@@ -6466,6 +6584,15 @@ global inherited sharing class UTIL_AsyncChain
 	 * Writes LastManualRetryAt__c, and marks the retried entry with the wait since the failure, in the
 	 * same sparse update. No other path writes either value (the watchdog's re-drive, an abort and a
 	 * restart copy do not, on purpose).
+	 *
+	 * A run whose Reusable Data Protection field says Encrypted kept its real context encrypted. The
+	 * availability check does not open it, so this action reads it once, through
+	 * UTIL_FrameworkMasker.readWorkingFieldValue, after that check and before it changes anything. It
+	 * keeps none of the text.
+	 *
+	 * When the kept value can no longer be used, the action refuses with ContextValueNoLongerUsable:
+	 * the run is left as it was and no job is queued. Without this read, the action would set the run
+	 * Running and its job would fail it again.
 	 *
 	 * @param executionId The Failed AsyncChainExecution__c record to re-drive.
 	 *
@@ -6480,6 +6607,10 @@ global inherited sharing class UTIL_AsyncChain
 		if(availability != REDRIVE_AVAILABLE)
 		{
 			return buildOperatorRefusal(availability);
+		}
+		if(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED.equals(fresh.ReusableDataProtection__c) && !canReadKeptContext(fresh))
+		{
+			return buildOperatorRefusal(REDRIVE_CONTEXT_VALUE_NO_LONGER_USABLE);
 		}
 
 		List<DTO_StepDefinition> persistedDefinitions = parseStepLog(fresh.StepLog__c);
@@ -6537,7 +6668,11 @@ global inherited sharing class UTIL_AsyncChain
 	 * Refusal order: not Failed or Aborted (only a run that ended badly may run again); processing
 	 * suspended; allowRestart never declared (running a whole chain again that did not declare this
 	 * could double its side effects; rows from a package version without the declaration always end
-	 * up here, and a null value never counts as allowed).
+	 * up here, and a null value never counts as allowed); a hidden value.
+	 *
+	 * A hidden value: a masking rule hid a value in the data the run keeps, so its Reusable Data
+	 * Protection field is not blank. This check comes last on purpose. A run keeps the answer it had
+	 * for every other reason, and the page never shows a Restart button that it did not show before.
 	 *
 	 * @param execution The chain execution row to resolve, as the Chain Monitor's query reads it.
 	 *
@@ -6558,6 +6693,10 @@ global inherited sharing class UTIL_AsyncChain
 		if(execution.AllowRestart__c != true)
 		{
 			return RESTART_NOT_DECLARED;
+		}
+		if(String.isNotBlank(execution.ReusableDataProtection__c))
+		{
+			return RESTART_CONTEXT_VALUE_HIDDEN;
 		}
 		return RESTART_AVAILABLE;
 	}
@@ -6582,7 +6721,13 @@ global inherited sharing class UTIL_AsyncChain
 	 * - a new RunKey__c created at insert (one of the places that set the field at insert);
 	 * - counters at zero;
 	 * - the declaration fields, so the copy can itself be restarted;
-	 * - SourceExecution__c, so the line of restarts can still be queried.
+	 * - SourceExecution__c, so the line of restarts can still be queried;
+	 * - the Reusable Data Protection field, as every copy of a working field carries it. It is always
+	 *   blank here: the availability check above refuses a run whose field is not blank.
+	 *
+	 * The saved initial context is read through UTIL_FrameworkMasker.readWorkingFieldValue. This read does not
+	 * catch the refusal. The availability check has already refused every run the reading method would refuse.
+	 *
 	 * A declared deduplication key is taken back at insert. A DUPLICATE_VALUE clash counted as a
 	 * clash on the deduplication key field refuses with DuplicateRun. Any other DmlException is
 	 * thrown again.
@@ -6607,7 +6752,8 @@ global inherited sharing class UTIL_AsyncChain
 		{
 			return buildOperatorRefusal(availability);
 		}
-		Map<String, Object> snapshotMap = parseContextObject(source.InitialContextData__c);
+		String initialContext = UTIL_FrameworkMasker.readWorkingFieldValue(source, AsyncChainExecution__c.InitialContextData__c);
+		Map<String, Object> snapshotMap = parseContextObject(initialContext);
 		List<DTO_StepDefinition> definitionEntries = buildDefinitionOnlyEntries(parseStepLog(source.StepLog__c) ?? new List<DTO_StepDefinition>());
 		List<DTO_StepDefinition> cloneStepEntries = filterStepEntries(definitionEntries);
 		if(snapshotMap == null || cloneStepEntries.isEmpty())
@@ -6631,7 +6777,8 @@ global inherited sharing class UTIL_AsyncChain
 				SourceExecution__c = source.Id,
 				DeclaredDeduplicationKey__c = source.DeclaredDeduplicationKey__c,
 				ActiveDeduplicationKey__c = source.DeclaredDeduplicationKey__c,
-				InitialContextData__c = source.InitialContextData__c,
+				InitialContextData__c = initialContext,
+				ReusableDataProtection__c = source.ReusableDataProtection__c,
 				StepLog__c = serializeStepLog(definitionEntries),
 				ContextData__c = rebuildInitialContextForClone(snapshotMap, cloneCorrelationId));
 
@@ -7650,6 +7797,12 @@ global inherited sharing class UTIL_AsyncChain
 	 * follows for its other handler enqueues. A notification may therefore be delivered more than
 	 * once; exactly-once delivery is never promised.
 	 *
+	 * The handler runs from the run's saved context, read through UTIL_FrameworkMasker.readWorkingFieldValue.
+	 * When the run kept its real context encrypted (it says Encrypted), the handler gets the real context.
+	 * When the reading method refuses (the real value is gone, or the kept value can no longer be used),
+	 * the handler is not queued, because it would run from the masked text. An error log names that cause
+	 * instead.
+	 *
 	 * @param execution The execution record as written, carrying the context data, the correlation ID and the run key.
 	 * @param message The recovery reason, passed to the handler as the original error message.
 	 * @param notificationHandler The onError handler definition to run, or null for none.
@@ -7669,10 +7822,19 @@ global inherited sharing class UTIL_AsyncChain
 				simulateEnqueueFailure = false;
 				throw new UTIL_Exceptions.IllegalStateException('Simulated stalled onError enqueue failure');
 			}
-			ChainContext context = deserializeContext(execution.ContextData__c, execution.Id, execution.CorrelationId__c);
+			String savedContext = UTIL_FrameworkMasker.readWorkingFieldValue(execution, AsyncChainExecution__c.ContextData__c);
+			ChainContext context = deserializeContext(savedContext, execution.Id, execution.CorrelationId__c);
 			AsyncOptions notificationOptions = new AsyncOptions();
 			notificationOptions.maximumQueueableStackDepth = NOTIFICATION_HANDLER_STACK_DEPTH;
 			System.enqueueJob(new HandlerExecutor(execution.Id, context, notificationHandler, expectedStatus, message, execution.RunKey__c), notificationOptions);
+		}
+		catch(UTIL_Exceptions.HiddenValueException hiddenValue)
+		{
+			LOG_Builder.build().error('onError handler not queued: a masking rule hid a value in the stored context of this run, so the handler cannot run from it'
+					+ ' | Recovery reason: ' + message)
+					.at(CLASS_NAME + '.enqueueRecoveryErrorHandler')
+					.forRecord(execution.Id)
+					.emit();
 		}
 		catch(Exception enqueueError)
 		{
@@ -7845,7 +8007,9 @@ global inherited sharing class UTIL_AsyncChain
 	 * nesting reserve, so a step or a handler of such a run may launch a chain exactly as one of a new
 	 * launch may. The subscriber guides describe these recovery defaults, so they must not differ from
 	 * path to path. In detail: DEFAULT_MAX_STEPS; a context limit no lower than the saved document's
-	 * own length (so a context already larger than the default is never cut short on resume); a stack
+	 * own length (so a context already larger than the default is never cut short on resume), or, for
+	 * a run whose context is kept encrypted, the most the context field can hold, because the field
+	 * then holds only the mask, which can be shorter than the real context; a stack
 	 * depth with one hop for each remaining entry plus the executor itself; and one AsyncOptions
 	 * instance used BOTH as the enqueue options and as the options the executor passes on. Handlers
 	 * are read from the saved definitions, not worked out again, so the run keeps the handlers it was
@@ -7865,7 +8029,10 @@ global inherited sharing class UTIL_AsyncChain
 	 */
 	private static void enqueueRecoveryExecutor(AsyncChainExecution__c execution, Integer resumeIndex, List<DTO_StepDefinition> persistedDefinitions, Integer remainingStepCount)
 	{
-		Integer effectiveMaxContextSize = Math.max(DEFAULT_MAX_CONTEXT_SIZE, execution.ContextData__c?.length() ?? 0);
+		Integer savedContextLength = UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED.equals(execution.ReusableDataProtection__c)
+				? UTIL_SObjectDescribe.getCachedFieldDescribe(AsyncChainExecution__c.ContextData__c).getLength()
+				: execution.ContextData__c?.length() ?? 0;
+		Integer effectiveMaxContextSize = Math.max(DEFAULT_MAX_CONTEXT_SIZE, savedContextLength);
 		AsyncOptions options = new AsyncOptions();
 		options.maximumQueueableStackDepth = remainingStepCount + 1 + MAXIMUM_NESTING_DEPTH;
 		Id executorJobId = System.enqueueJob

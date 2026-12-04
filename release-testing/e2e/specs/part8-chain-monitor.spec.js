@@ -249,6 +249,87 @@ function resetChainProcessingSwitch()
 	`);
 }
 
+// V161: a Failed run whose context holds a value a masking rule hid. The Encrypted run kept its real context encrypted;
+// the Masked run did not. The real context holds a published Visa test card number, which the shipped Mask Payment Card
+// Numbers rule hides in a chain run's context, so the save itself keeps the real context encrypted: the seed needs no
+// framework class that is not global, and works the same with or without a namespace. The test number is no secret, so
+// a step that saves the context back stores nothing that matters. The number stands as a JSON number, so the mask
+// ([CARD_REDACTED] without quotes) is not valid JSON, as a masking rule can leave it, and the run completes only when
+// the engine runs from the real context. V161 is the last journey of this serial block, so a failure of its seed skips
+// no other journey.
+const ENCRYPTED_RETRY_FIXTURE_CHAIN = 'E2E_EncryptedRetry';
+const MASKED_RETRY_FIXTURE_CHAIN = 'E2E_MaskedRetry';
+const HIDDEN_VALUE_TEST_CARD_NUMBER = '4111111111111111';
+const HIDDEN_VALUE_REAL_CONTEXT = `{"customerReference":${HIDDEN_VALUE_TEST_CARD_NUMBER}}`;
+const HIDDEN_VALUE_MASKED_CONTEXT = '{"customerReference":[CARD_REDACTED]}';
+const ENCRYPTED_PROTECTION = 'Encrypted';
+// The message RecoveringStep fails with.
+const RECOVERING_STEP_FAILURE_MESSAGE = 'Deliberate first-run failure; recovery marker seeded';
+// Each step class keeps the start of its recovery marker's name in its own constant. The seed reads that constant in
+// Apex, so the marker always matches the class operatorStepsClass() picks, and the prefix is written only in the class.
+const RECOVERY_MARKER_PREFIX_CONSTANT = {
+	EndToEndChainSteps: 'MARKER_NAME_PREFIX',
+	SubscriberChainSteps: 'RECOVERY_MARKER_NAME_PREFIX'
+};
+
+// The Apex expression for the start of the recovery marker's name in the step class this org runs.
+function recoveryMarkerPrefixExpression()
+{
+	const stepsClass = operatorStepsClass();
+	return `${stepsClass}.${RECOVERY_MARKER_PREFIX_CONSTANT[stepsClass]}`;
+}
+
+// Saves a Failed run whose failed step is RecoveringStep and whose Reusable Data Protection field says the given value.
+// An Encrypted run is saved with its real context and no protection value: the masker hides the card number and keeps
+// the real context encrypted with the org's key, as it does for any run (the switch Keep Newly Hidden Values for Reuse
+// ships on). The seed then reads the run back and checks that the save kept it: Encrypted, the mask in its context and
+// a kept value in its hidden field. A Masked run is saved with the mask already in place and says Masked. The recovery
+// marker is seeded with the run, so a retry of the step succeeds. The engine never creates a Failed run, so the insert
+// bypasses the run-transition action, as V146 does. Returns the run's Id.
+function seedHiddenValueRun(chainName, protection)
+{
+	ensureOperatorFixture();
+	const executionObject = prefixed('AsyncChainExecution__c');
+	const stepLog = JSON.stringify([
+		{
+			className: `${operatorStepsClass()}.RecoveringStep`,
+			isIdempotent: true,
+			started: true,
+			success: false,
+			durationMs: 10,
+			message: RECOVERING_STEP_FAILURE_MESSAGE
+		}
+	]);
+	const isEncrypted = protection === ENCRYPTED_PROTECTION;
+	const savedContext = isEncrypted ? HIDDEN_VALUE_REAL_CONTEXT : HIDDEN_VALUE_MASKED_CONTEXT;
+	const savedProtection = isEncrypted ? 'null' : `'${protection}'`;
+	const output = executeAnonymousApex(`
+		${executionObject} run = new ${executionObject}(${prefixed('ChainName__c')} = '${chainName}', ${prefixed('Status__c')} = 'Failed',
+				${prefixed('TotalSteps__c')} = 1, ${prefixed('CompletedSteps__c')} = 0, ${prefixed('StartedAt__c')} = Datetime.now().addMinutes(-5),
+				${prefixed('CompletedAt__c')} = Datetime.now(), ${prefixed('FailureCategory__c')} = 'StepException',
+				${prefixed('ErrorMessage__c')} = '${RECOVERING_STEP_FAILURE_MESSAGE}', ${prefixed('RunKey__c')} = kern.UTIL_Random.randomUUID(),
+				${prefixed('CorrelationId__c')} = kern.UTIL_Random.randomUUID(), ${prefixed('StepLog__c')} = '${stepLog}',
+				${prefixed('ContextData__c')} = '${savedContext}', ${prefixed('ReusableDataProtection__c')} = ${savedProtection});
+		kern.TRG_Base.bypassAction('kern.TRG_AsyncChainRunTransition');
+		insert run;
+		kern.TRG_Base.clearActionBypass('kern.TRG_AsyncChainRunTransition');
+		insert new ${prefixed('Foobar__c')}(Name = ${recoveryMarkerPrefixExpression()} + run.Id);
+		${executionObject} saved = [SELECT ${prefixed('ContextData__c')}, ${prefixed('ReusableDataProtection__c')}, ${prefixed('HiddenContextData__c')}
+				FROM ${executionObject} WHERE Id = :run.Id];
+		System.debug('RUN_PROTECTION:' + saved.${prefixed('ReusableDataProtection__c')});
+		System.debug('RUN_CONTEXT_MASKED:' + (saved.${prefixed('ContextData__c')} == '${HIDDEN_VALUE_MASKED_CONTEXT}'));
+		System.debug('RUN_VALUE_KEPT:' + String.isNotBlank(saved.${prefixed('HiddenContextData__c')}));
+		System.debug('RUN_ID:' + run.Id);
+	`);
+	const match = output.match(/RUN_ID:([a-zA-Z0-9]{15,18})/);
+	expect(match, `The ${protection} run of ${chainName} should be saved`).toBeTruthy();
+	expect(output, `Expected the ${protection} run of ${chainName} to say ${protection} once saved`).toContain(`RUN_PROTECTION:${protection}`);
+	expect(output, `Expected the ${protection} run of ${chainName} to hold only the mask in its context`).toContain('RUN_CONTEXT_MASKED:true');
+	expect(output, `Expected the ${protection} run of ${chainName} to have a kept value only when it says Encrypted`)
+		.toContain(`RUN_VALUE_KEPT:${isEncrypted}`);
+	return match[1];
+}
+
 test.describe.serial('Part 8: Chain Monitor UI', () =>
 {
 	let monitor;
@@ -1072,5 +1153,36 @@ test.describe.serial('Part 8: Chain Monitor UI', () =>
 		{
 			await context.close();
 		}
+	});
+
+	test('V161: Operator retry — a Failed run whose hidden value was kept encrypted can be retried; a Masked run cannot', async({page}, testInfo) =>
+	{
+		test.setTimeout(240_000);
+		ensureOperatorSetup();
+		const chainMonitor = new ChainMonitorPage(page);
+		const encryptedRunId = seedHiddenValueRun(ENCRYPTED_RETRY_FIXTURE_CHAIN, 'Encrypted');
+		const maskedRunId = seedHiddenValueRun(MASKED_RETRY_FIXTURE_CHAIN, 'Masked');
+		testInfo.annotations.push({type: 'notes', description: `Encrypted run ${encryptedRunId}, Masked run ${maskedRunId}`});
+
+		await chainMonitor.navigate();
+		await chainMonitor.selectRowByChainName(MASKED_RETRY_FIXTURE_CHAIN);
+		const maskedRetryButton = chainMonitor.getRetryButton();
+		await expect(maskedRetryButton).toBeVisible({timeout: 15000});
+		await expect(maskedRetryButton.locator('button'), 'A run whose hidden value was not kept cannot be retried').toBeDisabled();
+		const labels = readShippedLabelValues();
+		expect(await chainMonitor.getActionTooltip(maskedRetryButton), 'The disabled retry says a masking rule hid a value')
+		.toBe(labels.ChainMonitor_RetryUnavailableHiddenValue.replace('{0}', labels.HiddenValue_Reason));
+
+		await chainMonitor.selectRowByChainName(ENCRYPTED_RETRY_FIXTURE_CHAIN);
+		const encryptedRetryButton = chainMonitor.getRetryButton();
+		await expect(encryptedRetryButton).toBeVisible({timeout: 15000});
+		await expect(encryptedRetryButton.locator('button'), 'A run whose hidden value was kept encrypted can be retried').toBeEnabled();
+		await encryptedRetryButton.click();
+		await chainMonitor.getConfirmButton().click();
+		await expect(chainMonitor.getToast()).toContainText(`Retry started. ${ENCRYPTED_RETRY_FIXTURE_CHAIN} resumes at its failed step.`, {timeout: 15000});
+		await expect(chainMonitor.getStatusBadge()).toHaveText('Running', {timeout: 15000});
+
+		// The step runs from the real context the run kept: the recovery marker seeded with the run lets it succeed.
+		await waitForChainStatus(page, encryptedRunId, 'Completed');
 	});
 });

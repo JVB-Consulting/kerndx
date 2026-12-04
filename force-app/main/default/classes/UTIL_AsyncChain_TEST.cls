@@ -15,7 +15,7 @@
  *
  * @group Async
  *
- * @date April 2026, November 2026
+ * @date April 2026, December 2026
  */
 @IsTest(seeAllData=false isParallel=false)
 @SuppressWarnings('PMD.CognitiveComplexity,PMD.CyclomaticComplexity,PMD.NcssTypeCount,PMD.NcssCount')
@@ -437,6 +437,142 @@ private class UTIL_AsyncChain_TEST
 	 * @description Text at the start of the short message (ShortMessage__c) of the performance entry for one chain step.
 	 */
 	private static final String STEP_ENTRY_MESSAGE_FRAGMENT = 'Chain step:';
+
+	/**
+	 * @description The context key under which CardNumberStep saves a payment card number.
+	 */
+	private static final String CARD_NUMBER_KEY = 'cardNumber';
+
+	/**
+	 * @description A test payment card number that passes the card check, saved as a number and not as text. Saved in
+	 * a context, the card rule hides it, and the text left behind is no longer valid JSON.
+	 */
+	private static final Long TEST_CARD_NUMBER = 4111111111111111L;
+
+	/**
+	 * @description The context key that SuccessStep counts up each time it runs.
+	 */
+	private static final String STEP_COUNT_KEY = 'stepCount';
+
+	/**
+	 * @description The context key that ErrorHandlerStep sets when it runs.
+	 */
+	private static final String ERROR_HANDLER_EXECUTED_KEY = 'errorHandlerExecuted';
+
+	/**
+	 * @description A saved context that holds no hidden value, for the runs these tests build by hand.
+	 */
+	private static final String CLEAN_CONTEXT_JSON = '{"stepCount":1}';
+
+	/**
+	 * @description The step count of the runs the hidden-value tests build by hand: one step that ran and one still to
+	 * run.
+	 */
+	private static final Integer HIDDEN_VALUE_TOTAL_STEPS = 2;
+
+	/**
+	 * @description The number of steps that completed in the runs the hidden-value tests build by hand.
+	 */
+	private static final Integer HIDDEN_VALUE_COMPLETED_STEPS = 1;
+
+	/**
+	 * @description A stale threshold below zero. It puts the cut-off time in the future, so the watchdog sweep counts
+	 * every seeded run as stale.
+	 */
+	private static final Integer SWEEP_EVERYTHING_THRESHOLD_MINUTES = -1;
+
+	/**
+	 * @description The batch size the watchdog sweep tests pass. It is larger than the number of runs any of them
+	 * seeds.
+	 */
+	private static final Integer WATCHDOG_BATCH_SIZE = 50;
+
+	/**
+	 * @description The end of the ClassMethod__c value of the entry that the method which queues the onError handler of
+	 * a stalled or failed run writes.
+	 */
+	private static final String RECOVERY_HANDLER_SITE = 'enqueueRecoveryErrorHandler';
+
+	/**
+	 * @description Text that the log entry must hold when the onError handler of a stalled run is not queued because a
+	 * masking rule hid a value in the run's context.
+	 */
+	private static final String HIDDEN_CONTEXT_LOG_FRAGMENT = 'a masking rule hid a value in the stored context';
+
+	/**
+	 * @description The real context of the runs the kept-value tests build by hand: a payment card number and a step
+	 * count, as valid JSON.
+	 */
+	private static final String REAL_CARD_CONTEXT_JSON = '{"' + CARD_NUMBER_KEY + '":' + TEST_CARD_NUMBER + ',"' + STEP_COUNT_KEY + '":1}';
+
+	/**
+	 * @description The context field of the runs the kept-value tests build by hand: the real context with its card
+	 * number replaced by a mask, as the card rule leaves it. The text is no longer valid JSON.
+	 */
+	private static final String MASKED_CARD_CONTEXT_TEXT = '{"' + CARD_NUMBER_KEY + '":[CARD_REDACTED],"' + STEP_COUNT_KEY + '":1}';
+
+	/**
+	 * @description The context key under which RealCardNumberRecordingStep saves whether the context it was given held
+	 * the real card number.
+	 */
+	private static final String REAL_CARD_NUMBER_SEEN_KEY = 'realCardNumberSeen';
+
+	/**
+	 * @description How many days ago the value of a run was first kept, for a kept value that can no longer be used: one
+	 * day more than the days a kept value can be used for.
+	 */
+	private static final Integer DAYS_SINCE_AN_EXPIRED_VALUE_WAS_KEPT = SVC_EncryptedValue.RETENTION_DAYS + 1;
+
+	/**
+	 * @description The step count a retried kept-value run ends with: one for the step that ran before the failure, and
+	 * one for the SuccessStep that runs after the retried step.
+	 */
+	private static final Integer RETRIED_RUN_STEP_COUNT = 2;
+
+	/**
+	 * @description The text the card rule puts in the place of a payment card number.
+	 */
+	private static final String CARD_MASK_TEXT = '[CARD_REDACTED]';
+
+	/**
+	 * @description The context key under which the long kept-value run holds its filler text.
+	 */
+	private static final String FILLER_KEY = 'filler';
+
+	/**
+	 * @description The length of the filler text in the long kept-value run. It makes the real context longer than the
+	 * default context limit of 32,768 characters.
+	 */
+	private static final Integer LONG_CONTEXT_FILLER_LENGTH = 33000;
+
+	/**
+	 * @description The character the filler text of the long kept-value run repeats. A letter, so the card rule finds
+	 * nothing to hide in it.
+	 */
+	private static final String FILLER_CHARACTER = 'x';
+
+	/**
+	 * @description The number of queries the operator retry of a Failed run that says Encrypted spends, measured with
+	 * the limit counter around the retry call. Sizing the context limit of the resumed job must not add one.
+	 */
+	private static final Integer QUERIES_OF_A_KEPT_RUN_RETRY = 4;
+
+	/**
+	 * @description The time, in milliseconds, saved as the duration of the step that ran in the step logs these tests
+	 * build by hand. Its value does not matter to any check.
+	 */
+	private static final Long COMPLETED_STEP_DURATION_MILLISECONDS = UTIL_Random.randomInteger(1000) + 1;
+
+	/**
+	 * @description The job type of a queued Apex job, as the platform saves it on AsyncApexJob.
+	 */
+	private static final String QUEUEABLE_JOB_TYPE = 'Queueable';
+
+	/**
+	 * @description The number of queued jobs a two-step run makes when its second job stops before the step: one job
+	 * for each step, and no job for the onError handler.
+	 */
+	private static final Integer JOBS_OF_A_RUN_STOPPED_AT_ITS_SECOND_STEP = 2;
 
 	/**
 	 * @description Creates a test admin user of its own, so System.runAs in each test starts with fresh permission
@@ -5318,6 +5454,432 @@ private class UTIL_AsyncChain_TEST
 	}
 
 	/**
+	 * @description A step saves a payment card number in the context, and the card rule hides it when the run is saved.
+	 * The next job must not run its step from the masked text.
+	 *
+	 * It ends the run Failed, with the failure category for a step that failed and an error that names the hidden value,
+	 * not a JSON error. The second step does not run, and the onError handler is not queued.
+	 */
+	@IsTest
+	private static void shouldFailTheRunBeforeTheNextStepWhenTheContextHoldsAHiddenValue()
+	{
+		System.runAs(getTestAdmin())
+		{
+			setupEnabledFeatureFlag();
+			hideCardNumbersInTheContext();
+
+			Test.startTest();
+			String executionId = UTIL_AsyncChain.newChain(TEST_CHAIN_NAME)
+					.then(new UTIL_AsyncChain_TEST.CardNumberStep())
+					.then(new UTIL_AsyncChain_TEST.SuccessStep())
+					.onError(new UTIL_AsyncChain_TEST.ErrorHandlerStep())
+					.withAsyncOptions(createAsyncOptions(4))
+					.execute();
+			Test.stopTest();
+
+			Assert.areEqual(JOBS_OF_A_RUN_STOPPED_AT_ITS_SECOND_STEP, countQueuedJobs(), 'Expected one queued job for each step and none for the onError handler');
+			AsyncChainExecution__c execution = queryExecution(executionId);
+			Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, execution.ReusableDataProtection__c,
+					'Expected the save after the first step to hide the card number and mark the run Masked');
+			Assert.areEqual(SEL_AsyncChainExecution.STATUS_FAILED, execution.Status__c, 'Expected the run to end Failed, got ' + execution.Status__c);
+			Assert.areEqual(SEL_AsyncChainExecution.FAILURE_CATEGORY_STEP_EXCEPTION, execution.FailureCategory__c,
+					'Expected the failure category of a step that failed, got ' + execution.FailureCategory__c);
+			Assert.isTrue(execution.ErrorMessage__c?.startsWith(buildHiddenValueStopMessage()) == true,
+					'Expected the error to say a masking rule hid a value, got ' + execution.ErrorMessage__c);
+			Assert.areEqual(HIDDEN_VALUE_COMPLETED_STEPS, execution.CompletedSteps__c, 'Expected only the first step to have run');
+			Assert.isFalse(execution.ContextData__c.contains(STEP_COUNT_KEY), 'Expected the second step never to run, got ' + execution.ContextData__c);
+			Assert.isFalse(execution.ContextData__c.contains(ERROR_HANDLER_EXECUTED_KEY), 'Expected the onError handler not to run, got ' + execution.ContextData__c);
+		}
+	}
+
+	/**
+	 * @description With the card rule on the context, a run whose context holds no card number is used exactly as
+	 * before: the next step runs and the run completes.
+	 */
+	@IsTest
+	private static void shouldRunTheNextStepWhenTheContextHidesNothing()
+	{
+		System.runAs(getTestAdmin())
+		{
+			setupEnabledFeatureFlag();
+			hideCardNumbersInTheContext();
+
+			Test.startTest();
+			String executionId = UTIL_AsyncChain.newChain(TEST_CHAIN_NAME)
+					.then(new UTIL_AsyncChain_TEST.SuccessStep())
+					.then(new UTIL_AsyncChain_TEST.SuccessStep())
+					.withAsyncOptions(createAsyncOptions(3))
+					.execute();
+			Test.stopTest();
+
+			AsyncChainExecution__c execution = queryExecution(executionId);
+			Assert.isNull(execution.ReusableDataProtection__c, 'Expected nothing to be hidden in a context without a card number');
+			Assert.areEqual(SEL_AsyncChainExecution.STATUS_COMPLETED, execution.Status__c, 'Expected the run to complete, got ' + execution.Status__c);
+			Assert.areEqual(HIDDEN_VALUE_TOTAL_STEPS, parseContextData(execution).get(STEP_COUNT_KEY), 'Expected the second step to run');
+		}
+	}
+
+	/**
+	 * @description The watchdog starts a stalled run again whose context holds a hidden value. The job it queues ends
+	 * the run Failed with the error that names the hidden value, before the step runs, and the onError handler is not
+	 * queued.
+	 */
+	@IsTest
+	private static void shouldFailARedrivenRunWhoseContextHoldsAHiddenValue()
+	{
+		System.runAs(getTestAdmin())
+		{
+			setupEnabledFeatureFlag();
+			AsyncChainExecution__c execution = seedHiddenValueRun(SEL_AsyncChainExecution.STATUS_RUNNING,
+					buildRedriveStepLogWithErrorHandler(ErrorHandlerStep.class.getName()), false);
+
+			Test.startTest();
+			UTIL_AsyncChain.redriveStalledChain(queryExecution(execution.Id));
+			Test.stopTest();
+
+			AsyncChainExecution__c result = queryExecution(execution.Id);
+			Assert.areEqual(SEL_AsyncChainExecution.STATUS_FAILED, result.Status__c, 'Expected the queued job to end the run Failed, got ' + result.Status__c);
+			Assert.areEqual(SEL_AsyncChainExecution.FAILURE_CATEGORY_STEP_EXCEPTION, result.FailureCategory__c,
+					'Expected the failure category of a step that failed, got ' + result.FailureCategory__c);
+			Assert.isTrue(result.ErrorMessage__c?.startsWith(buildHiddenValueStopMessage()) == true,
+					'Expected the error to say a masking rule hid a value, got ' + result.ErrorMessage__c);
+			Assert.areEqual(HIDDEN_VALUE_COMPLETED_STEPS, result.CompletedSteps__c, 'Expected the step still to run not to have run');
+			Assert.areEqual(CLEAN_CONTEXT_JSON, result.ContextData__c, 'Expected no step and no onError handler to rewrite the context');
+		}
+	}
+
+	/**
+	 * @description The watchdog marks a run Stalled whose context holds a hidden value. The onError handler of the run
+	 * is not queued, and the log entry says why.
+	 */
+	@IsTest
+	private static void shouldNotQueueTheStalledHandlerWhenTheContextHoldsAHiddenValue()
+	{
+		System.runAs(getTestAdmin())
+		{
+			setupEnabledFeatureFlag();
+			LOG_Builder.ignoreTestMode = true;
+			AsyncChainExecution__c execution = seedHiddenValueRun(SEL_AsyncChainExecution.STATUS_RUNNING,
+					buildRedriveStepLogWithErrorHandler(ErrorHandlerStep.class.getName()), false);
+
+			Test.startTest();
+			Integer queuedBeforeSweep = UTIL_Limits.queueableJobs().used();
+			UTIL_AsyncChain.runWatchdogSweep(SWEEP_EVERYTHING_THRESHOLD_MINUTES, WATCHDOG_BATCH_SIZE);
+			Integer queuedBySweep = UTIL_Limits.queueableJobs().used() - queuedBeforeSweep;
+			Test.stopTest();
+			Test.getEventBus().deliver();
+
+			Assert.areEqual(SEL_AsyncChainExecution.STATUS_STALLED, queryExecution(execution.Id).Status__c, 'Expected the sweep to mark the run Stalled');
+			Assert.areEqual(0, queuedBySweep, 'Expected the onError handler not to be queued');
+			Boolean hasCauseInLog = false;
+			for(LogEntry__c logEntry : findLogEntriesAt(execution.Id, RECOVERY_HANDLER_SITE))
+			{
+				hasCauseInLog = hasCauseInLog || logEntry.Message__c?.contains(HIDDEN_CONTEXT_LOG_FRAGMENT) == true;
+			}
+			Assert.isTrue(hasCauseInLog, 'Expected a log entry that says a masking rule hid a value in the context');
+		}
+	}
+
+	/**
+	 * @description The operator retry of a run whose Reusable Data Protection field reads Masked: a masking rule hid a
+	 * value in its context, and the real value was not kept. A Failed run answers ContextValueHidden, from the
+	 * availability check and from the retry itself, and is left as it was. A run that is not Failed still answers
+	 * ChainNotRetryable. A Failed run whose failed step declared its failure permanent answers ContextValueHidden too,
+	 * because the hidden value is checked first.
+	 */
+	@IsTest
+	private static void refusesRetryForAMaskedRun()
+	{
+		System.runAs(getTestAdmin())
+		{
+			setupEnabledFeatureFlag();
+			AsyncChainExecution__c failedRun = seedHiddenValueRun(SEL_AsyncChainExecution.STATUS_FAILED, buildRetryStepLog(false), false);
+			AsyncChainExecution__c runningRun = seedHiddenValueRun(SEL_AsyncChainExecution.STATUS_RUNNING, buildRetryStepLog(false), false);
+			AsyncChainExecution__c permanentRun = seedHiddenValueRun(SEL_AsyncChainExecution.STATUS_FAILED, buildRetryStepLog(true), false);
+
+			Test.startTest();
+			String failedAvailability = UTIL_AsyncChain.resolveRetryAvailability(new SEL_AsyncChainExecution().findByIdForMonitoring(failedRun.Id));
+			UTIL_AsyncChain.OperatorActionOutcome failedOutcome = UTIL_AsyncChain.retryChainFromFailedStep(failedRun.Id);
+			String runningAvailability = UTIL_AsyncChain.resolveRetryAvailability(new SEL_AsyncChainExecution().findByIdForMonitoring(runningRun.Id));
+			String permanentAvailability = UTIL_AsyncChain.resolveRetryAvailability(new SEL_AsyncChainExecution().findByIdForMonitoring(permanentRun.Id));
+			Test.stopTest();
+
+			Assert.areEqual(UTIL_AsyncChain.REDRIVE_CONTEXT_VALUE_HIDDEN, failedAvailability, 'Expected a Failed run with a hidden value to answer ContextValueHidden');
+			Assert.areEqual(UTIL_AsyncChain.REDRIVE_CONTEXT_VALUE_HIDDEN, failedOutcome.refusalCode, 'Expected the retry to refuse with the same code');
+			Assert.areEqual(SEL_AsyncChainExecution.STATUS_FAILED, queryExecution(failedRun.Id).Status__c, 'Expected a refused retry to leave the run Failed');
+			Assert.areEqual(UTIL_AsyncChain.REDRIVE_CHAIN_NOT_RETRYABLE, runningAvailability, 'Expected a run that is not Failed to answer ChainNotRetryable');
+			Assert.areEqual(UTIL_AsyncChain.REDRIVE_CONTEXT_VALUE_HIDDEN, permanentAvailability,
+					'Expected the hidden value to be answered before the permanent failure of the step');
+		}
+	}
+
+	/**
+	 * @description The restart availability of a run that holds a hidden value. A Failed run that allows a restart
+	 * answers ContextValueHidden. A Completed run still answers ChainNotRestartable, and a run that does not allow a
+	 * restart still answers RestartNotDeclared, so the page shows no Restart button on either.
+	 *
+	 * An Aborted run that allows a restart answers ContextValueHidden too, because a restart acts on both bad endings.
+	 */
+	@IsTest
+	private static void shouldReturnTheHiddenValueCodeForARestartOfAMaskedRun()
+	{
+		System.runAs(getTestAdmin())
+		{
+			setupEnabledFeatureFlag();
+			AsyncChainExecution__c declaredRun = seedHiddenValueRun(SEL_AsyncChainExecution.STATUS_FAILED, buildRetryStepLog(false), true);
+			AsyncChainExecution__c completedRun = seedHiddenValueRun(SEL_AsyncChainExecution.STATUS_COMPLETED, buildRetryStepLog(false), true);
+			AsyncChainExecution__c undeclaredRun = seedHiddenValueRun(SEL_AsyncChainExecution.STATUS_FAILED, buildRetryStepLog(false), false);
+			AsyncChainExecution__c abortedRun = seedHiddenValueRun(SEL_AsyncChainExecution.STATUS_ABORTED, buildRetryStepLog(false), true);
+
+			String declaredAvailability = UTIL_AsyncChain.resolveRestartAvailability(new SEL_AsyncChainExecution().findByIdForMonitoring(declaredRun.Id));
+			String completedAvailability = UTIL_AsyncChain.resolveRestartAvailability(new SEL_AsyncChainExecution().findByIdForMonitoring(completedRun.Id));
+			String undeclaredAvailability = UTIL_AsyncChain.resolveRestartAvailability(new SEL_AsyncChainExecution().findByIdForMonitoring(undeclaredRun.Id));
+			String abortedAvailability = UTIL_AsyncChain.resolveRestartAvailability(new SEL_AsyncChainExecution().findByIdForMonitoring(abortedRun.Id));
+
+			Assert.areEqual(UTIL_AsyncChain.RESTART_CONTEXT_VALUE_HIDDEN, abortedAvailability, 'Expected an Aborted run that allows a restart to answer ContextValueHidden');
+			Assert.areEqual(UTIL_AsyncChain.RESTART_CONTEXT_VALUE_HIDDEN, declaredAvailability, 'Expected a run that allows a restart to answer ContextValueHidden');
+			Assert.areEqual(UTIL_AsyncChain.RESTART_CHAIN_NOT_RESTARTABLE, completedAvailability, 'Expected a Completed run to answer ChainNotRestartable');
+			Assert.areEqual(UTIL_AsyncChain.RESTART_NOT_DECLARED, undeclaredAvailability, 'Expected a run that does not allow a restart to answer RestartNotDeclared');
+		}
+	}
+
+	/**
+	 * @description The restart of a run that holds a hidden value is refused with ContextValueHidden, and no new run is
+	 * made. This holds also when only the later context was hidden and the first context, which a restart starts from,
+	 * is clean.
+	 */
+	@IsTest
+	private static void shouldRefuseARestartWhenTheRunHoldsAHiddenValue()
+	{
+		System.runAs(getTestAdmin())
+		{
+			setupEnabledFeatureFlag();
+			AsyncChainExecution__c execution = seedHiddenValueRun(SEL_AsyncChainExecution.STATUS_FAILED, buildRetryStepLog(false), true);
+
+			Test.startTest();
+			UTIL_AsyncChain.OperatorActionOutcome outcome = UTIL_AsyncChain.restartChainFromStart(execution.Id);
+			Test.stopTest();
+
+			Assert.areEqual(UTIL_AsyncChain.RESTART_CONTEXT_VALUE_HIDDEN, outcome.refusalCode, 'Expected the restart to refuse with ContextValueHidden');
+			Assert.isNull(outcome.resultId, 'Expected a refused restart to name no new run');
+			Assert.isTrue(queryRestartCopies(execution.Id).isEmpty(), 'Expected a refused restart to make no new run');
+		}
+	}
+
+	/**
+	 * @description A step saves a payment card number in the context, and the card rule hides it when the run is saved.
+	 * The real context is kept encrypted, so the next step is given the real card number, while the run's context field
+	 * shows only the mask. The third step fails, and a Failed run keeps its encrypted context, so the test can read what
+	 * the run kept.
+	 */
+	@IsTest
+	private static void runsTheNextStepWithTheRealContext()
+	{
+		System.runAs(getTestAdmin())
+		{
+			setupEnabledFeatureFlag();
+			hideCardNumbersInTheContext();
+			keepHiddenValuesEncrypted();
+
+			Test.startTest();
+			String executionId = UTIL_AsyncChain.newChain(TEST_CHAIN_NAME)
+					.then(new UTIL_AsyncChain_TEST.CardNumberStep())
+					.then(new UTIL_AsyncChain_TEST.RealCardNumberRecordingStep())
+					.then(new UTIL_AsyncChain_TEST.FailingStep())
+					.withAsyncOptions(createAsyncOptions(4))
+					.execute();
+			Test.stopTest();
+
+			AsyncChainExecution__c execution = queryExecution(executionId);
+			Assert.areEqual(SEL_AsyncChainExecution.STATUS_FAILED, execution.Status__c, 'Expected the third step to end the run Failed, got ' + execution.ErrorMessage__c);
+			Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED, execution.ReusableDataProtection__c,
+					'Expected the run to keep its real context encrypted');
+			Assert.isFalse(execution.ContextData__c.contains(String.valueOf(TEST_CARD_NUMBER)), 'Expected the context field to show the mask, got ' + execution.ContextData__c);
+			Map<String, Object> keptContext = readKeptContext(execution);
+			Assert.areEqual(true, keptContext.get(REAL_CARD_NUMBER_SEEN_KEY), 'Expected the second step to be given the real card number');
+			Assert.areEqual(TEST_CARD_NUMBER, keptContext.get(CARD_NUMBER_KEY), 'Expected the kept context to hold the real card number');
+		}
+	}
+
+	/**
+	 * @description The watchdog marks a run Stalled whose context holds a value that was kept encrypted. The onError
+	 * handler of the run is queued, and it is given the real card number. When the handler saves the context back, the
+	 * context field shows the mask again.
+	 */
+	@IsTest
+	private static void givesTheErrorHandlerTheRealContext()
+	{
+		System.runAs(getTestAdmin())
+		{
+			setupEnabledFeatureFlag();
+			hideCardNumbersInTheContext();
+			keepHiddenValuesEncrypted();
+			AsyncChainExecution__c execution = seedKeptRun(SEL_AsyncChainExecution.STATUS_RUNNING,
+					buildRedriveStepLogWithErrorHandler(RealCardNumberRecordingStep.class.getName()), Datetime.now());
+
+			Test.startTest();
+			UTIL_AsyncChain.runWatchdogSweep(SWEEP_EVERYTHING_THRESHOLD_MINUTES, WATCHDOG_BATCH_SIZE);
+			Test.stopTest();
+
+			AsyncChainExecution__c result = queryExecution(execution.Id);
+			Assert.areEqual(SEL_AsyncChainExecution.STATUS_STALLED, result.Status__c, 'Expected the sweep to mark the run Stalled');
+			Assert.isFalse(result.ContextData__c.contains(String.valueOf(TEST_CARD_NUMBER)), 'Expected the context field to show the mask, got ' + result.ContextData__c);
+			Assert.areEqual(true, readKeptContext(result).get(REAL_CARD_NUMBER_SEEN_KEY), 'Expected the onError handler to be given the real card number');
+		}
+	}
+
+	/**
+	 * @description The operator retry of a Failed run whose context was kept encrypted. The retried step is given the
+	 * real card number. The step after it takes the card number out of the context, so the next save holds nothing a
+	 * rule hides, and the context is kept again. The last step runs from that context, and the run completes. A
+	 * completed run keeps nothing: its encrypted context is emptied and it says Masked.
+	 */
+	@IsTest
+	private static void retriesAFailedEncryptedRunWithTheRealContext()
+	{
+		System.runAs(getTestAdmin())
+		{
+			setupEnabledFeatureFlag();
+			hideCardNumbersInTheContext();
+			keepHiddenValuesEncrypted();
+			AsyncChainExecution__c execution = seedKeptRun(SEL_AsyncChainExecution.STATUS_FAILED, buildKeptRunRetryStepLog(), Datetime.now());
+
+			Test.startTest();
+			UTIL_AsyncChain.OperatorActionOutcome outcome = UTIL_AsyncChain.retryChainFromFailedStep(execution.Id);
+			Test.stopTest();
+
+			Assert.isNull(outcome.refusalCode, 'Expected the retry to go ahead, got ' + outcome.refusalCode);
+			AsyncChainExecution__c result = queryExecution(execution.Id);
+			Assert.areEqual(SEL_AsyncChainExecution.STATUS_COMPLETED, result.Status__c, 'Expected the retried run to complete, got ' + result.ErrorMessage__c);
+			Map<String, Object> context = parseContextData(result);
+			Assert.areEqual(true, context.get(REAL_CARD_NUMBER_SEEN_KEY), 'Expected the retried step to be given the real card number');
+			Assert.areEqual(RETRIED_RUN_STEP_COUNT, context.get(STEP_COUNT_KEY), 'Expected the last step to run from the context kept again after the card number was taken out');
+			Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, result.ReusableDataProtection__c, 'Expected the completed run to say Masked');
+			Assert.isNull(new SEL_AsyncChainExecution().findEncryptedFieldsById(new Set<Id> {execution.Id})[0].HiddenContextData__c,
+					'Expected the encrypted context of the completed run to be emptied');
+		}
+	}
+
+	/**
+	 * @description The operator retry of a Failed run whose real context, kept encrypted, is longer than the default
+	 * context limit of 32,768 characters, as a chain built with a larger limit leaves it. The context field holds the
+	 * mask, which is shorter than the real context.
+	 *
+	 * So the resumed job takes its limit from the length of the field, not from the mask. Otherwise the first save after
+	 * the retried step would fail the run with a context overflow. The run completes, and the retry spends four
+	 * queries, the same as the retry of a run with a short context.
+	 */
+	@IsTest
+	private static void retriesAnEncryptedRunWhoseRealContextIsLongerThanItsMask()
+	{
+		System.runAs(getTestAdmin())
+		{
+			setupEnabledFeatureFlag();
+			hideCardNumbersInTheContext();
+			keepHiddenValuesEncrypted();
+			String realContext = JSON.serialize(new Map<String, Object> {CARD_NUMBER_KEY => TEST_CARD_NUMBER, FILLER_KEY => FILLER_CHARACTER.repeat(LONG_CONTEXT_FILLER_LENGTH)});
+			String maskedContext = realContext.replace(String.valueOf(TEST_CARD_NUMBER), CARD_MASK_TEXT);
+			AsyncChainExecution__c execution = seedKeptRun(SEL_AsyncChainExecution.STATUS_FAILED, buildKeptRunRetryStepLog(), Datetime.now(), realContext, maskedContext);
+
+			Test.startTest();
+			Integer queriesBeforeRetry = UTIL_Limits.soqlQueries().used();
+			UTIL_AsyncChain.OperatorActionOutcome outcome = UTIL_AsyncChain.retryChainFromFailedStep(execution.Id);
+			Integer queriesOfRetry = UTIL_Limits.soqlQueries().used() - queriesBeforeRetry;
+			Test.stopTest();
+
+			Assert.isNull(outcome.refusalCode, 'Expected the retry to go ahead, got ' + outcome.refusalCode);
+			Assert.areEqual(QUERIES_OF_A_KEPT_RUN_RETRY, queriesOfRetry, 'Expected the retry to spend the measured number of queries, got ' + queriesOfRetry);
+			AsyncChainExecution__c result = queryExecution(execution.Id);
+			Assert.areEqual(SEL_AsyncChainExecution.STATUS_COMPLETED, result.Status__c, 'Expected the retried run to complete, got ' + result.ErrorMessage__c);
+			Assert.areEqual(true, parseContextData(result).get(REAL_CARD_NUMBER_SEEN_KEY), 'Expected the retried step to be given the real card number');
+		}
+	}
+
+	/**
+	 * @description A Failed run whose context was kept encrypted is offered the operator retry, and the check does not
+	 * open the kept value. The kept value of this run can no longer be used and its context field is not valid JSON, so
+	 * a check that opened the value or parsed the field would refuse.
+	 */
+	@IsTest
+	private static void offersRetryForAnEncryptedRunWithoutOpeningIt()
+	{
+		System.runAs(getTestAdmin())
+		{
+			setupEnabledFeatureFlag();
+			hideCardNumbersInTheContext();
+			AsyncChainExecution__c execution = seedKeptRun(SEL_AsyncChainExecution.STATUS_FAILED, buildRetryStepLog(false),
+					Datetime.now().addDays(-DAYS_SINCE_AN_EXPIRED_VALUE_WAS_KEPT));
+
+			Test.startTest();
+			String availability = UTIL_AsyncChain.resolveRetryAvailability(new SEL_AsyncChainExecution().findByIdForMonitoring(execution.Id));
+			Test.stopTest();
+
+			Assert.areEqual(UTIL_AsyncChain.REDRIVE_AVAILABLE, availability, 'Expected a Failed run that says Encrypted to be offered the retry');
+		}
+	}
+
+	/**
+	 * @description A run whose context was kept encrypted is still refused a restart, with ContextValueHidden, and no new
+	 * run is made. A restart starts from the first context, which is never kept.
+	 */
+	@IsTest
+	private static void refusesRestartForAnEncryptedRun()
+	{
+		System.runAs(getTestAdmin())
+		{
+			setupEnabledFeatureFlag();
+			hideCardNumbersInTheContext();
+			AsyncChainExecution__c execution = seedKeptRun(SEL_AsyncChainExecution.STATUS_FAILED, buildRetryStepLog(false), Datetime.now());
+
+			Test.startTest();
+			String availability = UTIL_AsyncChain.resolveRestartAvailability(new SEL_AsyncChainExecution().findByIdForMonitoring(execution.Id));
+			UTIL_AsyncChain.OperatorActionOutcome outcome = UTIL_AsyncChain.restartChainFromStart(execution.Id);
+			Test.stopTest();
+
+			Assert.areEqual(UTIL_AsyncChain.RESTART_CONTEXT_VALUE_HIDDEN, availability, 'Expected a run that says Encrypted to answer ContextValueHidden');
+			Assert.areEqual(UTIL_AsyncChain.RESTART_CONTEXT_VALUE_HIDDEN, outcome.refusalCode, 'Expected the restart to refuse with ContextValueHidden');
+			Assert.isTrue(queryRestartCopies(execution.Id).isEmpty(), 'Expected a refused restart to make no new run');
+		}
+	}
+
+	/**
+	 * @description The operator retry of a Failed run whose kept value can no longer be used: the days it can be used
+	 * for have passed. The retry reads the kept value once, before it changes anything, and refuses with
+	 * ContextValueNoLongerUsable. The run keeps its status, its step log, its run key and its empty manual retry time,
+	 * no job is queued, and the reading method writes its one warning.
+	 */
+	@IsTest
+	private static void retryReadsTheContextOnceBeforeChangingTheRun()
+	{
+		System.runAs(getTestAdmin())
+		{
+			setupEnabledFeatureFlag();
+			hideCardNumbersInTheContext();
+			LOG_Builder.ignoreTestMode = true;
+			AsyncChainExecution__c execution = seedKeptRun(SEL_AsyncChainExecution.STATUS_FAILED, buildRetryStepLog(false),
+					Datetime.now().addDays(-DAYS_SINCE_AN_EXPIRED_VALUE_WAS_KEPT));
+			AsyncChainExecution__c before = queryExecution(execution.Id);
+
+			Test.startTest();
+			Integer queuedBeforeRetry = UTIL_Limits.queueableJobs().used();
+			UTIL_AsyncChain.OperatorActionOutcome outcome = UTIL_AsyncChain.retryChainFromFailedStep(execution.Id);
+			Integer queuedByRetry = UTIL_Limits.queueableJobs().used() - queuedBeforeRetry;
+			Test.stopTest();
+			Test.getEventBus().deliver();
+
+			AsyncChainExecution__c after = queryExecution(execution.Id);
+			Assert.areEqual(UTIL_AsyncChain.REDRIVE_CONTEXT_VALUE_NO_LONGER_USABLE, outcome.refusalCode, 'Expected the retry to refuse with ContextValueNoLongerUsable');
+			Assert.isNull(outcome.resultId, 'Expected a refused retry to name no run');
+			Assert.areEqual(0, queuedByRetry, 'Expected a refused retry to queue no job');
+			Assert.areEqual(SEL_AsyncChainExecution.STATUS_FAILED, after.Status__c, 'Expected a refused retry to leave the run Failed');
+			Assert.areEqual(before.StepLog__c, after.StepLog__c, 'Expected a refused retry to leave the step log as it was');
+			Assert.areEqual(before.RunKey__c, after.RunKey__c, 'Expected a refused retry to leave the run key as it was');
+			Assert.isNull(after.LastManualRetryAt__c, 'Expected a refused retry to record no manual retry time');
+			Assert.areEqual(1, findLogEntriesAt(execution.Id, SVC_EncryptedValue.LOG_LOCATION).size(), 'Expected the kept value to be read once, with one warning');
+		}
+	}
+
+	/**
 	 * @description Queries an AsyncChainExecution__c record by ID.
 	 *
 	 * @param executionId The execution record ID.
@@ -5341,6 +5903,243 @@ private class UTIL_AsyncChain_TEST
 	private static AsyncChainExecution__c queryRestartProjection(String executionId)
 	{
 		return new SEL_AsyncChainExecution().findByIdForRestart(executionId);
+	}
+
+	/**
+	 * @description Queries the new runs a restart made from the given run. The list is empty when a refused restart
+	 * rightly made none.
+	 *
+	 * @param sourceExecutionId The run the restart started from.
+	 *
+	 * @return The new runs that point at that run.
+	 */
+	private static List<AsyncChainExecution__c> queryRestartCopies(Id sourceExecutionId)
+	{
+		return QRY_Builder.selectFrom(AsyncChainExecution__c.SObjectType)
+				.condition(AsyncChainExecution__c.SourceExecution__c).equals(sourceExecutionId)
+				.toList();
+	}
+
+	/**
+	 * @description Counts the queued Apex jobs this test made. A test sees only its own jobs.
+	 *
+	 * @return The number of queued jobs.
+	 */
+	private static Integer countQueuedJobs()
+	{
+		return new SEL_AsyncApexJob().query.condition(AsyncApexJob.JobType).equals(QUEUEABLE_JOB_TYPE).count();
+	}
+
+	/**
+	 * @description Builds the error a run gets when the framework stops it because a masking rule hid a value in its
+	 * context, from the two Custom Labels, as the framework builds it.
+	 *
+	 * @return The expected error text.
+	 */
+	private static String buildHiddenValueStopMessage()
+	{
+		return String.format(System.Label.AsyncChain_HiddenValueStoppedRun, new List<Object> {System.Label.HiddenValue_Reason});
+	}
+
+	/**
+	 * @description Switches masking on and makes a copy of the shipped payment card rule the only rule for the context
+	 * of chain runs, so the org's own masking rules do not decide the result.
+	 */
+	private static void hideCardNumbersInTheContext()
+	{
+		TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+		SEL_FeatureFlag.allDeveloperNames.add(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+
+		String objectName = UTIL_SObjectDescribe.getObjectNameFromType(AsyncChainExecution__c.SObjectType);
+		TST_Mock.of(MaskingTarget__mdt.SObjectType)
+				.withOverride(MaskingTarget__mdt.IsActive__c, true)
+				.withOverride(MaskingTarget__mdt.SObjectType__c, objectName)
+				.withOverride(MaskingTarget__mdt.Field__c, objectName + UTIL_String.DOT + UTIL_SObjectDescribe.getCachedFieldName(AsyncChainExecution__c.ContextData__c))
+				.withOverride(MaskingTarget__mdt.Rule__c, MaskingRules_TEST.buildShippedRuleCopy(SEL_MaskingRule.RULE_MASK_PAYMENT_CARD))
+				.build();
+	}
+
+	/**
+	 * @description Saves a run whose Reusable Data Protection field reads Masked, as the masker leaves a run whose context
+	 * held a value a rule hid. Its context and its first context are both clean JSON, so a check that looked only at the
+	 * text would let the run go on.
+	 *
+	 * The field is set directly because these tests are about the readers, not the masker.
+	 *
+	 * @param status The status of the run.
+	 * @param stepLog The saved step log.
+	 * @param allowRestart True when the run allows a restart.
+	 *
+	 * @return The saved run.
+	 */
+	private static AsyncChainExecution__c seedHiddenValueRun(String status, String stepLog, Boolean allowRestart)
+	{
+		return TST_Factory.newChainExecution(status, TEST_CHAIN_NAME,
+				buildHiddenValueRunFields(stepLog, allowRestart, UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED));
+	}
+
+	/**
+	 * @description Switches on the setting that keeps a hidden value encrypted, so a run whose context a rule hides keeps
+	 * its real context.
+	 */
+	private static void keepHiddenValuesEncrypted()
+	{
+		TST_Factory.newFeatureFlag(SVC_EncryptedValue.FLAG_KEEP_HIDDEN_VALUES_FOR_REUSE);
+		SEL_FeatureFlag.allDeveloperNames.add(SVC_EncryptedValue.FLAG_KEEP_HIDDEN_VALUES_FOR_REUSE);
+	}
+
+	/**
+	 * @description Saves a run that says Encrypted, as the masker leaves a run whose context held a card number: its
+	 * context field holds MASKED_CARD_CONTEXT_TEXT, and its encrypted field holds REAL_CARD_CONTEXT_JSON, kept with the
+	 * org's key for that mask and this test's chain name. The run allows a restart.
+	 *
+	 * @param status The status of the run.
+	 * @param stepLog The saved step log.
+	 * @param firstMoment When the value was first kept.
+	 *
+	 * @return The saved run.
+	 */
+	private static AsyncChainExecution__c seedKeptRun(String status, String stepLog, Datetime firstMoment)
+	{
+		return seedKeptRun(status, stepLog, firstMoment, REAL_CARD_CONTEXT_JSON, MASKED_CARD_CONTEXT_TEXT);
+	}
+
+	/**
+	 * @description Saves a run that says Encrypted, with the given real context kept encrypted with the org's key and the
+	 * given mask in its context field, for this test's chain name. The run allows a restart.
+	 *
+	 * @param status The status of the run.
+	 * @param stepLog The saved step log.
+	 * @param firstMoment When the value was first kept.
+	 * @param realContext The real context the run keeps encrypted.
+	 * @param maskedContext The context with its hidden values replaced by a mask, as the masker leaves it.
+	 *
+	 * @return The saved run.
+	 */
+	private static AsyncChainExecution__c seedKeptRun(String status, String stepLog, Datetime firstMoment, String realContext, String maskedContext)
+	{
+		AsyncChainExecution__c owner = (AsyncChainExecution__c)TST_Builder.of(AsyncChainExecution__c.SObjectType).withoutInsertion()
+				.withOverride(AsyncChainExecution__c.ChainName__c, TEST_CHAIN_NAME)
+				.build();
+		String encryptedContext = SVC_EncryptedValue.encryptKeptValue(new SVC_EncryptedValue.KeptValue(owner, realContext, maskedContext, firstMoment),
+				SVC_EncryptedValue.readOrCreateKey());
+
+		Map<SObjectField, Object> fields = buildHiddenValueRunFields(stepLog, true, UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED);
+		fields.put(AsyncChainExecution__c.ContextData__c, maskedContext);
+		fields.put(AsyncChainExecution__c.HiddenContextData__c, encryptedContext);
+		return TST_Factory.newChainExecution(status, TEST_CHAIN_NAME, fields);
+	}
+
+	/**
+	 * @description Reads the real context a run kept, through the framework's reading method, and parses it.
+	 *
+	 * @param execution The run, which says Encrypted.
+	 *
+	 * @return The real context, by key.
+	 */
+	private static Map<String, Object> readKeptContext(AsyncChainExecution__c execution)
+	{
+		return (Map<String, Object>)JSON.deserializeUntyped(UTIL_FrameworkMasker.readWorkingFieldValue(execution, AsyncChainExecution__c.ContextData__c));
+	}
+
+	/**
+	 * @description Builds the step log of a kept-value run that failed at its second step: a SuccessStep that ran, a
+	 * RealCardNumberRecordingStep that failed and declares itself safe to run again, then a CardNumberRemovingStep and a
+	 * SuccessStep still to run.
+	 *
+	 * @return The serialized step log.
+	 */
+	private static String buildKeptRunRetryStepLog()
+	{
+		UTIL_AsyncChain.DTO_StepDefinition completedStep = buildDtoStepDefinition(SuccessStep.class.getName(), 'SuccessStep');
+		completedStep.started = true;
+		completedStep.success = true;
+		completedStep.durationMs = COMPLETED_STEP_DURATION_MILLISECONDS;
+
+		UTIL_AsyncChain.DTO_StepDefinition failedStep = buildDtoStepDefinition(RealCardNumberRecordingStep.class.getName(), 'RealCardNumberRecordingStep');
+		failedStep.isIdempotent = true;
+		failedStep.started = true;
+		failedStep.success = false;
+		failedStep.message = PERMANENT_FAILURE_MESSAGE;
+
+		return JSON.serialize(new List<UTIL_AsyncChain.DTO_StepDefinition>
+		{
+				completedStep, failedStep, buildDtoStepDefinition(CardNumberRemovingStep.class.getName(), 'CardNumberRemovingStep'),
+				buildDtoStepDefinition(SuccessStep.class.getName(), 'SuccessStep')
+		}, true);
+	}
+
+	/**
+	 * @description Builds the field values of a run that the hidden-value tests save by hand.
+	 *
+	 * @param stepLog The saved step log.
+	 * @param allowRestart True when the run allows a restart.
+	 * @param protection The value of the Reusable Data Protection field, Masked or Encrypted.
+	 *
+	 * @return The field values, by field.
+	 */
+	private static Map<SObjectField, Object> buildHiddenValueRunFields(String stepLog, Boolean allowRestart, String protection)
+	{
+		return new Map<SObjectField, Object>
+		{
+				AsyncChainExecution__c.StepLog__c => stepLog,
+				AsyncChainExecution__c.TotalSteps__c => HIDDEN_VALUE_TOTAL_STEPS,
+				AsyncChainExecution__c.CompletedSteps__c => HIDDEN_VALUE_COMPLETED_STEPS,
+				AsyncChainExecution__c.ContextData__c => CLEAN_CONTEXT_JSON,
+				AsyncChainExecution__c.InitialContextData__c => CLEAN_CONTEXT_JSON,
+				AsyncChainExecution__c.RunKey__c => UTIL_Random.randomUUID(),
+				AsyncChainExecution__c.AllowRestart__c => allowRestart,
+				AsyncChainExecution__c.ReusableDataProtection__c => protection
+		};
+	}
+
+	/**
+	 * @description Builds the step log of a run part way through: one SuccessStep that ran, one SuccessStep still to
+	 * run, and the given step as its onError handler.
+	 *
+	 * @param errorHandlerClassName The name of the class of the onError handler.
+	 *
+	 * @return The serialized step log.
+	 */
+	private static String buildRedriveStepLogWithErrorHandler(String errorHandlerClassName)
+	{
+		UTIL_AsyncChain.DTO_StepDefinition completedStep = buildDtoStepDefinition(SuccessStep.class.getName(), 'SuccessStep');
+		completedStep.started = true;
+		completedStep.success = true;
+		completedStep.durationMs = COMPLETED_STEP_DURATION_MILLISECONDS;
+
+		UTIL_AsyncChain.DTO_StepDefinition errorHandlerEntry = buildDtoStepDefinition(errorHandlerClassName, 'ErrorHandler');
+		errorHandlerEntry.isErrorHandler = true;
+
+		return JSON.serialize(new List<UTIL_AsyncChain.DTO_StepDefinition>
+		{
+				completedStep, buildDtoStepDefinition(SuccessStep.class.getName(), 'SuccessStep'), errorHandlerEntry
+		}, true);
+	}
+
+	/**
+	 * @description Builds the step log of a run that failed at its second step, a step that declares itself safe to run
+	 * again, so the operator retry would be allowed if nothing were hidden.
+	 *
+	 * @param permanentFailure True when the failed step declared its failure permanent.
+	 *
+	 * @return The serialized step log.
+	 */
+	private static String buildRetryStepLog(Boolean permanentFailure)
+	{
+		UTIL_AsyncChain.DTO_StepDefinition completedStep = buildDtoStepDefinition(SuccessStep.class.getName(), 'SuccessStep');
+		completedStep.started = true;
+		completedStep.success = true;
+		completedStep.durationMs = COMPLETED_STEP_DURATION_MILLISECONDS;
+
+		UTIL_AsyncChain.DTO_StepDefinition failedStep = buildDtoStepDefinition(IdempotentSuccessStep.class.getName(), 'IdempotentSuccessStep');
+		failedStep.isIdempotent = true;
+		failedStep.started = true;
+		failedStep.success = false;
+		failedStep.message = PERMANENT_FAILURE_MESSAGE;
+		failedStep.permanentFailure = permanentFailure ? true : null;
+
+		return JSON.serialize(new List<UTIL_AsyncChain.DTO_StepDefinition> {completedStep, failedStep}, true);
 	}
 
 	/**
@@ -5764,6 +6563,78 @@ private class UTIL_AsyncChain_TEST
 			Integer count = context.has('stepCount') ? (Integer)context.get('stepCount') : 0;
 			context.put('stepCount', count + 1);
 			return UTIL_AsyncChain.succeeded('Step completed');
+		}
+	}
+
+	/**
+	 * @description Step that saves a payment card number in the context, as a number, and succeeds. The save after it is
+	 * where the card rule hides the number.
+	 */
+	public class CardNumberStep extends UTIL_AsyncChain.ChainStep
+	{
+		/**
+		 * @description Puts TEST_CARD_NUMBER into the context under CARD_NUMBER_KEY and succeeds.
+		 *
+		 * @param context The shared chain context.
+		 *
+		 * @return A succeeded result.
+		 */
+		public override UTIL_AsyncChain.StepResult work(UTIL_AsyncChain.ChainContext context)
+		{
+			context.put(CARD_NUMBER_KEY, TEST_CARD_NUMBER);
+			return UTIL_AsyncChain.succeeded();
+		}
+	}
+
+	/**
+	 * @description Step, or onError handler, that saves under REAL_CARD_NUMBER_SEEN_KEY whether the context it was given
+	 * holds the real card number, and leaves the card number in the context. It declares itself safe to run again, so the
+	 * retry tests can retry it.
+	 */
+	public class RealCardNumberRecordingStep extends UTIL_AsyncChain.ChainStep
+	{
+		/**
+		 * @description Declares the step safe to run again.
+		 *
+		 * @return True.
+		 */
+		public override Boolean isIdempotent()
+		{
+			return true;
+		}
+
+		/**
+		 * @description Saves true under REAL_CARD_NUMBER_SEEN_KEY when the context holds TEST_CARD_NUMBER under
+		 * CARD_NUMBER_KEY, and false otherwise, then succeeds.
+		 *
+		 * @param context The shared chain context.
+		 *
+		 * @return A succeeded result.
+		 */
+		public override UTIL_AsyncChain.StepResult work(UTIL_AsyncChain.ChainContext context)
+		{
+			context.put(REAL_CARD_NUMBER_SEEN_KEY, String.valueOf(context.get(CARD_NUMBER_KEY)) == String.valueOf(TEST_CARD_NUMBER));
+			return UTIL_AsyncChain.succeeded();
+		}
+	}
+
+	/**
+	 * @description Step that takes the payment card number out of the context, so the save after it holds nothing the card
+	 * rule hides, and succeeds.
+	 */
+	public class CardNumberRemovingStep extends UTIL_AsyncChain.ChainStep
+	{
+		/**
+		 * @description Puts null under CARD_NUMBER_KEY and succeeds.
+		 *
+		 * @param context The shared chain context.
+		 *
+		 * @return A succeeded result.
+		 */
+		public override UTIL_AsyncChain.StepResult work(UTIL_AsyncChain.ChainContext context)
+		{
+			context.put(CARD_NUMBER_KEY, null);
+			return UTIL_AsyncChain.succeeded();
 		}
 	}
 

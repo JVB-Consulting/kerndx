@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>EncodedKey__c</fullName>
+    <description>The encryption key, written as text (Base64, a way to write binary data with letters and digits). The framework makes it once and never changes it.</description>
+    <externalId>false</externalId>
+    <label>Encoded Key</label>
+    <length>64</length>
+    <required>false</required>
+    <trackTrending>false</trackTrending>
+    <type>Text</type>
+    <unique>false</unique>
+</CustomField>

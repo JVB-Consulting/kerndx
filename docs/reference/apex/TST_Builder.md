@@ -5,7 +5,7 @@ pageClass: reference
 description: "An advanced factory for creating and inserting SObject records for Apex tests. This class provides a flexible way to generate test data, automatically handling required fields and complex object relat"
 author: "Jason Van Beukering"
 group: "Testing"
-date: "February 2026, October 2026"
+date: "February 2026, November 2026"
 since: "1.0"
 category: apex
 ---
@@ -22,7 +22,7 @@ global inherited sharing class TST_Builder
 
 **Known Derived Types:** [UTIL_SObjectBuilderDefaultProvider](UTIL_SObjectBuilderDefaultProvider.md)
 
-An advanced factory for creating and inserting SObject records for Apex tests. This class provides a flexible way to generate test data, automatically handling required fields and complex object relationships. You set it up by chaining method calls (a fluent builder).
+An advanced factory for creating and inserting SObject records for Apex tests. This class provides a flexible way to generate test data, automatically handling required fields and complex object relationships. You set it up by chaining method calls (a fluent builder). Outside a test, for example in anonymous Apex, a save made through this class is recorded in the bypass audit (the log of times code turned a safety check off): one system-mode entry for each object saved. Inside a test no entry is written.
 
 **Example**
 

@@ -2,16 +2,18 @@
 /**
  * @description Tests for CTRL_ChainMonitor.
  *
+ * Some tests save the org's one encryption key row, so the tests of this class do not run in parallel with other tests.
+ *
  * @see CTRL_ChainMonitor
  *
  * @author Jason van Beukering
  *
  * @group Controllers
  *
- * @date April 2026, October 2026
+ * @date April 2026, December 2026
  */
-@IsTest(seeAllData=false isParallel=true)
-@SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs,PMD.CyclomaticComplexity')
+@IsTest(seeAllData=false isParallel=false)
+@SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs,PMD.CyclomaticComplexity,PMD.NcssTypeCount,PMD.NcssCount')
 private class CTRL_ChainMonitor_TEST
 {
 	/**
@@ -161,6 +163,24 @@ private class CTRL_ChainMonitor_TEST
 	 * @description How many step states the display table holds for each chain status.
 	 */
 	private static final Integer STEP_STATES_PER_CHAIN_STATUS = 6;
+
+	/**
+	 * @description A saved context that holds clean JSON, for the runs whose Reusable Data Protection field reads Masked.
+	 * The text alone would let the run go on, so a refusal can only come from the field.
+	 */
+	private static final String CLEAN_CONTEXT_JSON = '{"stepCount":1}';
+
+	/**
+	 * @description The real context of the run whose kept value can no longer be used: a payment card number, as valid
+	 * JSON.
+	 */
+	private static final String EXPIRED_RUN_REAL_CONTEXT = '{"cardNumber":4111111111111111}';
+
+	/**
+	 * @description The context field of the run whose kept value can no longer be used: the real context with its card
+	 * number replaced by a mask, as a masking rule leaves it.
+	 */
+	private static final String EXPIRED_RUN_MASKED_CONTEXT = '{"cardNumber":[CARD_REDACTED]}';
 
 	/**
 	 * @description Builds a step log JSON string from DTO_StepDefinition instances.
@@ -1845,6 +1865,140 @@ private class CTRL_ChainMonitor_TEST
 		request.rootCorrelationId = rootCorrelationId;
 		request.nameFilter = nameFilter;
 		return request;
+	}
+
+	/**
+	 * @description An operator's retry of a Failed run that holds a hidden value is refused with the message that says
+	 * a masking rule hid a value, filled with the reason, and the run is left Failed.
+	 */
+	@IsTest
+	private static void shouldNameTheHiddenValueWhenARetryIsRefused()
+	{
+		AsyncChainExecution__c execution = seedHiddenValueRun(false);
+
+		try
+		{
+			CTRL_ChainMonitor.retryChainFromFailedStep(execution.Id);
+			Assert.fail('Expected the retry of a run that holds a hidden value to be refused');
+		}
+		catch(Exception error)
+		{
+			Assert.isInstanceOfType(error, AuraHandledException.class, 'Expected the refusal to reach the page as an AuraHandledException');
+			Assert.areEqual(String.format(System.Label.ChainMonitor_RetryUnavailableHiddenValue, new List<Object> {System.Label.HiddenValue_Reason}), error.getMessage(),
+					'Expected the message to say a masking rule hid a value');
+		}
+		Assert.areEqual(SEL_AsyncChainExecution.STATUS_FAILED, new SEL_AsyncChainExecution().findByIdForMonitoring(execution.Id).Status__c,
+				'Expected a refused retry to leave the run Failed');
+	}
+
+	/**
+	 * @description An operator's retry of a Failed run whose context was kept encrypted, but whose kept value can no longer
+	 * be used because the days it can be used for have passed. The screen offers the retry, because its check does not
+	 * open the kept value. The retry reads the kept value before it changes anything and is refused with the second
+	 * message: the one that says the kept value can no longer be used. The run stays Failed, with its step log and its
+	 * empty manual retry time, and no job is queued.
+	 */
+	@IsTest
+	private static void refusesTheRetryOfARunWhoseKeptValueCanNoLongerBeUsed()
+	{
+		TST_Factory.newFeatureFlag(UTIL_AsyncChain.REDRIVE_FEATURE_FLAG_NAME);
+		TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+		AsyncChainExecution__c execution = seedExpiredKeptRun();
+		Integer queuedBeforeRetry = UTIL_Limits.queueableJobs().used();
+
+		try
+		{
+			CTRL_ChainMonitor.retryChainFromFailedStep(execution.Id);
+			Assert.fail('Expected the retry of a run whose kept value can no longer be used to be refused');
+		}
+		catch(Exception error)
+		{
+			Assert.isInstanceOfType(error, AuraHandledException.class, 'Expected the refusal to reach the page as an AuraHandledException');
+			Assert.areEqual(String.format(System.Label.ChainMonitor_RetryUnavailableHiddenValue, new List<Object> {System.Label.HiddenValue_NoLongerUsableReason}),
+					error.getMessage(), 'Expected the message to say the kept value can no longer be used');
+		}
+		AsyncChainExecution__c after = new SEL_AsyncChainExecution().findByIdForMonitoring(execution.Id);
+		Assert.areEqual(SEL_AsyncChainExecution.STATUS_FAILED, after.Status__c, 'Expected a refused retry to leave the run Failed');
+		Assert.areEqual(execution.StepLog__c, after.StepLog__c, 'Expected a refused retry to leave the step log as it was');
+		Assert.isNull(after.LastManualRetryAt__c, 'Expected a refused retry to record no manual retry time');
+		Assert.areEqual(queuedBeforeRetry, UTIL_Limits.queueableJobs().used(), 'Expected a refused retry to queue no job');
+	}
+
+	/**
+	 * @description An operator's restart of a Failed run that allows a restart and holds a hidden value is refused. The
+	 * message says a restart begins from the run's first context, which is not kept, and it does not add the shared
+	 * reason. No new run is made.
+	 */
+	@IsTest
+	private static void shouldNameTheHiddenValueWhenARestartIsRefused()
+	{
+		AsyncChainExecution__c execution = seedHiddenValueRun(true);
+
+		try
+		{
+			CTRL_ChainMonitor.restartChainFromStart(execution.Id);
+			Assert.fail('Expected the restart of a run that holds a hidden value to be refused');
+		}
+		catch(Exception error)
+		{
+			Assert.isInstanceOfType(error, AuraHandledException.class, 'Expected the refusal to reach the page as an AuraHandledException');
+			Assert.areEqual(System.Label.ChainMonitor_RestartUnavailableHiddenValue, error.getMessage(),
+					'Expected the message to say a restart starts from the first context, which is not kept');
+			Assert.isFalse(error.getMessage().contains(System.Label.HiddenValue_Reason), 'Expected the message not to repeat the shared hidden value reason');
+		}
+		Assert.isTrue(new SEL_AsyncChainExecution().query.condition(AsyncChainExecution__c.SourceExecution__c).equals(execution.Id).toList().isEmpty(),
+				'Expected a refused restart to make no new run');
+	}
+
+	/**
+	 * @description Saves a Failed run whose Reusable Data Protection field reads Masked, as the masker leaves a run whose
+	 * context held a value a rule hid. The field is set directly because these tests are about the refusal, not the
+	 * masker.
+	 *
+	 * @param allowRestart True when the run allows a restart.
+	 *
+	 * @return The saved run.
+	 */
+	private static AsyncChainExecution__c seedHiddenValueRun(Boolean allowRestart)
+	{
+		return TST_Factory.newChainExecution(SEL_AsyncChainExecution.STATUS_FAILED, TEST_CHAIN, new Map<SObjectField, Object>
+		{
+				AsyncChainExecution__c.StepLog__c => stepLogFailed(),
+				AsyncChainExecution__c.ContextData__c => CLEAN_CONTEXT_JSON,
+				AsyncChainExecution__c.InitialContextData__c => CLEAN_CONTEXT_JSON,
+				AsyncChainExecution__c.AllowRestart__c => allowRestart,
+				AsyncChainExecution__c.ReusableDataProtection__c => UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED
+		});
+	}
+
+	/**
+	 * @description Saves a Failed run that says Encrypted, as the masker leaves a run whose context held a card number,
+	 * but whose value was first kept one day more than the days a kept value can be used for. Its context field holds
+	 * EXPIRED_RUN_MASKED_CONTEXT, and its encrypted field holds EXPIRED_RUN_REAL_CONTEXT, kept with the org's key. Its
+	 * failed step declares itself safe to run again, so the screen offers the retry.
+	 *
+	 * @return The saved run.
+	 */
+	private static AsyncChainExecution__c seedExpiredKeptRun()
+	{
+		AsyncChainExecution__c owner = (AsyncChainExecution__c)TST_Builder.of(AsyncChainExecution__c.SObjectType).withoutInsertion()
+				.withOverride(AsyncChainExecution__c.ChainName__c, TEST_CHAIN)
+				.build();
+		Datetime firstMoment = Datetime.now().addDays(-(SVC_EncryptedValue.RETENTION_DAYS + 1));
+		String encryptedContext = SVC_EncryptedValue.encryptKeptValue(
+				new SVC_EncryptedValue.KeptValue(owner, EXPIRED_RUN_REAL_CONTEXT, EXPIRED_RUN_MASKED_CONTEXT, firstMoment), SVC_EncryptedValue.readOrCreateKey());
+
+		UTIL_AsyncChain.DTO_StepDefinition failedStep = buildStep('ProcessStep', null, false, 200);
+		failedStep.isIdempotent = true;
+		failedStep.started = true;
+
+		return TST_Factory.newChainExecution(SEL_AsyncChainExecution.STATUS_FAILED, TEST_CHAIN, new Map<SObjectField, Object>
+		{
+				AsyncChainExecution__c.StepLog__c => buildStepLog(new List<UTIL_AsyncChain.DTO_StepDefinition> {buildStep('LoadDataStep', 'Load Data', true, 500), failedStep}),
+				AsyncChainExecution__c.ContextData__c => EXPIRED_RUN_MASKED_CONTEXT,
+				AsyncChainExecution__c.HiddenContextData__c => encryptedContext,
+				AsyncChainExecution__c.ReusableDataProtection__c => UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED
+		});
 	}
 
 	/**

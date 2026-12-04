@@ -19,7 +19,7 @@
  * @description The base class for trigger actions, designed to be extended and implement relevant interfaces.
  * This class provides the core functionality for executing trigger actions based on the trigger context,
  * with support for bypassing specific SObject types. It is adapted from the
- * [apex-trigger-actions-framework](https://github.com/mitchspano/apex-trigger-actions-framework/blob/master/README.md#metadata-driven-trigger-actions).
+ * [apex-trigger-actions-framework](https://github.com/mitchspano/trigger-actions-framework/blob/main/README.md#metadata-driven-trigger-actions).
  *
  * @see TRG_Dispatcher
  * @see TRG_Base_TEST
@@ -50,7 +50,7 @@
  * }
  * ```
  */
-@SuppressWarnings('PMD.AvoidGlobalModifier,PMD.CognitiveComplexity')
+@SuppressWarnings('PMD.AvoidGlobalModifier,PMD.CognitiveComplexity,PMD.CyclomaticComplexity')
 global inherited sharing virtual class TRG_Base
 {
 	/**
@@ -312,6 +312,17 @@ global inherited sharing virtual class TRG_Base
 	/**
 	 * @description Bypasses trigger actions for the specified SObject type.
 	 *
+	 * A bypass does not turn off data masking. Before insert and before update, the records are still masked when
+	 * masking is set up for the object. A masking rule whose `FailureAction__c` is `BlockDml` still refuses the save
+	 * when the rule fails, even though the trigger is bypassed.
+	 *
+	 * A bypass lasts only until the end of the transaction. Masking has switches of its own, and each stays as set
+	 * until someone changes it back:
+	 * - the `MaskingFramework_Enabled` feature flag, switched off. A feature flag can be off for some users only, and
+	 *   masking is then off for those users only;
+	 * - `ApplyMasking__c` unchecked on the object's `TriggerSetting__mdt` records;
+	 * - `BypassExecution__c` checked on those records, which also skips their trigger actions.
+	 *
 	 * @param sObjectName The API name of the SObject type to bypass.
 	 *
 	 * @since 1.0
@@ -371,6 +382,8 @@ global inherited sharing virtual class TRG_Base
 	/**
 	 * @description Bypasses trigger actions for the specified SObject type.
 	 * Type-safe overload that accepts an SObjectType token instead of a string name.
+	 *
+	 * A bypass does not turn off data masking; see `bypass(String sObjectName)`.
 	 *
 	 * @param sObjectType The SObjectType token of the object to bypass.
 	 *
@@ -612,6 +625,8 @@ global inherited sharing virtual class TRG_Base
 
 	/**
 	 * @description Bypasses a trigger by name, dispatching to the correct bypass set based on the bypass type.
+	 *
+	 * An object bypass (OBJECT_NAME) does not turn off data masking; see `bypass(String sObjectName)`.
 	 *
 	 * @param name The object API name or action class name to bypass
 	 * @param type The bypass type (OBJECT_NAME or CLASS_NAME)

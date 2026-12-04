@@ -8,7 +8,7 @@
  *
  * @group Utilities
  *
- * @date February 2026, October 2026
+ * @date February 2026, November 2026
  */
 @IsTest(seeAllData=false isParallel=true)
 @SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs')
@@ -30,6 +30,18 @@ private class UTIL_Crypto_TEST
 	 * @description Known SHA-256 hex (lowercase) for SAMPLE_INPUT.
 	 */
 	private static final String SHA256_HEX = 'd5579c46dfcc7f18207013e65b44e4cb4e2c2298f4ac457ba8f82743f31e930b';
+	/**
+	 * @description The key of test case 2 of RFC 4231, the standard list of HMAC-SHA256 examples.
+	 */
+	private static final String KNOWN_KEY_TEXT = 'Jefe';
+	/**
+	 * @description The text of test case 2 of RFC 4231.
+	 */
+	private static final String KNOWN_KEYED_INPUT = 'what do ya want for nothing?';
+	/**
+	 * @description The published HMAC-SHA256 answer of test case 2 of RFC 4231, in lowercase hexadecimal.
+	 */
+	private static final String KNOWN_KEYED_SHA256_HEX = '5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843';
 
 	/**
 	 * @description Verifies the MD5 hash matches the known value.
@@ -94,6 +106,32 @@ private class UTIL_Crypto_TEST
 	private static void shouldReturnNullForBlankSha256Input()
 	{
 		Assert.isNull(UTIL_Crypto.generateSHA256Hash(null), 'Null input');
+	}
+
+	/**
+	 * @description Verifies the keyed hash gives the published answer of a known example (test case 2 of RFC 4231, the
+	 * standard list of HMAC-SHA256 examples), so the hash is the standard one and not a home-made variant.
+	 */
+	@IsTest
+	private static void generateKeyedSHA256HashMatchesAKnownValue()
+	{
+		String result = UTIL_Crypto.generateKeyedSHA256Hash(Blob.valueOf(KNOWN_KEY_TEXT), KNOWN_KEYED_INPUT);
+
+		Assert.areEqual(KNOWN_KEYED_SHA256_HEX, result, 'Expected the keyed hash of the known example, got ' + result);
+	}
+
+	/**
+	 * @description Verifies the keyed hash gives null for a missing, empty or blank text, as the other hashes of the
+	 * class do.
+	 */
+	@IsTest
+	private static void generateKeyedSHA256HashReturnsNullForABlankInput()
+	{
+		Blob key = UTIL_Crypto.generateEncryptionKey();
+
+		Assert.isNull(UTIL_Crypto.generateKeyedSHA256Hash(key, null), 'Expected null for a missing text');
+		Assert.isNull(UTIL_Crypto.generateKeyedSHA256Hash(key, UTIL_String.EMPTY), 'Expected null for an empty text');
+		Assert.isNull(UTIL_Crypto.generateKeyedSHA256Hash(key, UTIL_String.SPACE), 'Expected null for a text of only a space');
 	}
 
 	/**

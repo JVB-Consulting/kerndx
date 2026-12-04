@@ -8,7 +8,7 @@
  *
  * @group Async
  *
- * @date April 2026, October 2026
+ * @date April 2026, December 2026
  */
 @IsTest(seeAllData=false isParallel=false)
 @SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs,PMD.CyclomaticComplexity')
@@ -62,10 +62,22 @@ private class SEL_AsyncChainExecution_TEST
 	private static final String TRACKED_CHAIN_NAME = 'TrackedChain';
 
 	/**
+	 * @description The text a run is saved with in its Hidden Context Data field, in the test that reads that field
+	 * by Id. The selector reads the field as it is and never opens it, so any text will do.
+	 */
+	private static final String STORED_ENCRYPTED_TEXT = 'the stored encrypted text';
+
+	/**
 	 * @description Error message that shouldLeaveLongTextPayloadsOutOfOperatorSweepReads seeds. The test must NOT
 	 * get it back from the candidate read. It is the second long-text field that read leaves out.
 	 */
 	private static final String SWEEP_FIELD_GUARD_ERROR_MESSAGE = 'Seeded error message for the sweep field check';
+
+	/**
+	 * @description The batch size the tests of the Reusable Data Protection field give the watchdog and sweep reads: more
+	 * than the two runs they save, so every run is read.
+	 */
+	private static final Integer MAXIMUM_CANDIDATES = 50;
 
 	/**
 	 * @description Saves a test admin and a low-privilege user in @TestSetup's own transaction. Then the tests that run
@@ -967,6 +979,208 @@ private class SEL_AsyncChainExecution_TEST
 		Assert.areEqual(launchCorrelationId, read.LaunchCorrelationId__c, 'The default read carries the launched-under id');
 		Assert.areEqual(rootCorrelationId, read.RootCorrelationId__c, 'The default read carries the root correlation id');
 		Assert.areEqual(rootCorrelationId, restartRead.RootCorrelationId__c, 'Expected the restart read to carry the root correlation id, which the restarted copy keeps');
+	}
+
+	/**
+	 * @description The default read by Id returns the Reusable Data Protection field: `Masked` on a run whose stored value
+	 * is `Masked`, and blank on a clean run. The chain engine reads a run this way before it runs the next step.
+	 *
+	 * @see SEL_AsyncChainExecution.getFields
+	 */
+	@IsTest
+	private static void shouldLoadTheReusableDataProtectionOfARunReadById()
+	{
+		Map<Id, String> expectedValueByRunId = insertMaskedAndCleanRuns();
+		List<AsyncChainExecution__c> foundRuns = new List<AsyncChainExecution__c>();
+
+		for(Id runId : expectedValueByRunId.keySet())
+		{
+			foundRuns.add((AsyncChainExecution__c)new SEL_AsyncChainExecution().findById(runId));
+		}
+
+		assertStoredReusableDataProtection(expectedValueByRunId, foundRuns);
+	}
+
+	/**
+	 * @description The Chain Monitor's read of a run returns the Reusable Data Protection field: `Masked` on a run whose
+	 * stored value is `Masked`, and blank on a clean run. The operator's retry is decided from this read.
+	 *
+	 * @see SEL_AsyncChainExecution.findByIdForMonitoring
+	 */
+	@IsTest
+	private static void shouldLoadTheReusableDataProtectionOfARunReadForMonitoring()
+	{
+		Map<Id, String> expectedValueByRunId = insertMaskedAndCleanRuns();
+		List<AsyncChainExecution__c> foundRuns = new List<AsyncChainExecution__c>();
+
+		for(Id runId : expectedValueByRunId.keySet())
+		{
+			foundRuns.add(new SEL_AsyncChainExecution().findByIdForMonitoring(runId));
+		}
+
+		assertStoredReusableDataProtection(expectedValueByRunId, foundRuns);
+	}
+
+	/**
+	 * @description The read of a run for a status change returns the Reusable Data Protection field: `Masked` on a run
+	 * whose stored value is `Masked`, and blank on a clean run.
+	 *
+	 * @see SEL_AsyncChainExecution.findByIdForTransition
+	 */
+	@IsTest
+	private static void shouldLoadTheReusableDataProtectionOfARunReadForATransition()
+	{
+		Map<Id, String> expectedValueByRunId = insertMaskedAndCleanRuns();
+		List<AsyncChainExecution__c> foundRuns = new List<AsyncChainExecution__c>();
+
+		for(Id runId : expectedValueByRunId.keySet())
+		{
+			foundRuns.add(new SEL_AsyncChainExecution().findByIdForTransition(runId));
+		}
+
+		assertStoredReusableDataProtection(expectedValueByRunId, foundRuns);
+	}
+
+	/**
+	 * @description The read of a run for a restart returns the Reusable Data Protection field: `Masked` on a run whose
+	 * stored value is `Masked`, and blank on a clean run. A restart runs from the run's first context, so it must know
+	 * whether a value was hidden in it.
+	 *
+	 * @see SEL_AsyncChainExecution.findByIdForRestart
+	 */
+	@IsTest
+	private static void shouldLoadTheReusableDataProtectionOfARunReadForARestart()
+	{
+		Map<Id, String> expectedValueByRunId = insertMaskedAndCleanRuns();
+		List<AsyncChainExecution__c> foundRuns = new List<AsyncChainExecution__c>();
+
+		for(Id runId : expectedValueByRunId.keySet())
+		{
+			foundRuns.add(new SEL_AsyncChainExecution().findByIdForRestart(runId));
+		}
+
+		assertStoredReusableDataProtection(expectedValueByRunId, foundRuns);
+	}
+
+	/**
+	 * @description The watchdog's read of runs that stopped moving returns the Reusable Data Protection field: `Masked` on
+	 * a run whose stored value is `Masked`, and blank on a clean run.
+	 *
+	 * @see SEL_AsyncChainExecution.findStaleRunning
+	 */
+	@IsTest
+	private static void shouldLoadTheReusableDataProtectionOfStaleRuns()
+	{
+		Map<Id, String> expectedValueByRunId = insertMaskedAndCleanRuns();
+
+		List<AsyncChainExecution__c> foundRuns = new SEL_AsyncChainExecution().findStaleRunning(-1, MAXIMUM_CANDIDATES);
+
+		Assert.areEqual(expectedValueByRunId.size(), foundRuns.size(), 'Expected both seeded runs, got ' + foundRuns.size());
+		assertStoredReusableDataProtection(expectedValueByRunId, foundRuns);
+	}
+
+	/**
+	 * @description The operator's Clear Stalled read returns the Reusable Data Protection field, though it leaves out the
+	 * context: `Masked` on a run whose stored value is `Masked`, and blank on a clean run.
+	 *
+	 * @see SEL_AsyncChainExecution.findStalledForOperatorSweep
+	 */
+	@IsTest
+	private static void shouldLoadTheReusableDataProtectionOfStalledRunsForTheOperatorSweep()
+	{
+		Map<Id, String> expectedValueByRunId = insertMaskedAndCleanRuns();
+
+		List<AsyncChainExecution__c> foundRuns = new SEL_AsyncChainExecution().findStalledForOperatorSweep(MAXIMUM_CANDIDATES);
+
+		Assert.areEqual(expectedValueByRunId.size(), foundRuns.size(), 'Expected both seeded runs, got ' + foundRuns.size());
+		assertStoredReusableDataProtection(expectedValueByRunId, foundRuns);
+	}
+
+	/**
+	 * @description A user with the fewest permissions, who did not start the run, still reads the Hidden Context Data
+	 * field of a run by its Id, and no other text of the run. The read runs in system mode and ignores sharing: users are
+	 * not given access to the field, and the run may have been started by another user.
+	 *
+	 * @see SEL_AsyncChainExecution.findEncryptedFieldsById
+	 */
+	@IsTest
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	private static void shouldFindTheEncryptedFieldOfAnotherUsersRunById()
+	{
+		AsyncChainExecution__c run = (AsyncChainExecution__c)TST_Builder.of(AsyncChainExecution__c.SObjectType)
+				.withOverrides(new Map<SObjectField, Object>
+				{
+						AsyncChainExecution__c.ChainName__c => TRACKED_CHAIN_NAME,
+						AsyncChainExecution__c.Status__c => SEL_AsyncChainExecution.STATUS_STALLED,
+						AsyncChainExecution__c.TotalSteps__c => 1,
+						AsyncChainExecution__c.CompletedSteps__c => 0,
+						AsyncChainExecution__c.CorrelationId__c => UTIL_Random.randomUUID(),
+						AsyncChainExecution__c.ContextData__c => SWEEP_FIELD_GUARD_CONTEXT,
+						AsyncChainExecution__c.HiddenContextData__c => STORED_ENCRYPTED_TEXT,
+						AsyncChainExecution__c.ReusableDataProtection__c => UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED
+				})
+				.withoutInsertion()
+				.build();
+		DML_Builder.newTransaction().withSystemMode().doInsert(run).execute();
+		List<AsyncChainExecution__c> foundRuns;
+
+		System.runAs(getLowPrivilegeUser())
+		{
+			foundRuns = new SEL_AsyncChainExecution().findEncryptedFieldsById(new Set<Id> {run.Id});
+		}
+
+		Assert.areEqual(1, foundRuns.size(), 'Expected the run another user started, got ' + foundRuns.size() + ' runs');
+		Assert.areEqual(STORED_ENCRYPTED_TEXT, foundRuns[0].HiddenContextData__c, 'Expected the stored encrypted text');
+		Assert.isFalse(foundRuns[0].isSet(AsyncChainExecution__c.ContextData__c), 'Expected the context not to be read');
+	}
+
+	/**
+	 * @description Saves two Stalled runs with no end time: one whose Reusable Data Protection field says `Masked`, and
+	 * one where it is blank. They are saved in system mode, because the field is read-only for users.
+	 *
+	 * @return The value each run was saved with, by run Id; null for the clean run
+	 */
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	private static Map<Id, String> insertMaskedAndCleanRuns()
+	{
+		List<AsyncChainExecution__c> runs = new List<AsyncChainExecution__c>();
+		for(String reusableDataProtection : new List<String> {UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, null})
+		{
+			runs.add((AsyncChainExecution__c)TST_Builder.of(AsyncChainExecution__c.SObjectType)
+					.withOverrides(new Map<SObjectField, Object>
+					{
+							AsyncChainExecution__c.ChainName__c => TRACKED_CHAIN_NAME,
+							AsyncChainExecution__c.Status__c => SEL_AsyncChainExecution.STATUS_STALLED,
+							AsyncChainExecution__c.TotalSteps__c => 1,
+							AsyncChainExecution__c.CompletedSteps__c => 0,
+							AsyncChainExecution__c.CorrelationId__c => UTIL_Random.randomUUID(),
+							AsyncChainExecution__c.ReusableDataProtection__c => reusableDataProtection
+					})
+					.withoutInsertion()
+					.build());
+		}
+		DML_Builder.newTransaction().withSystemMode().doInsert(runs).execute();
+
+		Map<Id, String> valueByRunId = new Map<Id, String>();
+		for(AsyncChainExecution__c run : runs)
+		{
+			valueByRunId.put(run.Id, run.ReusableDataProtection__c);
+		}
+		return valueByRunId;
+	}
+
+	/**
+	 * @description Checks that each run found carries the Reusable Data Protection value it was saved with.
+	 *
+	 * @param expectedValueByRunId The value each run was saved with, by run Id; null for a clean run
+	 * @param foundRuns The runs the read found
+	 */
+	private static void assertStoredReusableDataProtection(Map<Id, String> expectedValueByRunId, List<AsyncChainExecution__c> foundRuns)
+	{
+		for(AsyncChainExecution__c foundRun : foundRuns)
+		{
+			Assert.areEqual(expectedValueByRunId.get(foundRun.Id), foundRun.ReusableDataProtection__c, 'Expected the stored value of run ' + foundRun.Id);
+		}
 	}
 
 	/**

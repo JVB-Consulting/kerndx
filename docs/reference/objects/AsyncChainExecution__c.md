@@ -42,10 +42,12 @@ Tracks async chain executions including state, step definitions, shared context,
 | global [Decimal](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_decimal.htm) [ElapsedMs__c](#elapsedms__c) | How long the run took, or how long it has been going if it has not finished. |
 | global [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) [ErrorMessage__c](#errormessage__c) | Error details if chain failed. |
 | global [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) [FailureCategory__c](#failurecategory__c) | Why the chain left the happy path. |
+| global [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) [HiddenContextData__c](#hiddencontextdata__c) | Holds the real text of Context Data, encrypted with the org's key, when a masking rule hid a value in it. |
 | global [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) [InitialContextData__c](#initialcontextdata__c) | The chain's initial context as built, captured only for chains that declare allowRestart(). |
 | global [Datetime](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_datetime.htm) [LastManualRetryAt__c](#lastmanualretryat__c) | When someone last used Retry on this run after it failed. |
 | global [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) [LaunchCorrelationId__c](#launchcorrelationid__c) | The tracking id that was live when this chain was launched: the parent run's id when a step launched it, otherwise the launching action's id. |
 | global [List](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_list.htm)<[AsyncChainExecution__c](../objects/AsyncChainExecution__c.md)> [RestartedExecutions__r](#restartedexecutions__r) | Reciprocal relationship for AsyncChainExecution__c.SourceExecution__c. |
+| global [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) [ReusableDataProtection__c](#reusabledataprotection__c) | Says whether a masking rule hid a value in the data the framework sends again or runs from on this record. |
 | global [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) [RootCorrelationId__c](#rootcorrelationid__c) | The tracking id of the action that started everything this run belongs to. |
 | global [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) [RunKey__c](#runkey__c) | Identifies the current run of this chain. |
 | global [Id](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_id.htm) [SourceExecution__c](#sourceexecution__c) | The run this chain was restarted from. |
@@ -293,6 +295,20 @@ Why the chain left the happy path. Set by the framework at each terminal or stal
 | `Stalled` | Stalled | Yes |
 | `OperatorAbort` | Operator Abort | Yes |
 
+### HiddenContextData__c
+
+```apex
+global String HiddenContextData__c
+```
+
+Holds the real text of Context Data, encrypted with the org's key, when a masking rule hid a value in it. The framework opens it only in memory, to run the next step, or a Retry from the failed step; it cannot be read without the key. It can be used for 14 days from when it was first kept. It is emptied when the run is saved Completed or Aborted. A text past its 14 days stays here, and is refused, until then or until the record is deleted.
+
+**Field Attributes:**
+
+| Attribute | Value |
+|-----------|-------|
+| Data Type | Long Text Area(131072) |
+
 ### InitialContextData__c
 
 ```apex
@@ -346,6 +362,28 @@ global List<AsyncChainExecution__c> RestartedExecutions__r
 ```
 
 Reciprocal relationship for **`AsyncChainExecution__c.SourceExecution__c`** .
+
+### ReusableDataProtection__c
+
+```apex
+global String ReusableDataProtection__c
+```
+
+Says whether a masking rule hid a value in the data the framework sends again or runs from on this record. Blank: nothing was hidden in that data, or the record was saved before this field existed. Encrypted: the real value is kept encrypted in the record's hidden field, and a retry or the next step uses it for 14 days from when it was first kept. Encrypted does not mean the record is ready to retry: after the 14 days, or when the value no longer matches the record, it still says Encrypted and is refused. Masked: the real value is not kept, so the framework will not send, replay, answer or run from this record. When the record's work ends, Encrypted becomes Masked and the hidden field is emptied. A value masked only in a logged request or response does not set this field. Only the framework sets it, and it never sets it back to blank.
+
+**Field Attributes:**
+
+| Attribute | Value |
+|-----------|-------|
+| Data Type | Picklist |
+| Required | false |
+
+**Picklist Values:**
+
+| API Name | Label | Active |
+|----------|-------|--------|
+| `Masked` | Masked | Yes |
+| `Encrypted` | Encrypted | Yes |
 
 ### RootCorrelationId__c
 

@@ -1,12 +1,27 @@
 {
 	"description": "Known findings of Salesforce Code Analyzer with the AppExchange rule set, each explained in SECURITY.md under the section named in documentedIn. A finding is its rule, file, message and a hash of the trimmed source line it points at. scripts/check-appexchange-baseline.js fails CI on any other finding.",
 	"documentedIn": {
+		"AvoidHardcodedCredentialsInFieldDecls": "Constant names that look like secrets",
 		"AvoidLmcIsExposedTrue": "Two message channels are exposed",
 		"AvoidLwcBubblesComposedTrue": "Test files for the streaming monitor",
 		"AvoidUnauthorizedApiSessionIdInVisualforce": "A Visualforce page reads the session ID",
 		"ProtectSensitiveData": "Field names that look like secrets"
 	},
 	"findings": [
+		{
+			"rule": "AvoidHardcodedCredentialsInFieldDecls",
+			"file": "force-app/main/default/classes/SVC_EncryptedValue.cls",
+			"message": "Hard coded credentials assigned to variable: MASKED_TEXT_HASH_PREFIX  matched the token: HASH",
+			"lineHash": "6ec847b95d222e13",
+			"count": 1
+		},
+		{
+			"rule": "AvoidHardcodedCredentialsInFieldDecls",
+			"file": "force-app/main/default/classes/UTIL_FrameworkMasker.cls",
+			"message": "Hard coded credentials assigned to variable: REUSABLE_DATA_PROTECTION_ENCRYPTED  matched the token: ENCRYPT",
+			"lineHash": "c55c208ee98c9a30",
+			"count": 1
+		},
 		{
 			"rule": "AvoidLmcIsExposedTrue",
 			"file": "force-app/main/default/messageChannels/Component.messageChannel-meta.xml",

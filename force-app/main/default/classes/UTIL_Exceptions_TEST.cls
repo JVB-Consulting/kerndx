@@ -160,6 +160,33 @@ private class UTIL_Exceptions_TEST
 	}
 
 	/**
+	 * @description Verifies a HiddenValueException built with each reason keeps that reason and its message.
+	 */
+	@IsTest
+	private static void shouldKeepTheReasonItWasBuiltWith()
+	{
+		for(UTIL_Exceptions.HiddenValueReason reason : UTIL_Exceptions.HiddenValueReason.values())
+		{
+			UTIL_Exceptions.HiddenValueException refused = new UTIL_Exceptions.HiddenValueException(ERROR_MESSAGE, reason);
+
+			Assert.areEqual(reason, refused.reason, 'Expected the reason it was built with, got ' + refused.reason);
+			Assert.areEqual(ERROR_MESSAGE, refused.getMessage(), 'Expected the supplied message, got ' + refused.getMessage());
+		}
+	}
+
+	/**
+	 * @description Verifies a HiddenValueException built with only a message says that a masking rule hid the value.
+	 */
+	@IsTest
+	private static void shouldSayMaskedWhenBuiltWithOnlyAMessage()
+	{
+		UTIL_Exceptions.HiddenValueException refused = new UTIL_Exceptions.HiddenValueException(ERROR_MESSAGE);
+
+		Assert.areEqual(UTIL_Exceptions.HiddenValueReason.MASKED, refused.reason, 'Expected MASKED, got ' + refused.reason);
+		Assert.areEqual(ERROR_MESSAGE, refused.getMessage(), 'Expected the supplied message, got ' + refused.getMessage());
+	}
+
+	/**
 	 * @description Throws a RequestRefusedException with the shared test message.
 	 */
 	private static void refuseTheRequest()

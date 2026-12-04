@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>ReusableDataProtection__c</fullName>
+    <description>Says whether a masking rule hid a value in the data the framework sends again or runs from on this record. Blank: nothing was hidden in that data, or the record was saved before this field existed. Encrypted: the real value is kept encrypted in the record&apos;s hidden field, and a retry or the next step uses it for 14 days from when it was first kept. Encrypted does not mean the record is ready to retry: after the 14 days, or when the value no longer matches the record, it still says Encrypted and is refused. Masked: the real value is not kept, so the framework will not send, replay, answer or run from this record. When the record&apos;s work ends, Encrypted becomes Masked and the hidden field is emptied. A value masked only in a logged request or response does not set this field. Only the framework sets it, and it never sets it back to blank.</description>
+    <inlineHelpText>About the data the framework sends again or runs from, not the logged request and response. Encrypted: a masking rule hid a value, and the real value is kept encrypted for 14 days, so a retry or the next step can use it. After that it is refused, even though the field still says Encrypted. Masked: a rule hid a value and the real value is not kept, so a retry, replay or next step is refused. Send or start the work again from its source. Blank: nothing in that data needed hiding.</inlineHelpText>
+    <label>Reusable Data Protection</label>
+    <required>false</required>
+    <trackFeedHistory>false</trackFeedHistory>
+    <trackHistory>false</trackHistory>
+    <trackTrending>false</trackTrending>
+    <type>Picklist</type>
+    <valueSet>
+        <restricted>true</restricted>
+        <valueSetDefinition>
+            <sorted>false</sorted>
+            <value>
+                <fullName>Masked</fullName>
+                <default>false</default>
+                <label>Masked</label>
+            </value>
+            <value>
+                <fullName>Encrypted</fullName>
+                <default>false</default>
+                <label>Encrypted</label>
+            </value>
+        </valueSetDefinition>
+    </valueSet>
+</CustomField>

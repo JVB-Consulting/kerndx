@@ -5,7 +5,7 @@ pageClass: reference
 description: "A scheduled job that finds outbound calls the Retry Outbound Api Call flow will never send again, and deals with each one in a fixed way. It never sends a request itself. Schedule it through the job r"
 author: "Jason Van Beukering"
 group: "Web Services"
-date: "November 2026"
+date: "November 2026, December 2026"
 since: "1.12"
 category: apex
 ---

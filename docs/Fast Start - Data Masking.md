@@ -319,7 +319,7 @@ dormant ones you activate by ticking the rule's **Active** box and wiring a targ
 | Mode         | What it matches                                                                                      |
 |--------------|------------------------------------------------------------------------------------------------------|
 | `Regex`      | A regular expression; matched substrings are replaced (the `MaskSsn` rule above is a Regex rule).     |
-| `CreditCard` | A regex **plus** a Luhn (mod-10) check, so a 16-digit order number survives.                         |
+| `CreditCard` | A regex **plus** a Luhn (mod-10) check. See [Which numbers does a card rule leave alone?](Data%20Masking%20-%20Guide.md#which-numbers-does-a-card-rule-leave-alone) |
 | `JsonKey`    | Treats the value as JSON and redacts the value under each matching **key**, recursing nested objects.|
 | `ExactMatch` | A literal substring (no regex metacharacters). No shipped rule uses this mode; it is there for custom rules. |
 
@@ -414,8 +414,9 @@ in, the wrong folder)? Those are answered once, in
 
 #### A card-shaped number is not redacted
 
-It failed the Luhn check, or was shorter than the rule's `kern__MinInputLength__c`. Confirm it is a real card number:
-`MaskPaymentCard` deliberately skips digit runs that fail the Luhn check and inputs with fewer than 13 characters.
+It failed the Luhn check, was a 13-digit number that starts with 0, 1, 2 or 3, or was shorter than the rule's
+`kern__MinInputLength__c`. Confirm it is a real card number: `MaskPaymentCard` deliberately skips digit runs that fail
+the Luhn check, 13-digit numbers that start with 0, 1, 2 or 3, and inputs with fewer than 13 characters.
 
 ### Step 1: Put the object on the trigger framework
 

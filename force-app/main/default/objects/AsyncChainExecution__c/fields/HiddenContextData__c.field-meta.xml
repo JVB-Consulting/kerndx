@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>HiddenContextData__c</fullName>
+    <description>Holds the real text of Context Data, encrypted with the org&apos;s key, when a masking rule hid a value in it. The framework opens it only in memory, to run the next step, or a Retry from the failed step; it cannot be read without the key. It can be used for 14 days from when it was first kept. It is emptied when the run is saved Completed or Aborted. A text past its 14 days stays here, and is refused, until then or until the record is deleted.</description>
+    <inlineHelpText>The real text of Context Data, encrypted, when a masking rule hid a value in it. The framework uses it to run the next step, or a Retry from the failed step, for 14 days from when it was first kept. It is emptied when the run is saved Completed or Aborted. It cannot be read without the org&apos;s key.</inlineHelpText>
+    <label>Hidden Context Data</label>
+    <length>131072</length>
+    <trackHistory>false</trackHistory>
+    <trackTrending>false</trackTrending>
+    <type>LongTextArea</type>
+    <visibleLines>3</visibleLines>
+</CustomField>

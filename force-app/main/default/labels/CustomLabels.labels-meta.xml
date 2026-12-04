@@ -41,6 +41,14 @@
         <value>This chain run can move from {0} to {1} only when Stalled At is set in the same save.</value>
     </labels>
     <labels>
+        <fullName>AsyncChain_HiddenValueStoppedRun</fullName>
+        <categories>Async Chain</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Error on a chain run stopped because its stored context held a hidden value.</shortDescription>
+        <value>The chain stopped before its next step. {0}</value>
+    </labels>
+    <labels>
         <fullName>AsyncLauncher_DelayedDispatchRefused</fullName>
         <categories>Async Processing</categories>
         <language>en_US</language>
@@ -2417,6 +2425,22 @@ Members: {0}</value>
         <value>Masking rule &quot;{0}&quot; has the failure action Block DML. If the rule fails on a value, the save is stopped. For an API call, the call log record is refused and the whole save that carries it fails. To let the save go on, change the failure action of &quot;{0}&quot; to Write Failure Marker. The field then shows a marker that says masking failed, and the original value is not stored.</value>
     </labels>
     <labels>
+        <fullName>HiddenValue_Reason</fullName>
+        <categories>Data Masking</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Why a stored value was refused: a masking rule hid it.</shortDescription>
+        <value>A masking rule hid a value in the data this record keeps, so the real value is no longer stored. The record shows the rule&apos;s replacement text where the value was. Send or start the work again from its source. If this keeps happening, change the form of the value, or set the masking target to name its fields one by one instead of covering every field.</value>
+    </labels>
+    <labels>
+        <fullName>HiddenValue_NoLongerUsableReason</fullName>
+        <categories>Data Masking</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Why a stored value was refused: the kept value can no longer be used.</shortDescription>
+        <value>A masking rule hid a value in the data this record keeps. The real value was kept encrypted, but it can no longer be used: the time it was kept for is over, the work is finished, it does not belong to this record, the encryption key is missing, or masking is switched off. Send or start the work again from its source.</value>
+    </labels>
+    <labels>
         <fullName>EventMonitor_ChangeEventChannelCustom</fullName>
         <categories>Streaming Monitor</categories>
         <language>en_US</language>
@@ -2831,6 +2855,14 @@ Members: {0}</value>
         <protected>false</protected>
         <shortDescription>Max query window for hourly granularity (range-too-wide message).</shortDescription>
         <value>24 hours</value>
+    </labels>
+    <labels>
+        <fullName>ExecuteSearch_NoAccessToSearchClass</fullName>
+        <categories>Shared Components</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Error when the user has no access to the search class. {0} is the class.</shortDescription>
+        <value>You do not have access to the search class {0}. Ask your administrator to give you access to it.</value>
     </labels>
     <labels>
         <fullName>OrgLimits_CardTitle</fullName>
@@ -6393,6 +6425,78 @@ Members: {0}</value>
         <value>No class named {0} can be scheduled. Check the spelling, that the class is deployed to this org, and that it implements Schedulable.</value>
     </labels>
     <labels>
+        <fullName>ScheduledJob_ClassNameNotFound</fullName>
+        <categories>Scheduled Jobs</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Editor: no class has the typed or picked name, {0} the name</shortDescription>
+        <value>No Apex class is named {0}.</value>
+    </labels>
+    <labels>
+        <fullName>ScheduledJob_ClassNameNotReachable</fullName>
+        <categories>Scheduled Jobs</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Editor: the class exists, is not global and no resolver finds it, {0} the name</shortDescription>
+        <value>KernDX cannot see {0}. Make the class global, or register a type resolver.</value>
+    </labels>
+    <labels>
+        <fullName>ScheduledJob_ClassNameDoesNotCompile</fullName>
+        <categories>Scheduled Jobs</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Editor: the class does not compile, {0} the name, {1} the first error line</shortDescription>
+        <value>{0} does not compile: {1}</value>
+    </labels>
+    <labels>
+        <fullName>ScheduledJob_ClassNameNotSchedulableOrAbstract</fullName>
+        <categories>Scheduled Jobs</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Editor: the class is not Schedulable or is abstract, {0} the name</shortDescription>
+        <value>{0} cannot be scheduled. The class does not implement Schedulable, or it is abstract.</value>
+    </labels>
+    <labels>
+        <fullName>ScheduledJob_ClassSearchRunningNote</fullName>
+        <categories>Scheduled Jobs</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Editor: in the class list while more class names are searched and checked</shortDescription>
+        <value>Looking for more classes…</value>
+    </labels>
+    <labels>
+        <fullName>ScheduledJob_ClassSearchMoreMatchesNote</fullName>
+        <categories>Scheduled Jobs</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Editor: in the class list when more classes match than were checked</shortDescription>
+        <value>More classes match. Keep typing to narrow the search.</value>
+    </labels>
+    <labels>
+        <fullName>ScheduledJob_ClassListLoadingNote</fullName>
+        <categories>Scheduled Jobs</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Editor: in the class list while the first list of classes is loading</shortDescription>
+        <value>Loading classes…</value>
+    </labels>
+    <labels>
+        <fullName>ScheduledJob_ClassNameCheckingNote</fullName>
+        <categories>Scheduled Jobs</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Editor: under the class field while a typed or picked name is checked</shortDescription>
+        <value>Checking class…</value>
+    </labels>
+    <labels>
+        <fullName>ScheduledJob_ClassSearchNothingToSuggestNote</fullName>
+        <categories>Scheduled Jobs</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Editor: in the class list when the typed text matches no suggestion</shortDescription>
+        <value>Nothing to suggest. Press Enter to check this name.</value>
+    </labels>
+    <labels>
         <fullName>ScheduledJob_Active</fullName>
         <categories>Scheduled Jobs</categories>
         <language>en_US</language>
@@ -6543,6 +6647,14 @@ Members: {0}</value>
         <protected>false</protected>
         <shortDescription>Editor: option disabled without the permission</shortDescription>
         <value>You need the Manage Job Runner permission to put a job on the job runner.</value>
+    </labels>
+    <labels>
+        <fullName>ScheduledJob_JobRunnerCheckFailedNote</fullName>
+        <categories>Scheduled Jobs</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Editor: note when the job runner state could not be read</shortDescription>
+        <value>The job runner could not be checked. Reload the page to try again.</value>
     </labels>
     <labels>
         <fullName>ScheduledJob_ManageJobRunnerPermissionRequired</fullName>
@@ -9401,6 +9513,14 @@ Members: {0}</value>
         <value>Salesforce refused to start the background send, so the request was not sent: {0}. It will be tried again at {1}. The Next Retry field shows this time in your own time zone.</value>
     </labels>
     <labels>
+        <fullName>OutboundCall_HiddenValueNotSent</fullName>
+        <categories>API Issues</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Error on an outbound call not sent because a stored value was hidden.</shortDescription>
+        <value>This call was not sent. {0}</value>
+    </labels>
+    <labels>
         <fullName>OutboundRetryWatchdog_LostJob</fullName>
         <categories>API Issues</categories>
         <language>en_US</language>
@@ -9585,6 +9705,22 @@ Members: {0}</value>
         <value>The issue was marked resolved without running the request again.</value>
     </labels>
     <labels>
+        <fullName>RetryApiIssue_HiddenValueNotRetried</fullName>
+        <categories>API Issues</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Shown when Retry is refused because a stored value was hidden.</shortDescription>
+        <value>This issue was not retried. {0}</value>
+    </labels>
+    <labels>
+        <fullName>RetryApiIssue_HiddenValueNotReplayed</fullName>
+        <categories>API Issues</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Shown when a replay is refused because a stored value was hidden.</shortDescription>
+        <value>This request was not run again. {0}</value>
+    </labels>
+    <labels>
         <fullName>RetryApiIssues_NothingToRetry</fullName>
         <categories>API Issues</categories>
         <language>en_US</language>
@@ -9767,6 +9903,14 @@ Members: {0}</value>
         <protected>false</protected>
         <shortDescription>Error toast when the form has no fields or FieldSet API Name.</shortDescription>
         <value>No fields or FieldSet API Name have been passed into this form.</value>
+    </labels>
+    <labels>
+        <fullName>CreateForm_NoFieldsToShow</fullName>
+        <categories>Shared Components</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Message in the form body when the user can view none of its fields.</shortDescription>
+        <value>There are no fields for you to view on this form.</value>
     </labels>
     <labels>
         <fullName>CreateForm_PhoneFieldHelp</fullName>
@@ -10033,6 +10177,22 @@ Members: {0}</value>
         <value>Yes</value>
     </labels>
     <labels>
+        <fullName>ChainMonitor_RetryUnavailableHiddenValue</fullName>
+        <categories>Chain Monitor</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Shown when a chain retry is refused because a stored value was hidden.</shortDescription>
+        <value>This chain run cannot be retried. {0}</value>
+    </labels>
+    <labels>
+        <fullName>ChainMonitor_RestartUnavailableHiddenValue</fullName>
+        <categories>Chain Monitor</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Shown when a chain restart is refused because a stored value was hidden.</shortDescription>
+        <value>This chain run cannot be restarted. A restart begins again from the run&apos;s first context, and KernDX does not keep that context once a masking rule has hidden a value in it. Use Retry if the monitor offers it, or start the chain again from its source.</value>
+    </labels>
+    <labels>
         <fullName>LogConsole_ProvenanceTagged</fullName>
         <categories>Log Console</categories>
         <language>en_US</language>
@@ -10271,5 +10431,29 @@ Members: {0}</value>
         <protected>false</protected>
         <shortDescription>What to do after the log list fails to load</shortDescription>
         <value>Narrow the date range or the filters, then refresh.</value>
+    </labels>
+    <labels>
+        <fullName>SendEmail_FlowFailedWithoutMessage</fullName>
+        <categories>Send Email</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Send Email failed: Salesforce stopped the send and gave no reason.</shortDescription>
+        <value>The email was not sent. Salesforce stopped it without giving a reason. Check that the running user can see the related record and the recipient, and may save the email as an activity.</value>
+    </labels>
+    <labels>
+        <fullName>SendEmail_OrgWideAddressNotFound</fullName>
+        <categories>Send Email</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Send Email refused: the sender is not an org-wide email address of the org.</shortDescription>
+        <value>The email was not sent. {0} is not one of the org-wide email addresses of this org. Set the sender to one of those addresses, or pass an empty value to send the email from the address of the running user.</value>
+    </labels>
+    <labels>
+        <fullName>SendEmail_OrgWideAddressNotVerified</fullName>
+        <categories>Send Email</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Send Email refused: the org-wide email address of the sender is not verified.</shortDescription>
+        <value>The email was not sent. {0} is an org-wide email address of this org, but it is not verified. Verify it in Setup, Organization-Wide Addresses, or pass an empty value to send the email from the address of the running user.</value>
     </labels>
 </CustomLabels>

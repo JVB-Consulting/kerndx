@@ -17,7 +17,7 @@
 
 /**
  * @description Test class for Trigger actions
- * adapted from: [apex-trigger-actions-framework](https://github.com/mitchspano/apex-trigger-actions-framework/blob/master/README.md#metadata-driven-trigger-actions)
+ * adapted from: [apex-trigger-actions-framework](https://github.com/mitchspano/trigger-actions-framework/blob/main/README.md#metadata-driven-trigger-actions)
  *
  * @see TRG_Dispatcher
  *
@@ -25,7 +25,7 @@
  *
  * @group Triggers
  *
- * @date February 2026, November 2026
+ * @date February 2026, December 2026
  */
 @SuppressWarnings('PMD.ApexUnitTestClassShouldHaveAsserts,PMD.CognitiveComplexity,PMD.CyclomaticComplexity,PMD.ApexUnitTestClassShouldHaveRunAs,PMD.NcssTypeCount')
 @IsTest(seeAllData=false isParallel=true)
@@ -67,6 +67,19 @@ private class TRG_Dispatcher_TEST
 	 * @description The text the masking target limited to the second handler class writes in place of the secret.
 	 */
 	private static final String SECOND_HANDLER_TOKEN = '[SECOND]';
+	/**
+	 * @description The text the masking target for every handler class writes in place of the secret.
+	 */
+	private static final String EVERY_HANDLER_TOKEN = '[HIDDEN]';
+	/**
+	 * @description The name of the masking rule that hides the secret for every handler class.
+	 */
+	private static final String EVERY_HANDLER_RULE_NAME = 'HideSecretForEveryHandler';
+	/**
+	 * @description A regular expression that cannot compile, because its bracket is never closed. A masking rule with
+	 * this pattern fails on every value it reads.
+	 */
+	private static final String PATTERN_THAT_CANNOT_COMPILE = '([bad';
 	/**
 	 * @description Failure message shown when a dispatcher run that must throw finishes without an exception.
 	 */
@@ -199,6 +212,15 @@ private class TRG_Dispatcher_TEST
 	 * @description The most records the entry formula tests save in one batch.
 	 */
 	private static final Integer MAXIMUM_BATCH_SIZE = 10;
+	/**
+	 * @description The text the entry formula ENTRY_FORMULA_CONTAINS_TEXT looks for in the text field of a record.
+	 */
+	private static final String SEARCHED_TEXT = 'x';
+	/**
+	 * @description An entry formula that is true when the text field of the new record holds SEARCHED_TEXT. When the
+	 * text field is blank, CONTAINS gives no answer at all: the formula answers null, not true or false.
+	 */
+	private static final String ENTRY_FORMULA_CONTAINS_TEXT = 'CONTAINS(newRecord.' + SEL_Foobar.FIELD_TEXT + ', \'' + SEARCHED_TEXT + '\')';
 
 	/**
 	 * @description The one Foobar__c record most tests give the dispatcher as the trigger's new or old records.
@@ -1382,6 +1404,119 @@ private class TRG_Dispatcher_TEST
 	}
 
 	/**
+	 * @description Tests that on a real insert the action does not run for a record whose entry formula answers null,
+	 * and the save of every record goes through. The formula looks for a text in a field. It answers null for the record
+	 * whose field is blank, true for the two records whose field holds the text, and false for the last one. A null
+	 * answer counts as not true, so the action gets only the two records that hold the text.
+	 *
+	 * The save runs in system mode, which skips object and field permissions. This test is about the entry formula, not
+	 * about what the running user may save.
+	 *
+	 * @see TRG_Dispatcher
+	 * @see UTIL_FormulaFilter.filter
+	 */
+	@IsTest
+	private static void shouldSkipTheActionForARecordWhoseEntryFormulaAnswersNull()
+	{
+		registerRecordCapturingAction(TriggerOperation.BEFORE_INSERT, ENTRY_FORMULA_CONTAINS_TEXT);
+		List<Foobar__c> foobars = newFoobarsWithOneBlankText();
+
+		Test.startTest();
+
+		DML_Builder.newTransaction().withSystemMode().doInsert(foobars).execute();
+
+		Test.stopTest();
+
+		assertEveryFoobarSaved(foobars);
+		assertCapturingActionReceivedTexts(foobars, 'Expected the action to get only the two records whose text field holds the searched text');
+	}
+
+	/**
+	 * @description Tests that a partial save keeps every record when the entry formula answers null for one of them.
+	 * A partial save lets some records fail while the others are saved. The formula answers null for the record whose
+	 * text field is blank, and the action gets only the two records whose field holds the searched text. The save runs in
+	 * system mode, which skips object and field permissions, because the running user's permissions are not what this
+	 * test checks.
+	 *
+	 * @see TRG_Dispatcher
+	 * @see UTIL_FormulaFilter.filter
+	 */
+	@IsTest
+	private static void shouldSaveEveryRecordInAPartialSaveWhenAnEntryFormulaAnswersNull()
+	{
+		registerRecordCapturingAction(TriggerOperation.BEFORE_INSERT, ENTRY_FORMULA_CONTAINS_TEXT);
+		List<Foobar__c> foobars = newFoobarsWithOneBlankText();
+
+		Test.startTest();
+
+		DML_Builder.newTransaction().withSystemMode().doInsert(foobars).allowPartial().execute();
+
+		Test.stopTest();
+
+		assertEveryFoobarSaved(foobars);
+		assertCapturingActionReceivedTexts(foobars, 'Expected the action to get only the two records whose text field holds the searched text');
+	}
+
+	/**
+	 * @description Builds four new Foobar__c records in memory: two whose text field holds SEARCHED_TEXT, one whose text
+	 * field is blank, and one whose text field holds other text. The other text is a random value of digits and the
+	 * letters a to f, so it never holds SEARCHED_TEXT.
+	 *
+	 * @return The four records, not yet saved.
+	 */
+	private static List<Foobar__c> newFoobarsWithOneBlankText()
+	{
+		List<Object> texts = new List<Object> {SEARCHED_TEXT + UTIL_Random.randomUUID(), null, UTIL_Random.randomUUID(), SEARCHED_TEXT + UTIL_Random.randomUUID()};
+		return TST_Builder.of(Foobar__c.SObjectType)
+				.withCount(texts.size())
+				.withCycle(Foobar__c.Text__c, texts)
+				.withoutInsertion()
+				.buildList();
+	}
+
+	/**
+	 * @description Checks that every record of the list was saved: each one has an Id.
+	 *
+	 * @param foobars The records the test tried to save.
+	 */
+	private static void assertEveryFoobarSaved(List<Foobar__c> foobars)
+	{
+		for(Foobar__c foobar : foobars)
+		{
+			Assert.isNotNull(foobar.Id, 'Expected every record to be saved, the one with a blank text field too');
+		}
+	}
+
+	/**
+	 * @description Checks that TestRecordCapturingAction was given exactly the records whose text field holds
+	 * SEARCHED_TEXT, compared by the value of the text field. A record in a before insert step has no Id yet, so the
+	 * text tells the records apart.
+	 *
+	 * @param foobars The records the test saved.
+	 * @param assertionMessage The message shown when the records differ.
+	 */
+	private static void assertCapturingActionReceivedTexts(List<Foobar__c> foobars, String assertionMessage)
+	{
+		Set<String> expectedTexts = new Set<String>();
+		for(Foobar__c foobar : foobars)
+		{
+			if(foobar.Text__c?.startsWith(SEARCHED_TEXT) == true)
+			{
+				expectedTexts.add(foobar.Text__c);
+			}
+		}
+
+		Set<String> receivedTexts = new Set<String>();
+		for(SObject record : RECORDS_RECEIVED_BY_CAPTURING_ACTION)
+		{
+			receivedTexts.add(((Foobar__c)record).Text__c);
+		}
+
+		Assert.areEqual(expectedTexts, receivedTexts, assertionMessage);
+		Assert.areEqual(expectedTexts.size(), RECORDS_RECEIVED_BY_CAPTURING_ACTION.size(), assertionMessage);
+	}
+
+	/**
 	 * @description Builds an entry formula on the test context class that is true only when preLoad() ran once, got a
 	 * first list of the given size whose first record has the same name as the record the formula checks, and got null
 	 * as its second list.
@@ -1585,7 +1720,6 @@ private class TRG_Dispatcher_TEST
 	 * @description A before insert action that runs nestedDispatcher from inside itself. It stands for an action that
 	 * saves a record and so starts another trigger while it is first on the stack.
 	 */
-	@SuppressWarnings('ApexUnusedDeclaration')
 	public class TestStartingBeforeInsert implements IF_Trigger.BeforeInsert
 	{
 		/**
@@ -1768,6 +1902,363 @@ private class TRG_Dispatcher_TEST
 	}
 
 	/**
+	 * @description Tests that a record inserted while its trigger is bypassed is masked exactly as a record inserted
+	 * without the bypass. The dispatcher runs before insert, once without and once with the bypass.
+	 */
+	@IsTest
+	private static void shouldMaskARecordBeforeInsertWhenItsTriggerIsBypassed()
+	{
+		assertBypassedRecordsAreMaskedAsWithoutTheBypass(TriggerOperation.BEFORE_INSERT);
+	}
+
+	/**
+	 * @description Tests that a record updated while its trigger is bypassed is masked exactly as a record updated
+	 * without the bypass. This is the path of an outbound API call, which gets its request when it is sent, in an update.
+	 * The dispatcher runs before update, once without and once with the bypass.
+	 */
+	@IsTest
+	private static void shouldMaskARecordBeforeUpdateWhenItsTriggerIsBypassed()
+	{
+		assertBypassedRecordsAreMaskedAsWithoutTheBypass(TriggerOperation.BEFORE_UPDATE);
+	}
+
+	/**
+	 * @description Checks that a record saved while its trigger is bypassed is masked as without the bypass. The same
+	 * three API calls are masked once without a bypass and once with the API call trigger bypassed. Each bypassed call
+	 * must hold the same value as its copy from the first run, and that value must differ from the raw secret.
+	 *
+	 * @param context The trigger run to check, before insert or before update.
+	 */
+	private static void assertBypassedRecordsAreMaskedAsWithoutTheBypass(TriggerOperation context)
+	{
+		TST_Factory.newOutboundApiSetting(TEST_BEFORE_INSERT, null);
+		TST_Factory.newOutboundApiSetting(TEST_BEFORE_UPDATE, null);
+		registerApiCallRequestTarget(newMaskingRule('HideSecretForFirst', SECRET_PATTERN, FIRST_HANDLER_TOKEN), TEST_BEFORE_INSERT);
+		registerApiCallRequestTarget(newMaskingRule('HideSecretForSecond', SECRET_PATTERN, SECOND_HANDLER_TOKEN), TEST_BEFORE_UPDATE);
+		List<String> serviceNames = new List<String> {TEST_BEFORE_INSERT, TEST_BEFORE_UPDATE, BOGUS_CLASS_NAME};
+		List<ApiCall__c> callsWithoutBypass = new List<ApiCall__c>();
+		List<ApiCall__c> callsWithBypass = new List<ApiCall__c>();
+		for(String serviceName : serviceNames)
+		{
+			callsWithoutBypass.add(newApiCallInMemory(serviceName, SECRET));
+			callsWithBypass.add(newApiCallInMemory(serviceName, SECRET));
+		}
+
+		newApiCallDispatcher(callsWithoutBypass, context).run();
+		TRG_Base.bypass(ApiCall__c.SObjectType);
+		newApiCallDispatcher(callsWithBypass, context).run();
+
+		for(Integer index = 0; index < serviceNames.size(); index++)
+		{
+			Assert.areEqual(callsWithoutBypass[index].Request__c, callsWithBypass[index].Request__c,
+					'Expected the bypassed call of service ' + serviceNames[index] + ' to be masked as without the bypass in ' + context + ', got ' +
+					callsWithBypass[index].Request__c);
+		}
+		Assert.areNotEqual(SECRET, callsWithBypass[0].Request__c, 'Expected the bypassed call of the first handler to be masked in ' + context + ', got the raw secret');
+		Assert.areNotEqual(SECRET, callsWithBypass[1].Request__c, 'Expected the bypassed call of the second handler to be masked in ' + context + ', got the raw secret');
+	}
+
+	/**
+	 * @description Tests that a bypassed trigger masks its records and does nothing else. A trigger action and a
+	 * post-trigger action are both set up, the API call trigger is bypassed, and the dispatcher runs before insert. The
+	 * call must be masked, the trigger action must not run, and the post-trigger action must not run.
+	 */
+	@IsTest
+	private static void shouldRunNoActionWhenABypassedTriggerMasks()
+	{
+		registerApiCallRequestTarget(newMaskingRule(EVERY_HANDLER_RULE_NAME, SECRET_PATTERN, EVERY_HANDLER_TOKEN), null);
+		registerSinglePostAction();
+		ApiCall__c call = newApiCallInMemory(BOGUS_CLASS_NAME, SECRET);
+		TriggerAction__mdt triggerAction = TST_Factory.newTriggerActionForContext(TEST_BEFORE_INSERT, TRIGGER_SETTING, TriggerOperation.BEFORE_INSERT);
+
+		FACTORY_TRIGGER_ACTION.triggerNew = new List<ApiCall__c> {call};
+		FACTORY_TRIGGER_ACTION.context = TriggerOperation.BEFORE_INSERT;
+		FACTORY_TRIGGER_ACTION.actionMetadataOverride = new Map<TriggerOperation, List<TriggerAction__mdt>>
+		{
+				TriggerOperation.BEFORE_INSERT => new List<TriggerAction__mdt> {triggerAction}
+		};
+		TRG_Base.bypass(ApiCall__c.SObjectType);
+
+		FACTORY_TRIGGER_ACTION.run();
+
+		Assert.areEqual(EVERY_HANDLER_TOKEN, call.Request__c, 'Expected the bypassed call to be masked, got ' + call.Request__c);
+		Assert.isFalse(wasBeforeInsertCalled, 'Expected no trigger action to run when the trigger is bypassed');
+		Assert.areEqual(0, postActionInvocationCount, 'Expected no post-trigger action to run when the trigger is bypassed');
+	}
+
+	/**
+	 * @description Tests that masking's own off switch on the trigger setting still works when the trigger is bypassed.
+	 * The object's trigger setting does not have Apply Masking checked, so the bypassed call must keep its raw value.
+	 */
+	@IsTest
+	private static void shouldLeaveABypassedRecordUnmaskedWhenApplyMaskingIsNotChecked()
+	{
+		registerApiCallRequestTarget(newMaskingRule(EVERY_HANDLER_RULE_NAME, SECRET_PATTERN, EVERY_HANDLER_TOKEN), null);
+		String objectName = UTIL_SObjectDescribe.getObjectNameFromType(ApiCall__c.SObjectType);
+		SEL_TriggerAction.applyMaskingByObjectNameMap = new Map<String, Boolean> {objectName => false};
+		ApiCall__c call = newApiCallInMemory(BOGUS_CLASS_NAME, SECRET);
+		TRG_Base.bypass(ApiCall__c.SObjectType);
+
+		newApiCallDispatcher(new List<ApiCall__c> {call}, TriggerOperation.BEFORE_INSERT).run();
+
+		Assert.areEqual(SECRET, call.Request__c, 'Expected the bypassed call to keep its value when Apply Masking is not checked, got ' + call.Request__c);
+	}
+
+	/**
+	 * @description Tests that the masking framework feature flag still turns masking off when the trigger is bypassed.
+	 * The flag is off and the object's trigger setting asks for masking, so the bypassed call must keep its raw value.
+	 * The flag is read once per transaction, so this case needs a test of its own.
+	 */
+	@IsTest
+	private static void shouldLeaveABypassedRecordUnmaskedWhenTheMaskingFlagIsOff()
+	{
+		registerApiCallRequestTarget(newMaskingRule(EVERY_HANDLER_RULE_NAME, SECRET_PATTERN, EVERY_HANDLER_TOKEN), null);
+		String objectName = UTIL_SObjectDescribe.getObjectNameFromType(ApiCall__c.SObjectType);
+		SEL_TriggerAction.applyMaskingByObjectNameMap = new Map<String, Boolean> {objectName => true};
+		SEL_FeatureFlag.activeFlags.remove(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+		ApiCall__c call = newApiCallInMemory(BOGUS_CLASS_NAME, SECRET);
+		TRG_Base.bypass(ApiCall__c.SObjectType);
+
+		newApiCallDispatcher(new List<ApiCall__c> {call}, TriggerOperation.BEFORE_INSERT).run();
+
+		Assert.areEqual(SECRET, call.Request__c, 'Expected the bypassed call to keep its value when the masking flag is off, got ' + call.Request__c);
+	}
+
+	/**
+	 * @description Tests that a bypassed trigger does not mask in an after insert run. Masking runs only before a record
+	 * is inserted or updated, with or without a bypass, so the call must keep its raw value.
+	 */
+	@IsTest
+	private static void shouldNotMaskAfterTheSaveWhenTheTriggerIsBypassed()
+	{
+		registerApiCallRequestTarget(newMaskingRule(EVERY_HANDLER_RULE_NAME, SECRET_PATTERN, EVERY_HANDLER_TOKEN), null);
+		ApiCall__c call = newApiCallInMemory(BOGUS_CLASS_NAME, SECRET);
+		TRG_Base.bypass(ApiCall__c.SObjectType);
+
+		newApiCallDispatcher(new List<ApiCall__c> {call}, TriggerOperation.AFTER_INSERT).run();
+
+		Assert.areEqual(SECRET, call.Request__c, 'Expected the bypassed call to keep its value after the save, got ' + call.Request__c);
+	}
+
+	/**
+	 * @description Tests that a masking rule set to block the save still blocks it when the trigger is bypassed. The
+	 * rule's pattern cannot compile, so the rule fails on the call's request, and the dispatcher must throw a
+	 * MaskingBlockedException that stops the save.
+	 */
+	@IsTest
+	private static void shouldRefuseABypassedSaveWhenABlockingRuleFails()
+	{
+		MaskingRule__mdt rule = (MaskingRule__mdt)TST_Builder.of(MaskingRule__mdt.SObjectType).withOverrides(new Map<SObjectField, Object>
+		{
+				MaskingRule__mdt.DeveloperName => 'BlockTheSaveOnFailure',
+				MaskingRule__mdt.Mode__c => SEL_MaskingRule.MODE_REGEX,
+				MaskingRule__mdt.Pattern__c => PATTERN_THAT_CANNOT_COMPILE,
+				MaskingRule__mdt.Replacement__c => EVERY_HANDLER_TOKEN,
+				MaskingRule__mdt.FailureAction__c => SEL_MaskingRule.FAILURE_BLOCK_DML,
+				MaskingRule__mdt.IsActive__c => true
+		}).withoutInsertion(true).build();
+		registerApiCallRequestTarget(rule, null);
+		TRG_Dispatcher dispatcher = newApiCallDispatcher(new List<ApiCall__c> {newApiCallInMemory(BOGUS_CLASS_NAME, SECRET)}, TriggerOperation.BEFORE_INSERT);
+		TRG_Base.bypass(ApiCall__c.SObjectType);
+
+		try
+		{
+			dispatcher.run();
+			Assert.fail('Expected a MaskingBlockedException when a blocking rule fails under a bypass');
+		}
+		catch(Exception error)
+		{
+			Assert.isInstanceOfType(error, UTIL_Exceptions.MaskingBlockedException.class, 'Expected a MaskingBlockedException, got ' + error.getTypeName());
+		}
+	}
+
+	/**
+	 * @description Tests the real save path: an API call inserted, and then updated, while the API call trigger is
+	 * bypassed is stored masked both times. The call is saved through the database, so the object's own trigger runs,
+	 * and the stored request is read back through the API call selector after each save.
+	 *
+	 * The call is inbound, because a package flow empties the request of a queued outbound call before the trigger runs.
+	 */
+	@IsTest
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	private static void shouldStoreAMaskedPayloadWhenTheApiCallTriggerIsBypassed()
+	{
+		registerApiCallRequestTarget(newMaskingRule(EVERY_HANDLER_RULE_NAME, SECRET_PATTERN, EVERY_HANDLER_TOKEN), null);
+		TRG_Base.bypass(ApiCall__c.SObjectType);
+
+		ApiCall__c call = (ApiCall__c)TST_Builder.of(ApiCall__c.SObjectType)
+				.withOverride(ApiCall__c.ServiceName__c, BOGUS_CLASS_NAME)
+				.withOverride(ApiCall__c.Direction__c, SEL_ApiCall.TYPE_INBOUND)
+				.withOverride(ApiCall__c.Request__c, SECRET)
+				.build();
+
+		ApiCall__c storedCall = (ApiCall__c)new SEL_ApiCall().findById(call.Id);
+		Assert.areEqual(EVERY_HANDLER_TOKEN, storedCall.Request__c, 'Expected the stored request to be masked after the insert, got ' + storedCall.Request__c);
+
+		call.Request__c = SECRET;
+		DML_Builder.newTransaction().withSystemMode().doUpdate(call).execute();
+
+		storedCall = (ApiCall__c)new SEL_ApiCall().findById(call.Id);
+		Assert.areEqual(EVERY_HANDLER_TOKEN, storedCall.Request__c, 'Expected the stored request to be masked after the update, got ' + storedCall.Request__c);
+	}
+
+	/**
+	 * @description Tests that a bypassed trigger does not add its object to the objects that post-trigger actions
+	 * receive. The API call trigger is bypassed and runs first. Then a trigger that is not bypassed runs on another
+	 * object, and its post-trigger action must receive only that other object.
+	 */
+	@IsTest
+	private static void shouldNotRecordTheObjectOfABypassedTrigger()
+	{
+		registerSinglePostAction();
+		TRG_Base.bypass(ApiCall__c.SObjectType);
+		newApiCallDispatcher(new List<ApiCall__c> {newApiCallInMemory(BOGUS_CLASS_NAME, SECRET)}, TriggerOperation.BEFORE_INSERT).run();
+
+		FACTORY_TRIGGER_ACTION.triggerNew = new List<Foobar__c> {DEFAULT_RECORD};
+		FACTORY_TRIGGER_ACTION.context = TriggerOperation.AFTER_INSERT;
+		FACTORY_TRIGGER_ACTION.actionMetadataOverride = new Map<TriggerOperation, List<TriggerAction__mdt>>
+		{
+				TriggerOperation.AFTER_INSERT => new List<TriggerAction__mdt>()
+		};
+		FACTORY_TRIGGER_ACTION.run();
+
+		Assert.areEqual(1, postActionInvocationCount, 'Expected the post-trigger action to run once, for the trigger that is not bypassed');
+		Assert.areEqual(new Set<SObjectType> {Foobar__c.SObjectType}, capturedTouchedTypes,
+				'Expected the post-trigger action to receive only the object whose trigger is not bypassed, got ' + capturedTouchedTypes);
+	}
+
+	/**
+	 * @description Tests that an API call whose Reusable Data Protection field says `Masked` keeps that value when an
+	 * older copy of the record, with the field blank, is saved over it. The real value behind the mask is not stored, so
+	 * the record must never read as clean again.
+	 */
+	@IsTest
+	private static void shouldKeepMaskedWhenAStaleCopyIsSaved()
+	{
+		Id callId = insertCallWithReusableDataProtection(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+
+		saveCallWithReusableDataProtection(callId, null);
+
+		String storedValue = readReusableDataProtection(callId);
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, storedValue, 'Expected the call to stay Masked after a stale copy was saved, got ' + storedValue);
+	}
+
+	/**
+	 * @description Tests that the field keeps `Masked` when the older copy is saved while the API call trigger is
+	 * bypassed. A bypass skips the trigger actions, but it never lets a masked record read as clean.
+	 */
+	@IsTest
+	private static void shouldKeepMaskedWhenABypassedUpdateSavesAStaleCopy()
+	{
+		Id callId = insertCallWithReusableDataProtection(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+		TRG_Base.bypass(ApiCall__c.SObjectType);
+
+		saveCallWithReusableDataProtection(callId, null);
+
+		String storedValue = readReusableDataProtection(callId);
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, storedValue, 'Expected the call to stay Masked under a bypass, got ' + storedValue);
+	}
+
+	/**
+	 * @description Tests that the field keeps `Masked` when the masking feature flag is off. A record masked earlier must
+	 * not read as clean because masking is switched off today.
+	 */
+	@IsTest
+	private static void shouldKeepMaskedWhenTheMaskingFlagIsOff()
+	{
+		SEL_FeatureFlag.activeFlags.remove(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+		Id callId = insertCallWithReusableDataProtection(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+
+		saveCallWithReusableDataProtection(callId, null);
+
+		String storedValue = readReusableDataProtection(callId);
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, storedValue, 'Expected the call to stay Masked with the masking flag off, got ' + storedValue);
+	}
+
+	/**
+	 * @description Tests that the field keeps `Masked` when the trigger setting of API calls does not have Apply Masking
+	 * checked. Turning masking off for the object must not make a masked record read as clean.
+	 *
+	 * The setting is changed after the insert: the insert reads the trigger settings of the org once, and that read would
+	 * replace a change made before it.
+	 */
+	@IsTest
+	private static void shouldKeepMaskedWhenApplyMaskingIsOff()
+	{
+		Id callId = insertCallWithReusableDataProtection(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+		SEL_TriggerAction.applyMaskingByObjectNameMap = new Map<String, Boolean> {UTIL_SObjectDescribe.getObjectNameFromType(ApiCall__c.SObjectType) => false};
+
+		saveCallWithReusableDataProtection(callId, null);
+
+		String storedValue = readReusableDataProtection(callId);
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, storedValue, 'Expected the call to stay Masked with Apply Masking off, got ' + storedValue);
+	}
+
+	/**
+	 * @description Tests that an update of a clean API call leaves its Reusable Data Protection field blank. The check
+	 * that keeps `Masked` only acts on a record whose stored value is `Masked`.
+	 */
+	@IsTest
+	private static void shouldLeaveACleanRecordBlankOnUpdate()
+	{
+		Id callId = insertCallWithReusableDataProtection(null);
+
+		saveCallWithReusableDataProtection(callId, null);
+
+		String storedValue = readReusableDataProtection(callId);
+		Assert.isNull(storedValue, 'Expected a clean call to stay blank after an update, got ' + storedValue);
+	}
+
+	/**
+	 * @description Tests that a masked API call keeps `Masked` when an update sets the field's other value, `Encrypted`.
+	 * Any value other than `Masked` is put back, so a masked record never changes to another value.
+	 */
+	@IsTest
+	private static void shouldKeepMaskedWhenAnotherValueIsSetOnAMaskedRecord()
+	{
+		Id callId = insertCallWithReusableDataProtection(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+
+		saveCallWithReusableDataProtection(callId, UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED);
+
+		String storedValue = readReusableDataProtection(callId);
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, storedValue, 'Expected the call to stay Masked when Encrypted was saved, got ' + storedValue);
+	}
+
+	/**
+	 * @description Tests that the rules for a kept value apply at every save of an API call, also while the call's
+	 * trigger is bypassed and masking is switched off:
+	 * - a kept call inserted already Completed has its encrypted field emptied and says Masked;
+	 * - a clean call inserted with an encrypted text has its encrypted field emptied and stays blank;
+	 * - a kept call updated to Completed has its encrypted field emptied and says Masked.
+	 */
+	@IsTest
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	private static void appliesTheRulesUnderABypassAndWithMaskingOff()
+	{
+		TST_Factory.newDisabledFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+		TRG_Base.bypass(ApiCall__c.SObjectType);
+		Blob key = UTIL_Crypto.generateEncryptionKey();
+		ApiCall__c endedCall = newKeptCall(SEL_ApiCall.STATUS_COMPLETED, key);
+		ApiCall__c cleanCall = newKeptCall(SEL_ApiCall.STATUS_PROCESSING, key);
+		cleanCall.ReusableDataProtection__c = null;
+		ApiCall__c keptCall = newKeptCall(SEL_ApiCall.STATUS_PROCESSING, key);
+		DML_Builder.newTransaction().withSystemMode().doInsert(new List<ApiCall__c> {endedCall, cleanCall, keptCall}).execute();
+
+		keptCall.Status__c = SEL_ApiCall.STATUS_COMPLETED;
+		DML_Builder.newTransaction().withSystemMode().doUpdate(keptCall).execute();
+
+		ApiCall__c storedEndedCall = readStoredCall(endedCall.Id);
+		ApiCall__c storedCleanCall = readStoredCall(cleanCall.Id);
+		ApiCall__c storedKeptCall = readStoredCall(keptCall.Id);
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, storedEndedCall.ReusableDataProtection__c, 'Expected the call inserted Completed to say Masked');
+		Assert.isNull(storedEndedCall.HiddenRequestParameters__c, 'Expected the call inserted Completed to have an empty encrypted field');
+		Assert.isNull(storedCleanCall.ReusableDataProtection__c, 'Expected the clean call to stay blank');
+		Assert.isNull(storedCleanCall.HiddenRequestParameters__c, 'Expected the clean call to have an empty encrypted field');
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, storedKeptCall.ReusableDataProtection__c, 'Expected the call updated to Completed to say Masked');
+		Assert.isNull(storedKeptCall.HiddenRequestParameters__c, 'Expected the call updated to Completed to have an empty encrypted field');
+	}
+
+	/**
 	 * @description Builds a test masking rule in regular expression mode, held in memory only.
 	 *
 	 * @param developerName The rule name.
@@ -1822,6 +2313,113 @@ private class TRG_Dispatcher_TEST
 				.withOverride(ApiCall__c.Request__c, request)
 				.withoutInsertion()
 				.build();
+	}
+
+	/**
+	 * @description Builds a new dispatcher for API calls that stands in for one run of the API call trigger, with no
+	 * trigger action set up for the run.
+	 *
+	 * @param calls The calls the trigger receives as its new records.
+	 * @param context The trigger run, for example before insert.
+	 *
+	 * @return The dispatcher, ready to run.
+	 */
+	private static TRG_Dispatcher newApiCallDispatcher(List<ApiCall__c> calls, TriggerOperation context)
+	{
+		TRG_Dispatcher dispatcher = new TRG_Dispatcher();
+		dispatcher.triggerNew = calls;
+		dispatcher.context = context;
+		dispatcher.actionMetadataOverride = new Map<TriggerOperation, List<TriggerAction__mdt>>
+		{
+				context => new List<TriggerAction__mdt>()
+		};
+		return dispatcher;
+	}
+
+	/**
+	 * @description Saves an inbound API call with the status Completed and the given Reusable Data Protection value.
+	 * The call is saved in system mode, because the field is read-only for users and the test is about the check on
+	 * update, not about the masker.
+	 *
+	 * @param reusableDataProtection The value of the field; null for blank.
+	 *
+	 * @return The Id of the saved call.
+	 */
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	private static Id insertCallWithReusableDataProtection(String reusableDataProtection)
+	{
+		ApiCall__c call = (ApiCall__c)TST_Builder.of(ApiCall__c.SObjectType)
+				.withOverride(ApiCall__c.ServiceName__c, BOGUS_CLASS_NAME)
+				.withOverride(ApiCall__c.Direction__c, SEL_ApiCall.TYPE_INBOUND)
+				.withOverride(ApiCall__c.Status__c, SEL_ApiCall.STATUS_COMPLETED)
+				.withOverride(ApiCall__c.ReusableDataProtection__c, reusableDataProtection)
+				.withoutInsertion()
+				.build();
+		DML_Builder.newTransaction().withSystemMode().doInsert(call).execute();
+		return call.Id;
+	}
+
+	/**
+	 * @description Saves a copy of an API call that holds only its Id and the given Reusable Data Protection value, as
+	 * an older copy of the record kept in memory would.
+	 *
+	 * @param callId The Id of the saved call.
+	 * @param reusableDataProtection The value the copy holds; null for blank.
+	 */
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite,PMD.KernUseTestBuilder')
+	private static void saveCallWithReusableDataProtection(Id callId, String reusableDataProtection)
+	{
+		ApiCall__c staleCopy = new ApiCall__c(Id = callId, ReusableDataProtection__c = reusableDataProtection);
+		DML_Builder.newTransaction().withSystemMode().doUpdate(staleCopy).execute();
+	}
+
+	/**
+	 * @description Reads the stored Reusable Data Protection value of an API call through the API call selector.
+	 *
+	 * @param callId The Id of the saved call.
+	 *
+	 * @return The stored value; null when it is blank.
+	 */
+	private static String readReusableDataProtection(Id callId)
+	{
+		ApiCall__c storedCall = (ApiCall__c)new SEL_ApiCall().query.addField(ApiCall__c.ReusableDataProtection__c).condition(ApiCall__c.Id).equals(callId).getFirst();
+		return storedCall.ReusableDataProtection__c;
+	}
+
+	/**
+	 * @description Builds an outbound API call in memory that says Encrypted and holds a kept value in its encrypted
+	 * field, as a copy of a kept call does.
+	 *
+	 * @param status The status of the call.
+	 * @param key The key the kept value is encrypted with.
+	 *
+	 * @return The call, not saved.
+	 */
+	private static ApiCall__c newKeptCall(String status, Blob key)
+	{
+		ApiCall__c call = (ApiCall__c)TST_Builder.of(ApiCall__c.SObjectType)
+				.withOverride(ApiCall__c.ServiceName__c, BOGUS_CLASS_NAME)
+				.withOverride(ApiCall__c.Direction__c, SEL_ApiCall.TYPE_OUTBOUND)
+				.withOverride(ApiCall__c.Status__c, status)
+				.withOverride(ApiCall__c.RequestParameters__c, EVERY_HANDLER_TOKEN)
+				.withOverride(ApiCall__c.ReusableDataProtection__c, UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED)
+				.withoutInsertion()
+				.build();
+		call.HiddenRequestParameters__c = SVC_EncryptedValue.encryptKeptValue(new SVC_EncryptedValue.KeptValue(call, SECRET, EVERY_HANDLER_TOKEN, Datetime.now()), key);
+		return call;
+	}
+
+	/**
+	 * @description Reads the stored Reusable Data Protection value and encrypted field of an API call.
+	 *
+	 * @param callId The Id of the saved call.
+	 *
+	 * @return The stored call.
+	 */
+	private static ApiCall__c readStoredCall(Id callId)
+	{
+		return (ApiCall__c)new SEL_ApiCall().query.addField(ApiCall__c.ReusableDataProtection__c).addField(ApiCall__c.HiddenRequestParameters__c)
+				.condition(ApiCall__c.Id).equals(callId).getFirst();
 	}
 
 	/**
@@ -2704,11 +3302,22 @@ private class TRG_Dispatcher_TEST
 
 	/**
 	 * @description Action for the entry formula tests. It keeps every record the dispatcher gives it, so a test can see
-	 * which records passed the entry formula. It answers the before delete and the after undelete steps.
+	 * which records passed the entry formula. It answers the before insert, the before delete and the after undelete
+	 * steps.
 	 */
 	@SuppressWarnings('ApexUnusedDeclaration')
-	public class TestRecordCapturingAction implements IF_Trigger.BeforeDelete, IF_Trigger.AfterUndelete
+	public class TestRecordCapturingAction implements IF_Trigger.BeforeInsert, IF_Trigger.BeforeDelete, IF_Trigger.AfterUndelete
 	{
+		/**
+		 * @description Keeps the records about to be inserted that passed the entry formula.
+		 *
+		 * @param triggerNew The records about to be inserted that passed the entry formula.
+		 */
+		public void beforeInsert(List<SObject> triggerNew)
+		{
+			RECORDS_RECEIVED_BY_CAPTURING_ACTION.addAll(triggerNew);
+		}
+
 		/**
 		 * @description Keeps the records about to be deleted that passed the entry formula.
 		 *

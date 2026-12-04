@@ -139,6 +139,160 @@ private class UTIL_String_TEST
 	private static final String LEADING_ZERO = '0';
 
 	/**
+	 * @description The 13-digit Visa test number. It passes the Luhn check, and 13 is the shortest length a card number
+	 * may have.
+	 */
+	private static final String VALID_VISA_13 = '4222222222222';
+
+	/**
+	 * @description The 13-digit Visa test number with its last digit changed, so it fails the Luhn check.
+	 */
+	private static final String INVALID_LUHN_13 = '4222222222223';
+
+	/**
+	 * @description A 13-digit number that starts with 0 and passes the Luhn check: the first digit, eleven zeros and a
+	 * check digit.
+	 */
+	private static final String THIRTEEN_DIGITS_STARTING_WITH_ZERO = '0000000000000';
+
+	/**
+	 * @description A 13-digit number that starts with 1 and passes the Luhn check: the first digit, eleven zeros and a
+	 * check digit.
+	 */
+	private static final String THIRTEEN_DIGITS_STARTING_WITH_ONE = '1000000000009';
+
+	/**
+	 * @description A 13-digit number that starts with 2 and passes the Luhn check: the first digit, eleven zeros and a
+	 * check digit.
+	 */
+	private static final String THIRTEEN_DIGITS_STARTING_WITH_TWO = '2000000000008';
+
+	/**
+	 * @description A 13-digit number that starts with 3 and passes the Luhn check: the first digit, eleven zeros and a
+	 * check digit.
+	 */
+	private static final String THIRTEEN_DIGITS_STARTING_WITH_THREE = '3000000000007';
+
+	/**
+	 * @description A 13-digit number that starts with 4 and passes the Luhn check: the first digit, eleven zeros and a
+	 * check digit.
+	 */
+	private static final String THIRTEEN_DIGITS_STARTING_WITH_FOUR = '4000000000006';
+
+	/**
+	 * @description A 13-digit number that starts with 5 and passes the Luhn check: the first digit, eleven zeros and a
+	 * check digit.
+	 */
+	private static final String THIRTEEN_DIGITS_STARTING_WITH_FIVE = '5000000000005';
+
+	/**
+	 * @description A 13-digit number that starts with 6 and passes the Luhn check: the first digit, eleven zeros and a
+	 * check digit.
+	 */
+	private static final String THIRTEEN_DIGITS_STARTING_WITH_SIX = '6000000000004';
+
+	/**
+	 * @description A 13-digit number that starts with 7 and passes the Luhn check: the first digit, eleven zeros and a
+	 * check digit.
+	 */
+	private static final String THIRTEEN_DIGITS_STARTING_WITH_SEVEN = '7000000000003';
+
+	/**
+	 * @description A 13-digit number that starts with 8 and passes the Luhn check: the first digit, eleven zeros and a
+	 * check digit.
+	 */
+	private static final String THIRTEEN_DIGITS_STARTING_WITH_EIGHT = '8000000000002';
+
+	/**
+	 * @description A 13-digit number that starts with 9 and passes the Luhn check: the first digit, eleven zeros and a
+	 * check digit.
+	 */
+	private static final String THIRTEEN_DIGITS_STARTING_WITH_NINE = '9000000000001';
+
+	/**
+	 * @description A time in milliseconds (13 digits) that passes the Luhn check. A user reported it hidden as a card number.
+	 */
+	private static final String MILLISECOND_TIMESTAMP_PASSING_LUHN = '1795087137000';
+
+	/**
+	 * @description A time in milliseconds (13 digits) that fails the Luhn check.
+	 */
+	private static final String MILLISECOND_TIMESTAMP_FAILING_LUHN = '1795087132000';
+
+	/**
+	 * @description The 14-digit Diners Club test number. It starts with 3 and passes the Luhn check.
+	 */
+	private static final String VALID_DINERS_CLUB_14 = '30569309025904';
+
+	/**
+	 * @description The time in milliseconds that passes the Luhn check, with one zero added, so it has 14 digits. It still
+	 * passes the Luhn check.
+	 */
+	private static final String MILLISECOND_TIMESTAMP_WITH_ONE_DIGIT_ADDED = '17950871370000';
+
+	/**
+	 * @description A 16-digit Mastercard test number from the 2-series. It passes the Luhn check.
+	 */
+	private static final String VALID_TWO_SERIES_MASTERCARD_16 = '2223000048400011';
+
+	/**
+	 * @description A 17-digit number that starts with 1 and passes the Luhn check: 1, fifteen zeros and a check digit.
+	 */
+	private static final String SEVENTEEN_DIGITS_STARTING_WITH_ONE = '10000000000000009';
+
+	/**
+	 * @description An 18-digit number that starts with 1 and passes the Luhn check: 1, sixteen zeros and a check digit.
+	 */
+	private static final String EIGHTEEN_DIGITS_STARTING_WITH_ONE = '100000000000000008';
+
+	/**
+	 * @description A 19-digit number that starts with 1 and passes the Luhn check: 1, seventeen zeros and a check digit.
+	 */
+	private static final String NINETEEN_DIGITS_STARTING_WITH_ONE = '1000000000000000009';
+
+	/**
+	 * @description A 17-digit number that starts with 0 and passes the Luhn check: a 16-digit Visa test number with one zero
+	 * in front.
+	 */
+	private static final String SEVENTEEN_DIGITS_STARTING_WITH_ZERO = '04111111111111111';
+
+	/**
+	 * @description The time in milliseconds that passes the Luhn check, written in four groups of digits with spaces.
+	 */
+	private static final String MILLISECOND_TIMESTAMP_WITH_SPACES = '1795 0871 3700 0';
+
+	/**
+	 * @description The time in milliseconds that passes the Luhn check, written in groups of digits with hyphens.
+	 */
+	private static final String MILLISECOND_TIMESTAMP_WITH_HYPHENS = '1795-087-137-000';
+
+	/**
+	 * @description The time in milliseconds that passes the Luhn check, with a space in front of it.
+	 */
+	private static final String MILLISECOND_TIMESTAMP_AFTER_A_SPACE = UTIL_String.SPACE + MILLISECOND_TIMESTAMP_PASSING_LUHN;
+
+	/**
+	 * @description The 13-digit Visa test number, written in four groups of digits with spaces.
+	 */
+	private static final String VISA_13_WITH_SPACES = '4222 2222 2222 2';
+
+	/**
+	 * @description The 13-digit Visa test number with a hyphen in front of it.
+	 */
+	private static final String VISA_13_AFTER_A_HYPHEN = '-' + VALID_VISA_13;
+
+	/**
+	 * @description The 13-digit Visa test number written in groups with hyphens, with a space at each end.
+	 */
+	private static final String VISA_13_WITH_SPACES_AND_HYPHENS = ' 4222-2222-2222-2 ';
+
+	/**
+	 * @description Two digits, a space and the time in milliseconds that passes the Luhn check. The card pattern reads it
+	 * as one number of 15 digits, and those 15 digits pass the Luhn check.
+	 */
+	private static final String MILLISECOND_TIMESTAMP_AFTER_TWO_DIGITS_AND_A_SPACE = '19 1795087137000';
+
+	/**
 	 * @description Separator character used to render a sorted list of fruit names.
 	 */
 	private static final String FRUIT_SEPARATOR = ', ';
@@ -235,10 +389,11 @@ private class UTIL_String_TEST
 	private static final String LETTER_AFTER_THE_CARD = 'z';
 
 	/**
-	 * @description The shipped secret-keys rule. The tests read its key pattern and replacement from the rule, so they
-	 * always test the pattern that ships.
+	 * @description A copy of the shipped secret-keys rule, built in the test with the values the package ships. The tests
+	 * read its key pattern and replacement from the copy, so they always test the pattern that ships, even when an admin
+	 * changed the org's record. The build checks the copy against the rule's record file.
 	 */
-	private static final MaskingRule__mdt SECRET_KEYS_RULE = MaskingRule__mdt.getInstance(SEL_MaskingRule.RULE_MASK_SECRET_KEYS);
+	private static final MaskingRule__mdt SECRET_KEYS_RULE = MaskingRules_TEST.buildShippedRuleCopy(SEL_MaskingRule.RULE_MASK_SECRET_KEYS);
 
 	/**
 	 * @description The key pattern of the shipped secret-keys rule: the key names whose values it hides.
@@ -274,6 +429,17 @@ private class UTIL_String_TEST
 	 * @description A depth at which reading a whole JSON tree ends the transaction with an error no code can catch.
 	 */
 	private static final Integer TWO_THOUSAND_LEVELS = 2000;
+
+	/**
+	 * @description A valid JSON number whose exponent is too large for an Apex Decimal, so it cannot be turned into one.
+	 */
+	private static final String NUMBER_A_DECIMAL_CANNOT_HOLD = '1e9999999999';
+
+	/**
+	 * @description Valid JSON numbers that an Apex Decimal cannot hold: one with an exponent too large, and one so close to
+	 * zero that its exponent is too small.
+	 */
+	private static final List<String> NUMBERS_A_DECIMAL_CANNOT_HOLD = new List<String> {NUMBER_A_DECIMAL_CANNOT_HOLD, '-1e-9999999999'};
 
 	/**
 	 * @description One empty JSON object followed by a comma, repeated to put a value above the structure line.
@@ -1720,7 +1886,7 @@ private class UTIL_String_TEST
 	@IsTest
 	private static void shouldMaskATokenThatCrossesTheEndOfTheFirstPieceOnce()
 	{
-		MaskingRule__mdt tokenRule = MaskingRule__mdt.getInstance(SEL_MaskingRule.RULE_MASK_JWT);
+		MaskingRule__mdt tokenRule = MaskingRules_TEST.buildShippedRuleCopy(SEL_MaskingRule.RULE_MASK_JWT);
 		String before = UTIL_String.SPACE.repeat(UTIL_String.PATTERN_SEARCH_PIECE_LENGTH - TOKEN_CHARACTERS_BEFORE_THE_PIECE_END);
 		String after = UTIL_String.SPACE.repeat(THREE_PIECE_VALUE_LENGTH - before.length() - WEB_TOKEN.length());
 
@@ -1827,7 +1993,7 @@ private class UTIL_String_TEST
 	@IsTest
 	private static void shouldMaskTokensAtTheStartMiddleAndEndOfALongestValue()
 	{
-		String replacement = MaskingRule__mdt.getInstance(SEL_MaskingRule.RULE_MASK_JWT).Replacement__c;
+		String replacement = MaskingRules_TEST.buildShippedRuleCopy(SEL_MaskingRule.RULE_MASK_JWT).Replacement__c;
 		Integer fillerLength = (LONGEST_VALUE_LENGTH - 3 * WEB_TOKEN.length() - 4) / 2;
 		String filler = DIGIT_AND_SPACE.repeat(fillerLength / DIGIT_AND_SPACE.length());
 		String value = WEB_TOKEN + UTIL_String.SPACE + filler + WEB_TOKEN + UTIL_String.SPACE + filler + WEB_TOKEN;
@@ -1934,7 +2100,7 @@ private class UTIL_String_TEST
 	@IsTest
 	private static void shouldReplaceALongValueOnceWithAWholeValueRule()
 	{
-		String replacement = MaskingRule__mdt.getInstance(SEL_MaskingRule.RULE_MASK_FREE_TEXT).Replacement__c;
+		String replacement = MaskingRules_TEST.buildShippedRuleCopy(SEL_MaskingRule.RULE_MASK_FREE_TEXT).Replacement__c;
 
 		String result = maskWithShippedRule(SEL_MaskingRule.RULE_MASK_FREE_TEXT, DIGIT_AND_SPACE.repeat(THREE_PIECE_VALUE_LENGTH / DIGIT_AND_SPACE.length()));
 
@@ -2186,7 +2352,7 @@ private class UTIL_String_TEST
 
 		for(String ruleName : shippedRuleNames)
 		{
-			if(MaskingRule__mdt.getInstance(ruleName).Mode__c == SEL_MaskingRule.MODE_REGEX)
+			if(MaskingRules_TEST.buildShippedRuleCopy(ruleName).Mode__c == SEL_MaskingRule.MODE_REGEX)
 			{
 				rulesRun.add(ruleName);
 				String result = maskWithShippedRule(ruleName, value);
@@ -2875,6 +3041,101 @@ private class UTIL_String_TEST
 		String result = UTIL_String.maskJsonKeys(opening + '{"token":"deep"}' + closing, SECRET_KEY_PATTERN, SECRET_REPLACEMENT, false);
 
 		Assert.areEqual(opening + '{"token":' + MASKED + '}' + closing, result, 'Expected the token at the bottom masked');
+	}
+
+	/**
+	 * @description A value read one token at a time can hold a valid JSON number that an Apex Decimal cannot hold. The
+	 * token reader cannot copy that number, so the value goes to the text search. The text search replaces the secret
+	 * and keeps the number exactly as it was written. Nothing is thrown.
+	 *
+	 * @see UTIL_String.maskJsonKeys
+	 */
+	@IsTest
+	private static void shouldMaskAValueAboveTheStructureLineThatHoldsANumberTooLargeToCopy()
+	{
+		for(String largeNumber : NUMBERS_A_DECIMAL_CANNOT_HOLD)
+		{
+			String input = buildAboveTheStructureLine('{"amount":' + largeNumber + ',"password":"' + PASSWORD_VALUE + '"}');
+
+			String result = UTIL_String.maskJsonKeys(input, SECRET_KEY_PATTERN, SECRET_REPLACEMENT, false);
+
+			Assert.isFalse(result.contains(PASSWORD_VALUE), 'Expected the secret replaced next to the number ' + largeNumber);
+			String expected = buildAboveTheStructureLine('{"amount":' + largeNumber + ',"password":' + MASKED + '}');
+			Assert.areEqual(expected, result, 'Expected the number ' + largeNumber + ' kept as written');
+		}
+	}
+
+	/**
+	 * @description When a secret key holds a valid JSON number that an Apex Decimal cannot hold, in a value read one token
+	 * at a time, the number is replaced like any other secret value.
+	 *
+	 * @see UTIL_String.maskJsonKeys
+	 */
+	@IsTest
+	private static void shouldMaskASecretKeyWhoseValueIsANumberTooLargeToCopy()
+	{
+		String input = buildAboveTheStructureLine('{"token":' + NUMBER_A_DECIMAL_CANNOT_HOLD + '}');
+
+		String result = UTIL_String.maskJsonKeys(input, SECRET_KEY_PATTERN, SECRET_REPLACEMENT, false);
+
+		Assert.areEqual(buildAboveTheStructureLine('{"token":' + MASKED + '}'), result, 'Expected the number under the secret key replaced');
+	}
+
+	/**
+	 * @description A value read one token at a time can hold a number an Apex Decimal cannot hold, so it goes to the text
+	 * search. The text search replaces a number under a secret key and a plain secret, and keeps the other number exactly
+	 * as it was written.
+	 *
+	 * @see UTIL_String.maskJsonKeys
+	 */
+	@IsTest
+	private static void shouldMaskANumberUnderASecretKeyInTheTextSearch()
+	{
+		for(String largeNumber : NUMBERS_A_DECIMAL_CANNOT_HOLD)
+		{
+			String input = buildAboveTheStructureLine('{"amount":' + largeNumber + ',"token":' + largeNumber + ',"password":"' + PASSWORD_VALUE + '"}');
+
+			String result = UTIL_String.maskJsonKeys(input, SECRET_KEY_PATTERN, SECRET_REPLACEMENT, false);
+
+			String expected = buildAboveTheStructureLine('{"amount":' + largeNumber + ',"token":' + MASKED + ',"password":' + MASKED + '}');
+			Assert.areEqual(expected, result, 'Expected both secret values replaced and the number ' + largeNumber + ' kept as written');
+		}
+	}
+
+	/**
+	 * @description A value read one token at a time can hold a number an Apex Decimal cannot hold, so it goes to the text
+	 * search. When a secret key there holds an object, the text search cannot hide it safely. The whole value becomes the
+	 * failure marker, and the secret is not kept.
+	 *
+	 * @see UTIL_String.maskJsonKeys
+	 */
+	@IsTest
+	private static void shouldMarkAnObjectUnderASecretKeyBesideANumberTooLargeToCopy()
+	{
+		String input = buildAboveTheStructureLine('{"amount":' + NUMBER_A_DECIMAL_CANNOT_HOLD + ',"token":{"k":"' + PASSWORD_VALUE + '"}}');
+
+		String result = UTIL_String.maskJsonKeys(input, SECRET_KEY_PATTERN, SECRET_REPLACEMENT, false);
+
+		Assert.areEqual(UTIL_FrameworkMasker.FAILURE_MARKER, result, 'Expected the failure marker in place of the whole value');
+		Assert.isFalse(result.contains(PASSWORD_VALUE), 'Expected no secret left');
+	}
+
+	/**
+	 * @description A value read one token at a time can hold a number an Apex Decimal cannot hold, so it goes to the text
+	 * search. When a secret key there holds a list, the text search cannot hide it safely. The whole value becomes the
+	 * failure marker, and the secret is not kept.
+	 *
+	 * @see UTIL_String.maskJsonKeys
+	 */
+	@IsTest
+	private static void shouldMarkAListUnderASecretKeyBesideANumberTooLargeToCopy()
+	{
+		String input = buildAboveTheStructureLine('{"amount":' + NUMBER_A_DECIMAL_CANNOT_HOLD + ',"token":["' + PASSWORD_VALUE + '"]}');
+
+		String result = UTIL_String.maskJsonKeys(input, SECRET_KEY_PATTERN, SECRET_REPLACEMENT, false);
+
+		Assert.areEqual(UTIL_FrameworkMasker.FAILURE_MARKER, result, 'Expected the failure marker in place of the whole value');
+		Assert.isFalse(result.contains(PASSWORD_VALUE), 'Expected no secret left');
 	}
 
 	/**
@@ -3920,8 +4181,11 @@ private class UTIL_String_TEST
 
 	/**
 	 * @description A 12-digit number that passes the Luhn check is not accepted as a card number: it is shorter than 13
-	 * digits, the shortest length a card number may have. The same digits with a leading zero, which keeps the Luhn check
-	 * passing, are accepted at 13 digits, so length is the only reason the shorter one is turned away.
+	 * digits, the shortest length a card number may have. The 13-digit Visa test number is accepted, because 13 digits is
+	 * long enough.
+	 *
+	 * The same 12 digits with a zero in front still pass the Luhn check, but they are not accepted either: no card brand
+	 * in the published lists of card number ranges issues a 13-digit number that starts with 0.
 	 *
 	 * @see UTIL_String.isValidCardNumber
 	 */
@@ -3930,8 +4194,102 @@ private class UTIL_String_TEST
 	{
 		String tooShort = generateLuhnValidDigits(SHORTEST_CARD_DIGITS - 1);
 
-		Assert.isTrue(UTIL_String.isValidCardNumber(LEADING_ZERO + tooShort), 'Expected the 13-digit Luhn-valid number to be accepted, got rejected');
+		Assert.isTrue(UTIL_String.isValidCardNumber(VALID_VISA_13), 'Expected the 13-digit Visa test number to be accepted, got rejected');
+		Assert.isFalse(UTIL_String.isValidCardNumber(LEADING_ZERO + tooShort), 'Expected a 13-digit number that starts with 0 to be rejected, got accepted');
 		Assert.isFalse(UTIL_String.isValidCardNumber(tooShort), 'Expected the 12-digit Luhn-valid number to be rejected for its length, got accepted');
+	}
+
+	/**
+	 * @description A 13-digit number that starts with 0, 1, 2 or 3 is not a card number, even when it passes the Luhn
+	 * check.
+	 *
+	 * Each number here is built as the first digit, eleven zeros and a check digit. In a 13-digit number the Luhn
+	 * check doubles the digits in places 2, 4, and so on up to 12, counted from the left, and here they are all zero. So
+	 * the sum is the first digit plus the check digit, and the check digit is 10 minus the first digit (0 when the first
+	 * digit is 0). Every number here passes the Luhn check.
+	 *
+	 * @see UTIL_String.isValidCardNumber
+	 */
+	@IsTest
+	private static void shouldRejectAThirteenDigitNumberThatStartsWithZeroToThree()
+	{
+		Assert.isFalse(UTIL_String.isValidCardNumber(THIRTEEN_DIGITS_STARTING_WITH_ZERO), 'Expected ' + THIRTEEN_DIGITS_STARTING_WITH_ZERO + ' to be rejected, got accepted');
+		Assert.isFalse(UTIL_String.isValidCardNumber(THIRTEEN_DIGITS_STARTING_WITH_ONE), 'Expected ' + THIRTEEN_DIGITS_STARTING_WITH_ONE + ' to be rejected, got accepted');
+		Assert.isFalse(UTIL_String.isValidCardNumber(THIRTEEN_DIGITS_STARTING_WITH_TWO), 'Expected ' + THIRTEEN_DIGITS_STARTING_WITH_TWO + ' to be rejected, got accepted');
+		Assert.isFalse(UTIL_String.isValidCardNumber(THIRTEEN_DIGITS_STARTING_WITH_THREE), 'Expected ' + THIRTEEN_DIGITS_STARTING_WITH_THREE + ' to be rejected, got accepted');
+	}
+
+	/**
+	 * @description A 13-digit number that starts with 4 to 9 and passes the Luhn check is a card number. The numbers
+	 * are built the same way as for the first digits 0 to 3, and the 13-digit Visa test number is added.
+	 *
+	 * @see UTIL_String.isValidCardNumber
+	 */
+	@IsTest
+	private static void shouldAcceptAThirteenDigitNumberThatStartsWithFourToNine()
+	{
+		Assert.isTrue(UTIL_String.isValidCardNumber(THIRTEEN_DIGITS_STARTING_WITH_FOUR), 'Expected ' + THIRTEEN_DIGITS_STARTING_WITH_FOUR + ' to be accepted, got rejected');
+		Assert.isTrue(UTIL_String.isValidCardNumber(THIRTEEN_DIGITS_STARTING_WITH_FIVE), 'Expected ' + THIRTEEN_DIGITS_STARTING_WITH_FIVE + ' to be accepted, got rejected');
+		Assert.isTrue(UTIL_String.isValidCardNumber(THIRTEEN_DIGITS_STARTING_WITH_SIX), 'Expected ' + THIRTEEN_DIGITS_STARTING_WITH_SIX + ' to be accepted, got rejected');
+		Assert.isTrue(UTIL_String.isValidCardNumber(THIRTEEN_DIGITS_STARTING_WITH_SEVEN), 'Expected ' + THIRTEEN_DIGITS_STARTING_WITH_SEVEN + ' to be accepted, got rejected');
+		Assert.isTrue(UTIL_String.isValidCardNumber(THIRTEEN_DIGITS_STARTING_WITH_EIGHT), 'Expected ' + THIRTEEN_DIGITS_STARTING_WITH_EIGHT + ' to be accepted, got rejected');
+		Assert.isTrue(UTIL_String.isValidCardNumber(THIRTEEN_DIGITS_STARTING_WITH_NINE), 'Expected ' + THIRTEEN_DIGITS_STARTING_WITH_NINE + ' to be accepted, got rejected');
+		Assert.isTrue(UTIL_String.isValidCardNumber(VALID_VISA_13), 'Expected ' + VALID_VISA_13 + ' to be accepted, got rejected');
+	}
+
+	/**
+	 * @description A time in milliseconds has 13 digits and starts with 1 today, so it is not a card number. This holds for
+	 * the time that passes the Luhn check as well as for the one that fails it.
+	 *
+	 * @see UTIL_String.isValidCardNumber
+	 */
+	@IsTest
+	private static void shouldRejectAMillisecondTimestampEvenWhenItPassesTheLuhnCheck()
+	{
+		Assert.isFalse(UTIL_String.isValidCardNumber(MILLISECOND_TIMESTAMP_PASSING_LUHN), 'Expected ' + MILLISECOND_TIMESTAMP_PASSING_LUHN + ' to be rejected, got accepted');
+		Assert.isFalse(UTIL_String.isValidCardNumber(MILLISECOND_TIMESTAMP_FAILING_LUHN), 'Expected ' + MILLISECOND_TIMESTAMP_FAILING_LUHN + ' to be rejected, got accepted');
+	}
+
+	/**
+	 * @description A number of 14 to 19 digits is judged by the Luhn check alone, whatever its first digit. Each accepted
+	 * number here starts with 0, 1, 2 or 3 and passes the Luhn check. The 16-digit transaction id and the 19-digit time in
+	 * nanoseconds fail the Luhn check and are rejected.
+	 *
+	 * @see UTIL_String.isValidCardNumber
+	 */
+	@IsTest
+	private static void shouldJudgeFourteenToNineteenDigitsByTheLuhnCheckAlone()
+	{
+		Assert.isTrue(UTIL_String.isValidCardNumber(VALID_DINERS_CLUB_14), 'Expected ' + VALID_DINERS_CLUB_14 + ' to be accepted, got rejected');
+		Assert.isTrue(UTIL_String.isValidCardNumber(MILLISECOND_TIMESTAMP_WITH_ONE_DIGIT_ADDED),
+				'Expected ' + MILLISECOND_TIMESTAMP_WITH_ONE_DIGIT_ADDED + ' to be accepted, got rejected');
+		Assert.isTrue(UTIL_String.isValidCardNumber(VALID_AMEX_15), 'Expected ' + VALID_AMEX_15 + ' to be accepted, got rejected');
+		Assert.isTrue(UTIL_String.isValidCardNumber(VALID_TWO_SERIES_MASTERCARD_16), 'Expected ' + VALID_TWO_SERIES_MASTERCARD_16 + ' to be accepted, got rejected');
+		Assert.isTrue(UTIL_String.isValidCardNumber(SEVENTEEN_DIGITS_STARTING_WITH_ONE), 'Expected ' + SEVENTEEN_DIGITS_STARTING_WITH_ONE + ' to be accepted, got rejected');
+		Assert.isTrue(UTIL_String.isValidCardNumber(EIGHTEEN_DIGITS_STARTING_WITH_ONE), 'Expected ' + EIGHTEEN_DIGITS_STARTING_WITH_ONE + ' to be accepted, got rejected');
+		Assert.isTrue(UTIL_String.isValidCardNumber(NINETEEN_DIGITS_STARTING_WITH_ONE), 'Expected ' + NINETEEN_DIGITS_STARTING_WITH_ONE + ' to be accepted, got rejected');
+		Assert.isTrue(UTIL_String.isValidCardNumber(SEVENTEEN_DIGITS_STARTING_WITH_ZERO), 'Expected ' + SEVENTEEN_DIGITS_STARTING_WITH_ZERO + ' to be accepted, got rejected');
+		Assert.isFalse(UTIL_String.isValidCardNumber(INVALID_TRANSACTION_ID_16), 'Expected ' + INVALID_TRANSACTION_ID_16 + ' to be rejected, got accepted');
+		Assert.isFalse(UTIL_String.isValidCardNumber(TIMESTAMP_NANO_19), 'Expected ' + TIMESTAMP_NANO_19 + ' to be rejected, got accepted');
+	}
+
+	/**
+	 * @description The first digit is read after every space and hyphen is removed. So a time in milliseconds written with
+	 * spaces, with hyphens or with a space in front is rejected, and the 13-digit Visa test number written the same
+	 * ways is accepted. The Visa number with a wrong last digit fails the Luhn check and is rejected.
+	 *
+	 * @see UTIL_String.isValidCardNumber
+	 */
+	@IsTest
+	private static void shouldReadTheFirstDigitAfterSpacesAndHyphens()
+	{
+		Assert.isFalse(UTIL_String.isValidCardNumber(MILLISECOND_TIMESTAMP_WITH_SPACES), 'Expected "' + MILLISECOND_TIMESTAMP_WITH_SPACES + '" to be rejected, got accepted');
+		Assert.isFalse(UTIL_String.isValidCardNumber(MILLISECOND_TIMESTAMP_WITH_HYPHENS), 'Expected "' + MILLISECOND_TIMESTAMP_WITH_HYPHENS + '" to be rejected, got accepted');
+		Assert.isFalse(UTIL_String.isValidCardNumber(MILLISECOND_TIMESTAMP_AFTER_A_SPACE), 'Expected "' + MILLISECOND_TIMESTAMP_AFTER_A_SPACE + '" to be rejected, got accepted');
+		Assert.isFalse(UTIL_String.isValidCardNumber(INVALID_LUHN_13), 'Expected "' + INVALID_LUHN_13 + '" to be rejected, got accepted');
+		Assert.isTrue(UTIL_String.isValidCardNumber(VISA_13_WITH_SPACES), 'Expected "' + VISA_13_WITH_SPACES + '" to be accepted, got rejected');
+		Assert.isTrue(UTIL_String.isValidCardNumber(VISA_13_AFTER_A_HYPHEN), 'Expected "' + VISA_13_AFTER_A_HYPHEN + '" to be accepted, got rejected');
+		Assert.isTrue(UTIL_String.isValidCardNumber(VISA_13_WITH_SPACES_AND_HYPHENS), 'Expected "' + VISA_13_WITH_SPACES_AND_HYPHENS + '" to be accepted, got rejected');
 	}
 
 	/**
@@ -4367,6 +4725,64 @@ private class UTIL_String_TEST
 	}
 
 	/**
+	 * @description In one value, a time in milliseconds stays, the 13-digit Visa test number is hidden, and a 14-digit
+	 * number that passes the Luhn check is hidden too. Only 13-digit numbers that start with 0, 1, 2 or 3 are
+	 * left alone.
+	 *
+	 * @see UTIL_String.maskWithLuhnValidatedRegex
+	 */
+	@IsTest
+	private static void shouldLeaveAMillisecondTimestampAndHideAThirteenDigitCardInOneValue()
+	{
+		final String input = '{"stamp":"' + MILLISECOND_TIMESTAMP_PASSING_LUHN + '","card":"' + VALID_VISA_13 + '","trace":"' + MILLISECOND_TIMESTAMP_WITH_ONE_DIGIT_ADDED + '"}';
+		final String expected = '{"stamp":"' + MILLISECOND_TIMESTAMP_PASSING_LUHN + '","card":"' + CARD_REPLACEMENT + '","trace":"' + CARD_REPLACEMENT + '"}';
+
+		Assert.areEqual(expected, UTIL_String.maskWithLuhnValidatedRegex(input, PAYMENT_CARD_PATTERN, CARD_REPLACEMENT, false),
+				'Expected the time in milliseconds to stay and the two numbers that can be cards to be hidden');
+	}
+
+	/**
+	 * @description Past the checking limit, a time in milliseconds is hidden like any other number, because numbers past
+	 * the limit are hidden without any check. The first `UTIL_String.LUHN_CANDIDATE_BUDGET` copies are checked and stay,
+	 * and the copy after them is hidden.
+	 *
+	 * @see UTIL_String.maskWithLuhnValidatedRegex
+	 */
+	@IsTest
+	private static void shouldHideAMillisecondTimestampPastTheCheckingLimit()
+	{
+		List<String> numbers = new List<String>();
+		List<String> expected = new List<String>();
+
+		for(Integer index = 0; index <= UTIL_String.LUHN_CANDIDATE_BUDGET; index++)
+		{
+			numbers.add(MILLISECOND_TIMESTAMP_PASSING_LUHN);
+			expected.add(index < UTIL_String.LUHN_CANDIDATE_BUDGET ? MILLISECOND_TIMESTAMP_PASSING_LUHN : CARD_REPLACEMENT);
+		}
+
+		String output = UTIL_String.maskWithLuhnValidatedRegex(String.join(numbers, UTIL_String.SEMI_COLON), PAYMENT_CARD_PATTERN, CARD_REPLACEMENT, false);
+
+		Assert.areEqual(String.join(expected, UTIL_String.SEMI_COLON), output, 'Expected the checked copies to stay and the copy past the limit to be hidden');
+	}
+
+	/**
+	 * @description The card pattern reads digits on both sides of a single space as one number. So two digits, a space and
+	 * a time in milliseconds are read as one number of 15 digits. Those 15 digits pass the Luhn check, so the whole text is
+	 * hidden.
+	 *
+	 * This is a known limit, and the masking guide says so: only a 13-digit number standing on its own is left alone.
+	 *
+	 * @see UTIL_String.maskWithLuhnValidatedRegex
+	 */
+	@IsTest
+	private static void shouldHideAMillisecondTimestampThatASpaceJoinsToOtherDigits()
+	{
+		Assert.areEqual(CARD_REPLACEMENT,
+				UTIL_String.maskWithLuhnValidatedRegex(MILLISECOND_TIMESTAMP_AFTER_TWO_DIGITS_AND_A_SPACE, PAYMENT_CARD_PATTERN, CARD_REPLACEMENT, false),
+				'Expected the 15 digits joined by a space to be hidden as one number');
+	}
+
+	/**
 	 * @description Builds a random run of digits of the given length that passes the Luhn check: random digits followed by
 	 * the check digit that makes the Luhn sum a multiple of ten. Prefixing the result with zeros keeps it Luhn-valid.
 	 *
@@ -4426,7 +4842,7 @@ private class UTIL_String_TEST
 
 	/**
 	 * @description Masks a value with `maskWithRegex` and the pattern, replacement and case setting of a shipped Regex
-	 * rule.
+	 * rule. The values come from a copy of the shipped rule built in the test, not from the org's record.
 	 *
 	 * @param ruleName The DeveloperName of the shipped rule
 	 * @param value The value to mask
@@ -4435,13 +4851,14 @@ private class UTIL_String_TEST
 	 */
 	private static String maskWithShippedRule(String ruleName, String value)
 	{
-		MaskingRule__mdt rule = MaskingRule__mdt.getInstance(ruleName);
+		MaskingRule__mdt rule = MaskingRules_TEST.buildShippedRuleCopy(ruleName);
 		return UTIL_String.maskWithRegex(value, rule.Pattern__c, rule.Replacement__c ?? UTIL_String.EMPTY, rule.CaseSensitive__c == true);
 	}
 
 	/**
 	 * @description Masks a value with one `replaceAll` over the whole value, with the pattern, replacement and case
-	 * setting of a shipped Regex rule. The tests compare `maskWithRegex` with this result.
+	 * setting of a shipped Regex rule, taken from a copy of the rule built in the test. The tests compare `maskWithRegex`
+	 * with this result.
 	 *
 	 * @param ruleName The DeveloperName of the shipped rule
 	 * @param value The value to mask
@@ -4450,7 +4867,7 @@ private class UTIL_String_TEST
 	 */
 	private static String replaceAllWithShippedRule(String ruleName, String value)
 	{
-		MaskingRule__mdt rule = MaskingRule__mdt.getInstance(ruleName);
+		MaskingRule__mdt rule = MaskingRules_TEST.buildShippedRuleCopy(ruleName);
 		String caseFlag = rule.CaseSensitive__c == true ? UTIL_String.EMPTY : '(?i)';
 		return Pattern.compile(caseFlag + rule.Pattern__c).matcher(value).replaceAll(rule.Replacement__c ?? UTIL_String.EMPTY);
 	}

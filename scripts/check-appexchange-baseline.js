@@ -45,6 +45,7 @@ const SECURITY_SECTIONS = {
 	AvoidUnauthorizedApiSessionIdInVisualforce: 'A Visualforce page reads the session ID',
 	AvoidLmcIsExposedTrue: 'Two message channels are exposed',
 	ProtectSensitiveData: 'Field names that look like secrets',
+	AvoidHardcodedCredentialsInFieldDecls: 'Constant names that look like secrets',
 	AvoidLwcBubblesComposedTrue: 'Test files for the streaming monitor'
 };
 

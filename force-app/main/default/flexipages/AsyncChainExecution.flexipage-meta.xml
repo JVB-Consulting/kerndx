@@ -129,6 +129,16 @@
                 <identifier>RecordAllowRestart_cField</identifier>
             </fieldInstance>
         </itemInstances>
+        <itemInstances>
+            <fieldInstance>
+                <fieldInstanceProperties>
+                    <name>uiBehavior</name>
+                    <value>readonly</value>
+                </fieldInstanceProperties>
+                <fieldItem>Record.ReusableDataProtection__c</fieldItem>
+                <identifier>RecordReusableDataProtection_cField</identifier>
+            </fieldInstance>
+        </itemInstances>
         <name>Facet-578b926f-c812-4933-94b3-ce0d79491d55</name>
         <type>Facet</type>
     </flexiPageRegions>

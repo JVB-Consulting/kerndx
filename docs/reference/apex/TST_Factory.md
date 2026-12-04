@@ -20,7 +20,7 @@ category: apex
 global without sharing class TST_Factory
 ```
 
-Factory class that builds test data for your unit tests. It has helpers for: users (new or inserted, with or without a permission set), permission set assignments, feature flag records, API call records (inbound and outbound), API setting records (inbound and outbound), and content versions (files).
+Factory class that builds test data for your unit tests. It has helpers for: users (new or inserted, with or without a permission set), permission set assignments, feature flag records, API call records (inbound and outbound), API setting records (inbound and outbound), and content versions (files). Outside a test, for example in anonymous Apex, a save made through this class is recorded in the bypass audit (the log of times code turned a safety check off): one system-mode entry for each object saved. Inside a test no entry is written.
 
 **Example**
 
@@ -73,6 +73,8 @@ Creates PermissionSetAssignment records for a list of users and a permission set
 are saved in one statement, inside the factory's own guard while a test runs, so ordinary records a test saves before
 or after this call in the same transaction do not collide with them.
 
+Outside a test the save is recorded in the bypass audit; see the class description.
+
 **Parameters**
 
 | Parameter | Type | Description |
@@ -99,6 +101,8 @@ global static void createPermissionSetAssignments(List<User> users, String permi
 Creates PermissionSetAssignment records for a list of users and a permission set. The assignments
 are saved in one statement, inside the factory's own guard while a test runs, so ordinary records a test saves before
 or after this call in the same transaction do not collide with them.
+
+Outside a test the save is recorded in the bypass audit; see the class description.
 
 **Parameters**
 
@@ -132,6 +136,8 @@ global static User insertUser(String profileName)
 
 Creates and saves a single User record with the specified profile, inside the factory's own guard,
 ready for System.runAs.
+
+Outside a test the save is recorded in the bypass audit; see the class description.
 
 **Parameters**
 
@@ -167,6 +173,8 @@ global static User insertUser(String profileName, String companyName)
 
 Creates and saves a User record with a custom company name, inside the factory's own guard. The
 company name can be used as a unique identifier to later retrieve this specific user.
+
+Outside a test the save is recorded in the bypass audit; see the class description.
 
 **Parameters**
 
@@ -213,6 +221,8 @@ newUser or newUsers, set any field your org's User rules need (a role, a require
 here. Each user needs a free licence seat for its profile's licence; the platform's own error is thrown when there
 is none.
 
+Outside a test the save is recorded in the bypass audit; see the class description.
+
 **Parameters**
 
 | Parameter | Type | Description |
@@ -244,6 +254,8 @@ global static List<User> insertUsers(String profileName, Integer numberOfUsers)
 ```
 
 Creates and saves a list of User records with the specified profile, inside the factory's own guard.
+
+Outside a test the save is recorded in the bypass audit; see the class description.
 
 **Parameters**
 
@@ -779,6 +791,8 @@ System.runAs. Because runAs re-evaluates permissions for the inner scope, the te
 receives a fresh permission cache, bypassing the stale-cache issue that affects mutation
 of the currently-running user's permission set mid-transaction (the failure mode that made
 assignAdministratorPermissionSet() unreliable in the 2GP synthetic validation org).
+
+Outside a test each of the two saves is recorded in the bypass audit; see the class description.
 
 **Parameters**
 

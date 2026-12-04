@@ -5,7 +5,7 @@ pageClass: reference
 description: "Selector for the ApiIssue__c SObject. Provides query methods for retrieving and filtering failed API calls, including deduplication via request parameter hash and status-based filtering."
 author: "Jason Van Beukering"
 group: "Web Services"
-date: "February 2026, November 2026"
+date: "February 2026, December 2026"
 since: "1.0"
 category: apex
 ---

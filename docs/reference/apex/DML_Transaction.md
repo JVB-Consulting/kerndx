@@ -578,6 +578,8 @@ handler's commit tries again once), it runs with false after the attempt that wa
 attempt. So write what you do here so that it is safe to run more than once, and do work that must happen once only
 when the value is true.
 
+You cannot change the access level here; see setAccessLevel.
+
 **Parameters**
 
 | Parameter | Type | Description |
@@ -609,6 +611,8 @@ global virtual void onCommitWorkFinishing()
 
 Hook called after DML operations but before finalization.
 
+You cannot change the access level here; see setAccessLevel.
+
 **Example**
 
 ```apex
@@ -636,6 +640,8 @@ commit is set to try again after a row lock (DML_Builder.withRetryOnLock does th
 tries again once), it runs again for the new attempt. So write what you do here so that it is safe to run more than
 once.
 
+You cannot change the access level here; see setAccessLevel.
+
 **Example**
 
 ```apex
@@ -657,6 +663,8 @@ global virtual void onDMLFinished()
 ```
 
 Hook called after DML operations complete.
+
+You cannot change the access level here; see setAccessLevel.
 
 **Example**
 
@@ -680,6 +688,8 @@ global virtual void onDMLStarting()
 
 Hook called before DML operations start. A read made here is cached like any other read and is from
 before this commit's write.
+
+You cannot change the access level here; see setAccessLevel.
 
 **Example**
 
@@ -712,11 +722,32 @@ followed by the object's API name, such as `system-mode:Account`. It also names 
 (`insert`, `update` and so on), the number of rows and the class and method that called `commitWork`. If you set
 another level before the commit, or the commit saves nothing, no entry is written.
 
+Set the level before you call `commitWork`. When you set a level before `commitWork`, the save runs in that level
+from start to end. While `commitWork` runs, this method throws `UTIL_Exceptions.IllegalStateException` and the
+level stays as it was.
+
+This covers a call from any of the five hooks (`onCommitWorkStarting`, `onDMLStarting`, `onDMLFinished`,
+`onCommitWorkFinishing` and `onCommitWorkFinished`) and from any method a hook calls. A new transaction that a
+hook creates may still set its own level.
+
+Unless a hook catches it, the exception reaches the code that called `commitWork`, also on a save that allows
+partial success. An all-or-nothing save is rolled back first. Records that were already saved stay saved when the
+exception comes from `onCommitWorkFinished`, and on a save that allows partial success.
+
+Once `commitWork` has returned, whether it saved or failed, you can set the level again, for example in your own
+`catch` around `commitWork`.
+
 **Parameters**
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `accessLevel` | [AccessLevel](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexcode/apex_bulk_sharing_creating_with_apex.htm) | The AccessLevel to apply; null to use the default that the flag sets. |
+
+**Throws**
+
+| Exception | Description |
+|-----------|-------------|
+| [UTIL_Exceptions.IllegalStateException](UTIL_Exceptions.IllegalStateException.md) | When it is called while commitWork runs on this transaction. |
 
 **Example**
 

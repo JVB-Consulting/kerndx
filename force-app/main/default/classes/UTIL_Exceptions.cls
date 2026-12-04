@@ -255,6 +255,73 @@ global inherited sharing class UTIL_Exceptions
 	}
 
 	/**
+	 * @description Thrown when the framework is asked to use a stored value that a masking rule hid, and the real value
+	 * cannot be used: either it was not kept (reason MASKED), or it was kept encrypted and can no longer be used (reason
+	 * NO_LONGER_USABLE). The framework must not send, replay, answer with or run from the text that replaced it.
+	 *
+	 * The framework also throws it when it cannot read that field, because it then cannot tell whether a value was hidden.
+	 *
+	 * Each part of the framework that reads such a value catches this exception by its type and turns it into its own
+	 * outcome, such as a call that is not sent. Its message is the Custom Label that says why: HiddenValue_Reason for
+	 * MASKED, HiddenValue_NoLongerUsableReason for NO_LONGER_USABLE.
+	 *
+	 * @see UTIL_FrameworkMasker.readWorkingFieldValue
+	 *
+	 * @group Data Masking
+	 */
+	public inherited sharing class HiddenValueException extends Exception
+	{
+		/**
+		 * @description The reason given when the exception was built. It is empty when only a message was given, and `reason` then answers `MASKED`.
+		 */
+		private final HiddenValueReason givenReason;
+
+		/**
+		 * @description Why the stored value was refused.
+		 */
+		public HiddenValueReason reason
+		{
+			get
+			{
+				return givenReason ?? HiddenValueReason.MASKED;
+			}
+		}
+
+		/**
+		 * @description Creates the exception with a message and the reason the stored value was refused.
+		 *
+		 * @param message The text that says why the value was refused.
+		 * @param reason Why the value was refused.
+		 */
+		public HiddenValueException(String message, HiddenValueReason reason)
+		{
+			this(message);
+			givenReason = reason;
+		}
+	}
+
+	/**
+	 * @description The reasons a stored value can be refused when a masking rule hid it.
+	 *
+	 * @see UTIL_Exceptions.HiddenValueException
+	 *
+	 * @group Data Masking
+	 */
+	public enum HiddenValueReason
+	{
+		/**
+		 * @description The real value is not stored, because it was hidden and not kept, or the framework could not tell whether it was hidden.
+		 */
+		MASKED,
+
+		/**
+		 * @description The real value was kept encrypted, but it can no longer be used: the time it was kept for is over, the work is finished, it
+		 * does not belong to this record, the encryption key is missing, or masking is switched off.
+		 */
+		NO_LONGER_USABLE
+	}
+
+	/**
 	 * @description Discriminates governor blowouts (which must propagate verbatim to abort the
 	 * surrounding transaction) from runtime errors (which route through caller-defined failure
 	 * policies). Returns `true` when the caught exception is a `System.LimitException` so the

@@ -82,6 +82,8 @@ global static void bypass(SObjectType sObjectType)
 Bypasses trigger actions for the specified SObject type.
 Type-safe overload that accepts an SObjectType token instead of a string name.
 
+A bypass does not turn off data masking; see `bypass(String sObjectName)`.
+
 **Parameters**
 
 | Parameter | Type | Description |
@@ -105,6 +107,20 @@ global static void bypass(String sObjectName)
 
 Bypasses trigger actions for the specified SObject type.
 
+A bypass does not turn off data masking. Before insert and before update, the records are still masked when
+masking is set up for the object. A masking rule whose `FailureAction__c` is `BlockDml` still refuses the save
+when the rule fails, even though the trigger is bypassed.
+
+A bypass lasts only until the end of the transaction. Masking has switches of its own, and each stays as set
+until someone changes it back:
+
+- the `MaskingFramework_Enabled` feature flag, switched off. A feature flag can be off for some users only, and
+masking is then off for those users only;
+
+- `ApplyMasking__c` unchecked on the object's `TriggerSetting__mdt` records;
+
+- `BypassExecution__c` checked on those records, which also skips their trigger actions.
+
 **Parameters**
 
 | Parameter | Type | Description |
@@ -127,6 +143,8 @@ global static void bypass(String name, TRG_Base.BypassType type)
 ```
 
 Bypasses a trigger by name, dispatching to the correct bypass set based on the bypass type.
+
+An object bypass (OBJECT_NAME) does not turn off data masking; see `bypass(String sObjectName)`.
 
 **Parameters**
 

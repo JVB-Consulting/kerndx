@@ -148,9 +148,10 @@ global inherited sharing class UTIL_String
 
 	/**
 	 * @description How many numbers `maskWithLuhnValidatedRegex` checks with the Luhn check in one value. The pattern finds
-	 * the numbers one by one. The first 50 numbers are checked, and only the ones that pass are hidden. Every number the
-	 * pattern finds after the first 50 is hidden without the check. A text with that many card-shaped numbers is not an
-	 * ordinary message, and checking thousands of them one by one would use too much processing time.
+	 * the numbers one by one. The first 50 numbers are checked, and only the ones that pass the checks of
+	 * `isValidCardNumber` are hidden. Every number the pattern finds after the first 50 is hidden without the check. A text
+	 * with that many card-shaped numbers is not an ordinary message, and checking thousands of them one by one would use
+	 * too much processing time.
 	 */
 	public static final Integer LUHN_CANDIDATE_BUDGET = 50;
 
@@ -300,6 +301,13 @@ global inherited sharing class UTIL_String
 	 * value. The callers catch the error and read the value with the text search, so no user sees it.
 	 */
 	private static final String TEXT_AFTER_JSON_VALUE_MESSAGE = 'More text follows the first JSON value';
+
+	/**
+	 * @description The message of the error `copyJsonToken` throws when a JSON number is outside the range of an Apex
+	 * Decimal, such as `1e9999999999`. The callers catch the error and read the value with the text search, so no user
+	 * sees it.
+	 */
+	private static final String NUMBER_OUTSIDE_DECIMAL_RANGE_MESSAGE = 'A JSON number is outside the range of an Apex Decimal';
 
 	/**
 	 * @description The most opening brackets (`{` and `[` added together) a JSON value can hold and still be read as a
@@ -1508,6 +1516,16 @@ global inherited sharing class UTIL_String
 	 * digits, several in a row, and any before the first digit or after the last one. Any other character, a null value,
 	 * an empty text and a text of spaces only all return false. The method never throws.
 	 *
+	 * A number of exactly 13 digits that starts with 0, 1, 2 or 3 is not a card number, even when it passes the Luhn
+	 * check. No card brand in the published lists of card number ranges issues a 13-digit number that starts with those
+	 * digits.
+	 *
+	 * This keeps a time in milliseconds (a count of milliseconds since 1 January 1970) from being read as a card:
+	 * it has 13 digits, and it starts with 1, 2 or 3 until October 2096.
+	 *
+	 * The first digit is read after the spaces and hyphens are removed. Numbers of 14 to 19 digits are judged by the Luhn
+	 * check alone.
+	 *
 	 * This method is hot: `maskWithLuhnValidatedRegex` calls it once for every digit group the pattern finds, and a long
 	 * field can hold thousands of groups. So it uses no pattern matching, no substrings and no text-to-number conversion.
 	 * It removes the spaces and hyphens with two plain text replacements, checks that only the digits 0 to 9 remain, and
@@ -1518,12 +1536,14 @@ global inherited sharing class UTIL_String
 	 *
 	 * @param candidate The text to check
 	 *
-	 * @return True when `candidate` holds 13 to 19 digits, ignoring spaces and hyphens, and the Luhn sum divided by 10 leaves no remainder
+	 * @return True when all of these hold: `candidate` has 13 to 19 digits once spaces and hyphens are ignored; when it has
+	 * exactly 13 digits, the first digit is 4 to 9; the Luhn sum divided by 10 leaves no remainder.
 	 *
 	 * @example
 	 * ```apex
 	 * UTIL_String.isValidCardNumber('4111 1111 1111 1111'); // true: a valid Visa test number
 	 * UTIL_String.isValidCardNumber('1234567890123456');    // false: a 16-digit transaction ID
+	 * UTIL_String.isValidCardNumber('1795087137000');       // false: a time in milliseconds, though it passes the Luhn check
 	 * ```
 	 */
 	public static Boolean isValidCardNumber(String candidate)
@@ -1536,6 +1556,8 @@ global inherited sharing class UTIL_String
 		final Integer minimumCardDigits = 13;
 		final Integer maximumCardDigits = 19;
 		final Integer zeroCharacterCode = 48;
+		final Integer thirteenDigitCount = 13; // the only length where the first digit is checked
+		final Integer lowestThirteenDigitCardFirstDigit = 4;
 
 		String digits = candidate.remove(' ').remove('-');
 		Integer digitCount = digits.length();
@@ -1546,6 +1568,12 @@ global inherited sharing class UTIL_String
 		}
 
 		List<Integer> characterCodes = digits.getChars();
+
+		if(digitCount == thirteenDigitCount && characterCodes[0] - zeroCharacterCode < lowestThirteenDigitCardFirstDigit)
+		{
+			return false;
+		}
+
 		Integer sum = 0;
 
 		for(Integer index = digitCount - 1; index >= 0; index -= 2)
@@ -2169,13 +2197,20 @@ global inherited sharing class UTIL_String
 
 	/**
 	 * @description Like `maskWithRegex`, but a number the pattern finds is replaced only when it looks like a real card
-	 * number. It is meant for card patterns, which would otherwise also hide transaction ids, timestamps and order numbers
-	 * of 13 to 19 digits.
+	 * number. It is meant for card patterns, which find every run of 13 to 19 digits.
+	 *
+	 * The check in `isValidCardNumber` leaves alone a 13-digit number that starts with 0, 1, 2 or 3, such as a time in
+	 * milliseconds, and most numbers of 14 to 19 digits that are not cards, such as transaction ids and order numbers.
+	 * About one in ten of those longer numbers still passes the Luhn check and is replaced.
+	 *
+	 * A 13-digit number that starts with 4 to 9 and is not a card (an order number, an id) is replaced about one time in
+	 * ten as well, as longer numbers are.
 	 *
 	 * How it works:
 	 * 1. The pattern finds the numbers one by one, from the start of the value to its end.
-	 * 2. Each of the first `LUHN_CANDIDATE_BUDGET` numbers is checked with `isValidCardNumber`, which applies the Luhn check
-	 *    (the checksum built into card numbers). A number that passes is replaced. A number that fails stays.
+	 * 2. Each of the first `LUHN_CANDIDATE_BUDGET` numbers is checked with `isValidCardNumber`. It applies the Luhn check
+	 *    (the checksum built into card numbers), and it never accepts a 13-digit number that starts with 0, 1, 2 or 3 as a
+	 *    card. A number that passes is replaced. A number that fails stays.
 	 * 3. Every number after the first `LUHN_CANDIDATE_BUDGET` is replaced without the check. A text with that many
 	 *    card-shaped numbers is not an ordinary message, and checking each one would use too much processing time.
 	 * 4. The value is built again once. The text between the replaced numbers is copied, and the replacement is written
@@ -2345,7 +2380,7 @@ global inherited sharing class UTIL_String
 
 		/**
 		 * @description Counts one number the pattern found and keeps it for replacement when it is past the checking limit
-		 * or passes the Luhn check. The text of the number is read only when it is checked.
+		 * or passes the checks of `isValidCardNumber`. The text of the number is read only when it is checked.
 		 *
 		 * @param matcher The matcher positioned on the number
 		 * @param numberStart Where the number starts in the value
@@ -2515,7 +2550,8 @@ global inherited sharing class UTIL_String
 	 *   stops 50 levels deep.
 	 * - A value with more opening brackets is read one token at a time (see `maskJsonKeysStreaming`), at any
 	 *   depth.
-	 * - A value that the JSON reader refuses goes to the text search.
+	 * - A value that the JSON reader refuses goes to the text search. So does a value read one token at a time that
+	 *   holds a number the reader cannot copy, because it is outside the range of a Decimal (see `copyJsonToken`).
 	 * - A value read as a whole tree that holds more text after its first JSON value, such as two objects one after
 	 *   the other, goes to the text search too (see `deserializeWholeJsonValue`).
 	 * When no key matched, the method returns the input string itself, byte for byte. The text search replaces every
@@ -2629,7 +2665,7 @@ global inherited sharing class UTIL_String
 	 * @description Checks whether a JSON value holds more opening brackets (`{` and `[` added together) than
 	 * `JSON_STRUCTURE_LINE`. Such a value is read one token at a time by `maskJsonKeysStreaming` instead of as a
 	 * whole tree. Brackets inside strings are counted too: that can only send a value to the token reader, which reads
-	 * every valid JSON value correctly.
+	 * every valid JSON value, and hands one that holds a number it cannot copy to the text search.
 	 *
 	 * @param input The JSON value to check
 	 *
@@ -2742,8 +2778,10 @@ global inherited sharing class UTIL_String
 	 *
 	 * @return A `JsonKeyMaskResult` with `maskedText`, `mutated` and `replacementCount` set; `tree` stays null
 	 *
-	 * @throws System.JSONException When the text is not valid JSON. Nothing is returned then, so the caller decides what
-	 * to do with the value.
+	 * @throws System.JSONException When the text is not valid JSON. Also when the reader must copy a number outside the
+	 * range of a Decimal (see `copyJsonToken`). The value of a matching key is never copied: the reader skips it. So a
+	 * number under a matching key, or anywhere inside an object or list under a matching key, does not throw. Nothing is
+	 * returned when it throws, so the caller decides what to do with the value.
 	 */
 	@SuppressWarnings('PMD.AvoidBooleanMethodParameters,PMD.ExcessiveParameterList')
 	public static JsonKeyMaskResult maskJsonKeysStreaming(String input, String keyRegex, String replacement, Boolean caseSensitive)
@@ -2782,13 +2820,24 @@ global inherited sharing class UTIL_String
 
 	/**
 	 * @description Copies the token the reader is on to the writer. The reader gives no other kinds of token for JSON
-	 * text than the ones copied here. A number is written again through a Decimal. A number too large for a Decimal, such
-	 * as `1e9999999999`, makes the copy throw a TypeException, which is not a JSON error, so the masking records the rule
-	 * as failed on that value.
+	 * text than the ones copied here.
+	 *
+	 * A number is written again through a Decimal. A valid JSON number outside the range of a Decimal, such as
+	 * `1e9999999999` or `-1e-9999999999`, cannot be written that way. The copy then throws the same error as for text that
+	 * is not valid JSON.
+	 *
+	 * The only caller is `maskJsonKeysStreaming`, which lets the error go on to its own callers: `maskJsonKeys` and
+	 * `UTIL_FrameworkMasker.applyJsonKeyRulesAsStream`. Both send the text to the text search.
+	 *
+	 * The text search replaces each plain value under a matching key and keeps the number as it was written. When a
+	 * matching key holds an object or a list, the text search cannot hide it safely, so it returns the failure marker
+	 * (`UTIL_FrameworkMasker.FAILURE_MARKER`) in place of the whole text.
 	 *
 	 * @param token The token the reader is on
 	 * @param parser The JSON reader, used for the text of names, strings and numbers
 	 * @param generator The JSON writer
+	 *
+	 * @throws System.JSONException When the token is a number outside the range of a Decimal
 	 */
 	private static void copyJsonToken(JSONToken token, JSONParser parser, JSONGenerator generator)
 	{
@@ -2820,7 +2869,14 @@ global inherited sharing class UTIL_String
 			}
 			when VALUE_NUMBER_INT, VALUE_NUMBER_FLOAT
 			{
-				generator.writeNumber(Decimal.valueOf(parser.getText()));
+				try
+				{
+					generator.writeNumber(Decimal.valueOf(parser.getText()));
+				}
+				catch(System.TypeException conversionError)
+				{
+					throw new System.JSONException(NUMBER_OUTSIDE_DECIMAL_RANGE_MESSAGE, conversionError);
+				}
 			}
 			when VALUE_TRUE, VALUE_FALSE
 			{
@@ -2987,7 +3043,7 @@ global inherited sharing class UTIL_String
 
 	/**
 	 * @description The text search that `maskJsonKeys` uses for a value that does not have the outline of a JSON object
-	 * or list, or that the JSON reader refuses. It looks for a key in quotes that the key pattern matches, then a colon,
+	 * or list, that the JSON reader refuses, or that holds a number the token reader cannot copy. It looks for a key in quotes that the key pattern matches, then a colon,
 	 * then the value. Spaces and line breaks are allowed on both sides of the colon. For each matching key, one of two
 	 * things happens:
 	 * - The value is one whole JSON text, number, `true`, `false` or `null`, followed by a comma, a closing brace or

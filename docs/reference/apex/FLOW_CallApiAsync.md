@@ -5,7 +5,7 @@ pageClass: reference
 description: "Asynchronously invokes web service calls, allowing large or delayed API callouts to be processed outside of immediate flows or triggers. Leverages the adaptive asynchronous processor to manage API req"
 author: "Jason Van Beukering"
 group: "Web Services"
-date: "February 2026, November 2026"
+date: "February 2026, December 2026"
 since: "1.0"
 category: apex
 ---
@@ -52,7 +52,18 @@ FLOW_CallApiAsync.invokeApiCallAsynchronously(apiCalls);
 Invokes web service calls asynchronously by enqueuing Queueable jobs for each set of API calls.
 Falls back to Batch job if Queueable limits are exceeded. The job size is read from
 `AsynchronousJobSetting__mdt.FLOW_CallApiAsync` (default: 20) to keep each execution within
-the 100-callout governor limit.
+the 100-callout governor limit. A job sends at most 22 calls, so that Kern's own saves stay under the limit of 150
+save statements (DML statements) in one transaction. A save statement is one write to the database, or one point
+Kern marks so it can undo a failed save. Saves your handler, or your own flow or trigger, makes on each call are not
+covered.
+
+First, for each saved call handed in without them, the method reads from the saved row the Reusable Data Protection
+field (the field that says a masking rule hid a value in data the framework sends again) and, for a call whose field
+says Encrypted, the encrypted copy of the hidden value, with queries that ignore the running user's permissions and
+record sharing. It may put the field on the call you handed in, in memory, and it refuses a call whose saved row is
+gone.
+
+The Data Masking guide gives the full rules, under "What does the field not tell you?".
 
 Before the jobs start, every call whose Status__c is Retry is saved with the status Retrying, so the Retry
 Outbound Api Call flow does not pick it up a second time. Calls at any other status are not changed here.

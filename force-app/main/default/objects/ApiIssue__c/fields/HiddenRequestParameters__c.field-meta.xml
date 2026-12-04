@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>HiddenRequestParameters__c</fullName>
+    <description>Holds the real text of Request Parameters, encrypted with the org&apos;s key, when a masking rule hid a value in it. The framework opens it only in memory, to send a Retry of this issue; it cannot be read without the key. It can be used for 14 days from when it was first kept. It is emptied when the issue is saved Resolved, by a Retry that works, a later success or Dismiss. A text past its 14 days stays here, and is refused, until then or until the record is deleted.</description>
+    <inlineHelpText>The real text of Request Parameters, encrypted, when a masking rule hid a value in it. The framework uses it to send a Retry of this issue, for 14 days from when it was first kept. It is emptied when the issue is saved Resolved, by a Retry that works, a later success or Dismiss. It cannot be read without the org&apos;s key.</inlineHelpText>
+    <label>Hidden Request Parameters</label>
+    <length>131072</length>
+    <trackHistory>false</trackHistory>
+    <trackTrending>false</trackTrending>
+    <type>LongTextArea</type>
+    <visibleLines>3</visibleLines>
+</CustomField>

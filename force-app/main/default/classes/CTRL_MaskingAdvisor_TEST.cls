@@ -1322,6 +1322,39 @@ private class CTRL_MaskingAdvisor_TEST
 	}
 
 	/**
+	 * @description Verifies that the inventory does not report an API call's Triggering Record Id as masked today
+	 * under an active target that covers every field. The framework finds the calls of a record by this field, so a
+	 * target that covers every field leaves it alone. The call's Response, an ordinary text field on the same object,
+	 * reads masked today, so the target that covers every field is in force.
+	 */
+	@IsTest
+	private static void getRegulatedFieldInventoryReportsTriggeringRecordIdNotMaskedUnderAnObjectWideTarget()
+	{
+		final String apiCallObjectName = UTIL_SObjectDescribe.getObjectNameFromType(ApiCall__c.SObjectType);
+		List<SObject> classifiedFields = new List<SObject>();
+		for(SObjectField field : new List<SObjectField> {ApiCall__c.TriggeringRecordId__c, ApiCall__c.Response__c})
+		{
+			classifiedFields.add
+					(
+							TST_Builder.of(FieldDefinition.SObjectType)
+									.withOverride(FieldDefinition.QualifiedApiName, UTIL_SObjectDescribe.getCachedFieldName(field))
+									.withOverride(FieldDefinition.SecurityClassification, SECURITY_CLASSIFICATION_CONFIDENTIAL)
+									.withoutInsertion()
+									.build()
+					);
+		}
+		TST_Mock.register(FieldDefinition.SObjectType, classifiedFields);
+		TST_Mock.register(MaskingTarget__mdt.SObjectType, new List<MaskingTarget__mdt> {activeTargetFor(apiCallObjectName, null)});
+
+		CTRL_MaskingAdvisor.DTO_ObjectFieldInventory inventory = CTRL_MaskingAdvisor.getRegulatedFieldInventory(apiCallObjectName);
+
+		CTRL_MaskingAdvisor.DTO_FieldInventoryRow triggeringRecordRow = inventoryRowFor(inventory, ApiCall__c.TriggeringRecordId__c);
+		Assert.isNotNull(triggeringRecordRow, 'Expected the classified Triggering Record Id in the inventory');
+		Assert.isFalse(triggeringRecordRow.maskedToday, 'Expected the Triggering Record Id not to be masked today under a target that covers every field');
+		Assert.isTrue(inventoryRowFor(inventory, ApiCall__c.Response__c).maskedToday, 'Expected the Response to be masked today under the same target');
+	}
+
+	/**
 	 * @description Verifies that a regulated field with no active masking is reported as not masked today.
 	 */
 	@IsTest

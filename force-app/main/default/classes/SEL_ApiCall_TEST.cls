@@ -8,10 +8,10 @@
  *
  * @group Web Services
  *
- * @date February 2026, November 2026
+ * @date February 2026, December 2026
  */
 @IsTest(seeAllData=false isParallel=false)
-@SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs,PMD.CyclomaticComplexity')
+@SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs,PMD.CyclomaticComplexity,PMD.NcssTypeCount')
 private class SEL_ApiCall_TEST
 {
 	/**
@@ -98,6 +98,27 @@ private class SEL_ApiCall_TEST
 	 * @description The number of random letters and digits after the start of a reference from another system.
 	 */
 	private static final Integer REFERENCE_RANDOM_LENGTH = 10;
+
+	/**
+	 * @description The request parameters a call is saved with, in the tests that read the working texts of a call.
+	 */
+	private static final String STORED_PARAMETERS = 'the stored parameters';
+
+	/**
+	 * @description The text a call is saved with in its Hidden Request Parameters field, in the test that reads that
+	 * field by Id. The selector reads the field as it is and never opens it, so any text will do.
+	 */
+	private static final String STORED_ENCRYPTED_TEXT = 'the stored encrypted text';
+
+	/**
+	 * @description The address a call is saved with, in the tests that read the working texts of a call.
+	 */
+	private static final String STORED_ADDRESS = 'https://example.com/the-stored-address';
+
+	/**
+	 * @description The response a call is saved with, in the tests that read the working texts of a call.
+	 */
+	private static final String STORED_RESPONSE = 'the stored response';
 
 	/**
 	 * @description The name of the trigger action that fills Triggering Record Index, so a test can skip it and save a
@@ -479,6 +500,350 @@ private class SEL_ApiCall_TEST
 		List<ApiCall__c> foundCalls = new SEL_ApiCall().findOutboundQueuedUnchangedSince(Datetime.now().addMinutes(1), ROW_LIMIT);
 
 		assertFoundWithoutBodyText(foundCalls, seededCall);
+	}
+
+	/**
+	 * @description The read of stale calls at Retry returns the Reusable Data Protection field: `Masked` on a call whose
+	 * stored value is `Masked`, and blank on a clean call. The watchdog copies the field to the API issue it raises for a
+	 * lost call, so reading it must not fail.
+	 *
+	 * @see SEL_ApiCall.findOutboundRetryDueBefore
+	 */
+	@IsTest
+	private static void shouldLoadTheReusableDataProtectionOfStaleRetryCalls()
+	{
+		Map<Id, String> expectedValueByCallId = insertMaskedAndCleanCalls(SEL_ApiCall.STATUS_RETRY);
+
+		List<ApiCall__c> foundCalls = new SEL_ApiCall().findOutboundRetryDueBefore(Datetime.now(), ROW_LIMIT);
+
+		Assert.areEqual(expectedValueByCallId.size(), foundCalls.size(), 'Expected both seeded calls, got ' + foundCalls.size());
+		assertStoredReusableDataProtection(expectedValueByCallId, foundCalls);
+	}
+
+	/**
+	 * @description The read of stale calls at Retrying returns the Reusable Data Protection field: `Masked` on a call whose
+	 * stored value is `Masked`, and blank on a clean call. The watchdog marks such a call Failed and copies the field to its
+	 * API issue.
+	 *
+	 * @see SEL_ApiCall.findOutboundRetryingDueBefore
+	 */
+	@IsTest
+	private static void shouldLoadTheReusableDataProtectionOfStaleRetryingCalls()
+	{
+		Map<Id, String> expectedValueByCallId = insertMaskedAndCleanCalls(SEL_ApiCall.STATUS_RETRYING);
+
+		List<ApiCall__c> foundCalls = new SEL_ApiCall().findOutboundRetryingDueBefore(Datetime.now(), ROW_LIMIT);
+
+		Assert.areEqual(expectedValueByCallId.size(), foundCalls.size(), 'Expected both seeded calls, got ' + foundCalls.size());
+		assertStoredReusableDataProtection(expectedValueByCallId, foundCalls);
+	}
+
+	/**
+	 * @description The read of stale calls at Queued returns the Reusable Data Protection field: `Masked` on a call whose
+	 * stored value is `Masked`, and blank on a clean call.
+	 *
+	 * @see SEL_ApiCall.findOutboundQueuedUnchangedSince
+	 */
+	@IsTest
+	private static void shouldLoadTheReusableDataProtectionOfStaleQueuedCalls()
+	{
+		Map<Id, String> expectedValueByCallId = insertMaskedAndCleanCalls(SEL_ApiCall.STATUS_QUEUED);
+
+		List<ApiCall__c> foundCalls = new SEL_ApiCall().findOutboundQueuedUnchangedSince(Datetime.now().addMinutes(1), ROW_LIMIT);
+
+		Assert.areEqual(expectedValueByCallId.size(), foundCalls.size(), 'Expected both seeded calls, got ' + foundCalls.size());
+		assertStoredReusableDataProtection(expectedValueByCallId, foundCalls);
+	}
+
+	/**
+	 * @description The read of calls by Id for their Reusable Data Protection field returns that field: `Masked` on a call
+	 * whose stored value is `Masked`, and blank on a clean call. The framework reads it this way for a call handed in by
+	 * code whose own query left the field out, before it sends the call or raises its API issue. The read returns no text
+	 * field, so a long request or response is never loaded for a call that is clean.
+	 *
+	 * @see SEL_ApiCall.findReusableDataProtectionById
+	 */
+	@IsTest
+	private static void shouldLoadTheReusableDataProtectionOfCallsById()
+	{
+		Map<Id, String> expectedValueByCallId = insertMaskedAndCleanCalls(SEL_ApiCall.STATUS_COMPLETED);
+
+		List<ApiCall__c> foundCalls = new SEL_ApiCall().findReusableDataProtectionById(expectedValueByCallId.keySet());
+
+		Assert.areEqual(expectedValueByCallId.size(), foundCalls.size(), 'Expected both seeded calls, got ' + foundCalls.size());
+		assertStoredReusableDataProtection(expectedValueByCallId, foundCalls);
+		for(ApiCall__c foundCall : foundCalls)
+		{
+			Assert.isFalse(foundCall.isSet(ApiCall__c.RequestParameters__c), 'Expected the request parameters not to be read');
+			Assert.isFalse(foundCall.isSet(ApiCall__c.URL__c), 'Expected the address not to be read');
+			Assert.isFalse(foundCall.isSet(ApiCall__c.Response__c), 'Expected the response not to be read');
+		}
+	}
+
+	/**
+	 * @description The read of the working texts of calls by Id returns the texts it is asked for and no other text. The
+	 * framework asks only for the texts that a call it was handed carries, so a long text that no call carries is never
+	 * loaded. The call is saved with a masked row, as the framework reads it.
+	 *
+	 * @see SEL_ApiCall.findWorkingTextsById
+	 */
+	@IsTest
+	private static void shouldLoadOnlyTheWorkingTextsAskedFor()
+	{
+		ApiCall__c savedCall = insertCallWithStoredTexts();
+
+		List<ApiCall__c> addressOnly = new SEL_ApiCall().findWorkingTextsById(new Set<Id> {savedCall.Id}, new List<SObjectField> {ApiCall__c.URL__c});
+		List<ApiCall__c> parametersAndResponse = new SEL_ApiCall().findWorkingTextsById(
+				new Set<Id> {savedCall.Id}, new List<SObjectField> {ApiCall__c.RequestParameters__c, ApiCall__c.Response__c}
+		);
+
+		Assert.areEqual(1, addressOnly.size(), 'Expected the seeded call, got ' + addressOnly.size());
+		Assert.areEqual(STORED_ADDRESS, addressOnly[0].URL__c, 'Expected the stored address');
+		Assert.isFalse(addressOnly[0].isSet(ApiCall__c.RequestParameters__c), 'Expected the request parameters not to be read');
+		Assert.isFalse(addressOnly[0].isSet(ApiCall__c.Response__c), 'Expected the response not to be read');
+		Assert.isFalse(addressOnly[0].isSet(ApiCall__c.ReusableDataProtection__c), 'Expected the protection field not to be read');
+		Assert.areEqual(1, parametersAndResponse.size(), 'Expected the seeded call, got ' + parametersAndResponse.size());
+		Assert.areEqual(STORED_PARAMETERS, parametersAndResponse[0].RequestParameters__c, 'Expected the stored parameters');
+		Assert.areEqual(STORED_RESPONSE, parametersAndResponse[0].Response__c, 'Expected the stored response');
+		Assert.isFalse(parametersAndResponse[0].isSet(ApiCall__c.URL__c), 'Expected the address not to be read');
+	}
+
+	/**
+	 * @description A Standard User who owns none of the calls still reads the working texts of a call another user wrote.
+	 *
+	 * ApiCall__c is Private, and the framework must find the stored texts of a call another user wrote. A call missing from
+	 * the answer would be taken as a call whose row is gone.
+	 *
+	 * @see SEL_ApiCall.findWorkingTextsById
+	 */
+	@IsTest
+	private static void shouldLoadTheWorkingTextsOfAnotherUsersCalls()
+	{
+		ApiCall__c savedCall = insertCallWithStoredTexts();
+		List<ApiCall__c> foundCalls;
+
+		System.runAs(new SEL_User().findByCompanyName(STANDARD_USER_COMPANY))
+		{
+			foundCalls = new SEL_ApiCall().findWorkingTextsById(new Set<Id> {savedCall.Id}, new List<SObjectField> {ApiCall__c.RequestParameters__c});
+		}
+
+		Assert.areEqual(1, foundCalls.size(), 'Expected the call another user wrote, got ' + foundCalls);
+		Assert.areEqual(STORED_PARAMETERS, foundCalls[0].RequestParameters__c, 'Expected the stored parameters');
+	}
+
+	/**
+	 * @description A Standard User who owns none of the calls still reads their Reusable Data Protection field: `Masked`
+	 * on the call whose stored value is `Masked`, and blank on the clean call.
+	 *
+	 * ApiCall__c is Private, and the framework must find the stored value of a call another user wrote. A call missing
+	 * from the answer would be taken as a call whose row is gone.
+	 *
+	 * @see SEL_ApiCall.findReusableDataProtectionById
+	 */
+	@IsTest
+	private static void shouldLoadTheReusableDataProtectionOfAnotherUsersCalls()
+	{
+		Map<Id, String> expectedValueByCallId = insertMaskedAndCleanCalls(SEL_ApiCall.STATUS_COMPLETED);
+		List<ApiCall__c> foundCalls;
+
+		System.runAs(new SEL_User().findByCompanyName(STANDARD_USER_COMPANY))
+		{
+			foundCalls = new SEL_ApiCall().findReusableDataProtectionById(expectedValueByCallId.keySet());
+		}
+
+		Assert.areEqual(expectedValueByCallId.size(), foundCalls.size(), 'Expected the calls another user wrote, got ' + foundCalls);
+		assertStoredReusableDataProtection(expectedValueByCallId, foundCalls);
+	}
+
+	/**
+	 * @description A user with the fewest permissions, who owns none of the calls, still reads the Hidden Request
+	 * Parameters field of a call by its Id, and no other text of the call. The read runs in system mode and ignores
+	 * sharing: users are not given access to the field, and a job or a flow can run as a user who cannot see the call.
+	 *
+	 * @see SEL_ApiCall.findEncryptedFieldsById
+	 */
+	@IsTest
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	private static void shouldFindTheEncryptedFieldOfAnotherUsersCallById()
+	{
+		ApiCall__c call = (ApiCall__c)apiCallBuilder(SEL_ApiCall.STATUS_QUEUED)
+				.withOverrides(new Map<SObjectField, Object>
+				{
+						ApiCall__c.RequestParameters__c => STORED_PARAMETERS,
+						ApiCall__c.HiddenRequestParameters__c => STORED_ENCRYPTED_TEXT,
+						ApiCall__c.ReusableDataProtection__c => UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED
+				})
+				.withoutInsertion()
+				.build();
+		DML_Builder.newTransaction().withSystemMode().doInsert(call).execute();
+		List<ApiCall__c> foundCalls;
+
+		System.runAs(getLowPrivilegeUser())
+		{
+			foundCalls = new SEL_ApiCall().findEncryptedFieldsById(new Set<Id> {call.Id});
+		}
+
+		Assert.areEqual(1, foundCalls.size(), 'Expected the call another user wrote, got ' + foundCalls.size() + ' calls');
+		Assert.areEqual(STORED_ENCRYPTED_TEXT, foundCalls[0].HiddenRequestParameters__c, 'Expected the stored encrypted text');
+		Assert.isFalse(foundCalls[0].isSet(ApiCall__c.RequestParameters__c), 'Expected the request parameters not to be read');
+	}
+
+	/**
+	 * @description The read of a user's calls by service and Idempotency-Key returns the Reusable Data Protection field:
+	 * `Masked` on a call whose stored value is `Masked`, and blank on a clean call. An inbound request sends a kept
+	 * response again from these calls, so the framework must know whether a value was hidden in them.
+	 *
+	 * @see SEL_ApiCall.findByServiceAndIdempotencyKey
+	 */
+	@IsTest
+	private static void shouldLoadTheReusableDataProtectionOfTheCallsOfAKey()
+	{
+		String idempotencyKey = UTIL_Random.randomUUID();
+		Map<Id, String> expectedValueByCallId = insertMaskedAndCleanInboundCalls(idempotencyKey);
+
+		List<ApiCall__c> foundCalls = new SEL_ApiCall().findByServiceAndIdempotencyKey(TEST_SERVICE_NAME, idempotencyKey, UserInfo.getUserId());
+
+		Assert.areEqual(expectedValueByCallId.size(), foundCalls.size(), 'Expected both seeded calls, got ' + foundCalls.size());
+		assertStoredReusableDataProtection(expectedValueByCallId, foundCalls);
+	}
+
+	/**
+	 * @description The read of a call's request returns the Reusable Data Protection field: `Masked` on a call whose
+	 * stored value is `Masked`, and blank on a clean call. Running an inbound issue's request again reads the request
+	 * this way, so the framework must know whether a value was hidden in it.
+	 *
+	 * @see SEL_ApiCall.findRequestById
+	 */
+	@IsTest
+	private static void shouldLoadTheReusableDataProtectionWithTheRequestOfACall()
+	{
+		Map<Id, String> expectedValueByCallId = insertMaskedAndCleanCalls(SEL_ApiCall.STATUS_COMPLETED);
+
+		List<ApiCall__c> foundCalls = new SEL_ApiCall().findRequestById(expectedValueByCallId.keySet());
+
+		Assert.areEqual(expectedValueByCallId.size(), foundCalls.size(), 'Expected both seeded calls, got ' + foundCalls.size());
+		assertStoredReusableDataProtection(expectedValueByCallId, foundCalls);
+	}
+
+	/**
+	 * @description The read of the small fields of a call's request returns the Reusable Data Protection field: `Masked`
+	 * on a call whose stored value is `Masked`, and blank on a clean call. Retry Selected reads the calls of inbound
+	 * issues this way when it schedules them, so it can refuse a request whose value was hidden.
+	 *
+	 * @see SEL_ApiCall.findRequestWithoutBodyById
+	 */
+	@IsTest
+	private static void shouldLoadTheReusableDataProtectionWithTheRequestOfACallWithoutItsBody()
+	{
+		Map<Id, String> expectedValueByCallId = insertMaskedAndCleanCalls(SEL_ApiCall.STATUS_COMPLETED);
+
+		List<ApiCall__c> foundCalls = new SEL_ApiCall().findRequestWithoutBodyById(expectedValueByCallId.keySet());
+
+		Assert.areEqual(expectedValueByCallId.size(), foundCalls.size(), 'Expected both seeded calls, got ' + foundCalls.size());
+		assertStoredReusableDataProtection(expectedValueByCallId, foundCalls);
+	}
+
+	/**
+	 * @description Checks that each call found carries the Reusable Data Protection value its call was saved with.
+	 *
+	 * @param expectedValueByCallId The value each call was saved with, by call Id; null for a clean call
+	 * @param foundCalls The calls the read found
+	 */
+	private static void assertStoredReusableDataProtection(Map<Id, String> expectedValueByCallId, List<ApiCall__c> foundCalls)
+	{
+		for(ApiCall__c foundCall : foundCalls)
+		{
+			Assert.areEqual(expectedValueByCallId.get(foundCall.Id), foundCall.ReusableDataProtection__c, 'Expected the stored value of call ' + foundCall.Id);
+		}
+	}
+
+	/**
+	 * @description Saves two outbound calls at the given status with a retry time an hour ago: one whose Reusable Data
+	 * Protection field says `Masked`, and one where it is blank. They are saved in system mode, because the field is
+	 * read-only for users.
+	 *
+	 * @param status The status of both calls
+	 *
+	 * @return The value each call was saved with, by call Id; null for the clean call
+	 */
+	private static Map<Id, String> insertMaskedAndCleanCalls(String status)
+	{
+		final Integer oneHourAgo = -60;
+		List<ApiCall__c> calls = new List<ApiCall__c>();
+		for(String reusableDataProtection : new List<String> {UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, null})
+		{
+			calls.add((ApiCall__c)apiCallBuilder(status)
+					.withOverride(ApiCall__c.NextRetry__c, Datetime.now().addMinutes(oneHourAgo))
+					.withOverride(ApiCall__c.ReusableDataProtection__c, reusableDataProtection)
+					.withoutInsertion()
+					.build());
+		}
+		return insertAndMapByReusableDataProtection(calls);
+	}
+
+	/**
+	 * @description Saves one outbound call at Completed, in system mode, with its Reusable Data Protection field set to
+	 * `Masked` and known texts in its request parameters, address and response. The field is read-only for users.
+	 *
+	 * @return The saved call
+	 */
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	private static ApiCall__c insertCallWithStoredTexts()
+	{
+		ApiCall__c call = (ApiCall__c)apiCallBuilder(SEL_ApiCall.STATUS_COMPLETED)
+				.withOverrides(new Map<SObjectField, Object>
+				{
+						ApiCall__c.RequestParameters__c => STORED_PARAMETERS,
+						ApiCall__c.URL__c => STORED_ADDRESS,
+						ApiCall__c.Response__c => STORED_RESPONSE,
+						ApiCall__c.ReusableDataProtection__c => UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED
+				})
+				.withoutInsertion()
+				.build();
+		DML_Builder.newTransaction().withSystemMode().doInsert(call).execute();
+		return call;
+	}
+
+	/**
+	 * @description Saves two completed inbound calls of the test service with the given Idempotency-Key, sent by the
+	 * user who runs the test: one whose Reusable Data Protection field says `Masked`, and one where it is blank.
+	 *
+	 * @param idempotencyKey The key both calls carried
+	 *
+	 * @return The value each call was saved with, by call Id; null for the clean call
+	 */
+	private static Map<Id, String> insertMaskedAndCleanInboundCalls(String idempotencyKey)
+	{
+		List<ApiCall__c> calls = new List<ApiCall__c>();
+		for(String reusableDataProtection : new List<String> {UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, null})
+		{
+			calls.add((ApiCall__c)inboundCallBuilder(SEL_ApiCall.STATUS_COMPLETED, idempotencyKey)
+					.withOverride(ApiCall__c.ReusableDataProtection__c, reusableDataProtection)
+					.withoutInsertion()
+					.build());
+		}
+		return insertAndMapByReusableDataProtection(calls);
+	}
+
+	/**
+	 * @description Saves the calls in system mode, because the Reusable Data Protection field is read-only for users, and
+	 * maps the value each call was saved with by its Id.
+	 *
+	 * @param calls The calls to save
+	 *
+	 * @return The value each call was saved with, by call Id; null for a clean call
+	 */
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	private static Map<Id, String> insertAndMapByReusableDataProtection(List<ApiCall__c> calls)
+	{
+		DML_Builder.newTransaction().withSystemMode().doInsert(calls).execute();
+
+		Map<Id, String> valueByCallId = new Map<Id, String>();
+		for(ApiCall__c call : calls)
+		{
+			valueByCallId.put(call.Id, call.ReusableDataProtection__c);
+		}
+		return valueByCallId;
 	}
 
 	/**
