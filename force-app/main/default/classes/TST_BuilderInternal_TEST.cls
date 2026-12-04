@@ -25,7 +25,7 @@
  *
  * @date February 2026, November 2026
  */
-@IsTest(seeAllData=false)
+@IsTest(seeAllData=false isParallel=false)
 @SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs,PMD.CyclomaticComplexity')
 private class TST_BuilderInternal_TEST
 {
@@ -1771,10 +1771,12 @@ private class TST_BuilderInternal_TEST
 	}
 
 	/**
-	 * @description The test-data builder saves its records in system mode, but that save is the framework's own, so it
-	 * writes no bypass entry. The test turns logging on and keeps the entries in memory, so it can read them. The test
-	 * also makes one save of its own in system mode, which must be recorded. That proves the audit was on, so the only
-	 * entry found must be the test's own.
+	 * @description Inside a test, a save by the test data builder writes no bypass entry, unless the test asks the builder
+	 * to record its saves as it does outside a test. This test does not ask. It turns logging on and keeps the entries in
+	 * memory, so it can read them.
+	 *
+	 * The test also makes one save of its own in system mode, which must be recorded. That proves the audit was on, so
+	 * the only entry found must be the test's own.
 	 *
 	 * @see TST_BuilderInternal.SObjectManager
 	 */

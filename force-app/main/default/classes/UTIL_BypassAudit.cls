@@ -262,7 +262,9 @@ public inherited sharing class UTIL_BypassAudit
 	 * is listed too: its `commitWork` override calls the one in `DML_Transaction`, so the caller is the
 	 * service class that extends it. Framework code that itself calls those builders (e.g. `UTIL_Sharing`)
 	 * resolves to that intermediary in an unmanaged org, and to the true subscriber in a
-	 * managed/namespaced install.
+	 * managed/namespaced install. The test data builders `TST_Builder`, `TST_BuilderInternal` and
+	 * `TST_Factory` are listed too: outside a test their saves are recorded, and the entry names the
+	 * code that called the builder. From anonymous Apex that caller is `AnonymousBlock`.
 	 */
 	private static final Set<String> BYPASS_AUDIT_FRAMEWORK_CLASSES = new Set<String>
 	{
@@ -273,8 +275,18 @@ public inherited sharing class UTIL_BypassAudit
 			QRY_Builder.class.getName(),
 			DML_Transaction.class.getName(),
 			API_Base.class.getName(),
-			PROC_ExecuteDML.class.getName()
+			PROC_ExecuteDML.class.getName(),
+			TST_Builder.class.getName(),
+			TST_BuilderInternal.class.getName(),
+			TST_Factory.class.getName()
 	};
+
+	/**
+	 * @description True when a test has asked the test data builders to record their saves as they do outside a test.
+	 * Only TST_Builder_TEST and TST_Factory_TEST set it, so they can check the entries. No other code sets it.
+	 */
+	@TestVisible
+	private static Boolean isTestBuilderSaveRecordedInsideTest = false;
 
 	/**
 	 * @description Transaction-scoped reason string attached to every subsequent bypass audit
@@ -282,6 +294,21 @@ public inherited sharing class UTIL_BypassAudit
 	 */
 	@TestVisible
 	private static String bypassReason;
+
+	/**
+	 * @description Says whether a save by a test data builder (`TST_Builder` or `TST_Factory`) writes a `system-mode`
+	 * bypass entry. Outside a test the answer is yes, because the save skips the running user's object and field
+	 * permission checks.
+	 *
+	 * Inside a test the answer is no, unless one of the builders' own tests has asked for the answer
+	 * given outside a test. So test data adds no entries to a test that reads the audit.
+	 *
+	 * @return True when the save writes its bypass entry.
+	 */
+	public static Boolean isTestBuilderSaveRecorded()
+	{
+		return !Test.isRunningTest() || isTestBuilderSaveRecordedInsideTest;
+	}
 
 	/**
 	 * @description Returns the bypass reason set for this transaction, or `null` when no reason

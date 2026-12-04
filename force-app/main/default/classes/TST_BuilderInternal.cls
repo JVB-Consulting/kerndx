@@ -858,15 +858,25 @@ public inherited sharing class TST_BuilderInternal
 
 		/**
 		 * @description Starts an empty manager for one object. Its saves run in system mode, so they skip the running
-		 * user's object and field permission checks.
+		 * user's object and field permission checks. Outside a test that choice is recorded: each save writes one
+		 * `system-mode` bypass entry for each object it saves. Inside a test the save writes no entry.
 		 *
 		 * @param objectDescribe The object describe for the main object.
+		 *
+		 * @see UTIL_BypassAudit.isTestBuilderSaveRecorded
 		 */
 		public SObjectManager(UTIL_SObjectDescribe objectDescribe)
 		{
 			super();
 			this.objectDescribe = objectDescribe;
-			setAccessLevelInternal(System.AccessLevel.SYSTEM_MODE);
+			if(UTIL_BypassAudit.isTestBuilderSaveRecorded())
+			{
+				setAccessLevel(System.AccessLevel.SYSTEM_MODE);
+			}
+			else
+			{
+				setAccessLevelInternal(System.AccessLevel.SYSTEM_MODE);
+			}
 		}
 
 		/**
@@ -1102,7 +1112,9 @@ public inherited sharing class TST_BuilderInternal
 
 		/**
 		 * @description Commits all registered SObjects and relationships to the database.
-		 * Records and relationships are all added earlier, while the records are built.
+		 * Records and relationships are all added earlier, while the records are built. Outside a test the save writes
+		 * one `system-mode` bypass entry for each object it saves, because the constructor chose system mode in a way
+		 * the audit records.
 		 */
 		public void insertAll()
 		{

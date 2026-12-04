@@ -23,7 +23,7 @@
  *
  * @date February 2026, November 2026
  */
-@IsTest(seeAllData=false)
+@IsTest(seeAllData=false isParallel=false)
 @SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs,PMD.CyclomaticComplexity,PMD.NcssTypeCount,PMD.AvoidBooleanMethodParameters')
 private class TST_Builder_TEST
 {
@@ -51,6 +51,27 @@ private class TST_Builder_TEST
 	 * (an object name and a field name) to prove the builder refuses it.
 	 */
 	private static final String TEST_STRING = 'test';
+
+	/**
+	 * @description The start of the target of a bypass entry for a save in system mode. The saved object's name follows
+	 * it.
+	 */
+	private static final String SYSTEM_MODE_TARGET_PREFIX = UTIL_BypassAudit.TARGET_SYSTEM_MODE + ':';
+
+	/**
+	 * @description The operation a bypass entry names for a save that inserts records.
+	 */
+	private static final String INSERT_OPERATION = 'insert';
+
+	/**
+	 * @description How many children the bypass audit test builds under one parent record.
+	 */
+	private static final Integer NUMBER_OF_CHILDREN = 2;
+
+	/**
+	 * @description The row count of a bypass entry for a save of one record.
+	 */
+	private static final Integer ONE_ROW = 1;
 
 	/**
 	 * @description Creates a dedicated test admin user so System.runAs in each test starts a fresh
@@ -3063,6 +3084,179 @@ private class TST_Builder_TEST
 				results.add(sObjectType.newSObject());
 			}
 			return results;
+		}
+	}
+
+	/**
+	 * @description Outside a test, a save by the builder skips the user's object and field permission checks, so it
+	 * writes one bypass entry for the saved object. The test asks the builder to behave as it does outside a test. The
+	 * entry counts the row and names this test as the code that called the builder.
+	 *
+	 * @see UTIL_BypassAudit.isTestBuilderSaveRecorded
+	 * @see TST_BuilderInternal.SObjectManager
+	 */
+	@IsTest
+	private static void shouldRecordABuilderSaveMadeOutsideATest()
+	{
+		System.runAs(getTestAdmin())
+		{
+			holdAuditEntriesInMemory();
+			UTIL_BypassAudit.isTestBuilderSaveRecordedInsideTest = true;
+
+			Test.startTest();
+			Foobar__c record = (Foobar__c)TST_Builder.of(Foobar__c.SObjectType).build();
+			Test.stopTest();
+
+			Assert.isNotNull(record.Id, 'Expected the builder to save the record');
+			List<Map<String, Object>> entries = UTIL_BypassAudit_TEST.findBufferedBypassEntries(UTIL_BypassAudit.SURFACE_DML, UTIL_String.EMPTY);
+			Assert.areEqual(1, entries.size(), 'Expected one bypass entry, got ' + entries);
+			Map<String, Object> entry = entries[0];
+			Assert.areEqual(SYSTEM_MODE_TARGET_PREFIX + String.valueOf(Foobar__c.SObjectType), entry.get(UTIL_BypassAudit.CONTEXT_TARGET),
+					'Expected the system mode target of the saved object');
+			Assert.areEqual(INSERT_OPERATION, entry.get(UTIL_BypassAudit.CONTEXT_OPERATION), 'Expected the entry to name the insert operation');
+			Assert.areEqual(String.valueOf(ONE_ROW), String.valueOf(entry.get(UTIL_BypassAudit.CONTEXT_ROW_COUNT)), 'Expected the entry to count one row');
+			assertResolvedCaller(entry, 'shouldRecordABuilderSaveMadeOutsideATest');
+		}
+	}
+
+	/**
+	 * @description Outside a test, a parent built with children of the same object writes one bypass entry for that
+	 * object. The test asks the builder to behave as it does outside a test. The entry counts the parent and every child.
+	 *
+	 * @see UTIL_BypassAudit.isTestBuilderSaveRecorded
+	 * @see TST_BuilderInternal.SObjectManager
+	 */
+	@IsTest
+	private static void shouldRecordOneEntryCountingAParentAndItsChildren()
+	{
+		System.runAs(getTestAdmin())
+		{
+			holdAuditEntriesInMemory();
+			UTIL_BypassAudit.isTestBuilderSaveRecordedInsideTest = true;
+
+			Test.startTest();
+			Foobar__c parent = (Foobar__c)TST_Builder.of(Foobar__c.SObjectType).withChildren(Foobar__c.SObjectType, NUMBER_OF_CHILDREN).build();
+			Test.stopTest();
+
+			Assert.isNotNull(parent.Id, 'Expected the builder to save the parent');
+			List<Map<String, Object>> entries = UTIL_BypassAudit_TEST.findBufferedBypassEntries(UTIL_BypassAudit.SURFACE_DML, UTIL_String.EMPTY);
+			Assert.areEqual(1, entries.size(), 'Expected one bypass entry for the one saved object, got ' + entries);
+			Map<String, Object> entry = entries[0];
+			Assert.areEqual(SYSTEM_MODE_TARGET_PREFIX + String.valueOf(Foobar__c.SObjectType), entry.get(UTIL_BypassAudit.CONTEXT_TARGET),
+					'Expected the system mode target of the saved object');
+			Assert.areEqual(String.valueOf(ONE_ROW + NUMBER_OF_CHILDREN), String.valueOf(entry.get(UTIL_BypassAudit.CONTEXT_ROW_COUNT)),
+					'Expected the entry to count the parent and every child');
+		}
+	}
+
+	/**
+	 * @description Inside a test, a save by the builder writes no bypass entry, even when the test turns logging on. Test
+	 * data must not add entries to a test that reads the audit.
+	 *
+	 * The test also makes one save of its own in system mode, which must be recorded. That proves the audit was on, so
+	 * the only entry found must be the test's own.
+	 *
+	 * @see UTIL_BypassAudit.isTestBuilderSaveRecorded
+	 */
+	@IsTest
+	private static void shouldRecordNothingForABuilderSaveInsideATest()
+	{
+		System.runAs(getTestAdmin())
+		{
+			holdAuditEntriesInMemory();
+
+			Test.startTest();
+			Foobar__c record = (Foobar__c)TST_Builder.of(Foobar__c.SObjectType).build();
+			saveOneRecordInSystemMode();
+			Test.stopTest();
+
+			Assert.isNotNull(record.Id, 'Expected the builder to save the record');
+			List<Object> bypassTargets = new List<Object>();
+			for(Map<String, Object> entry : UTIL_BypassAudit_TEST.findBufferedBypassEntries(UTIL_BypassAudit.SURFACE_DML, UTIL_String.EMPTY))
+			{
+				bypassTargets.add(entry.get(UTIL_BypassAudit.CONTEXT_TARGET));
+			}
+			List<Object> expectedTargets = new List<Object> {SYSTEM_MODE_TARGET_PREFIX + String.valueOf(Foobar__c.SObjectType)};
+			Assert.areEqual(expectedTargets, bypassTargets, 'Expected only the entry of the test\'s own save, not one for the builder\'s save');
+		}
+	}
+
+	/**
+	 * @description A builder that does not save its records writes no bypass entry, even when it behaves as it does
+	 * outside a test. Nothing skipped the user's permission checks, because nothing was saved.
+	 *
+	 * The test also makes one save of its own in system mode, which must be recorded. That proves the audit was on, so
+	 * the only entry found must be the test's own.
+	 *
+	 * @see UTIL_BypassAudit.isTestBuilderSaveRecorded
+	 */
+	@IsTest
+	private static void shouldRecordNothingForABuilderThatDoesNotSave()
+	{
+		System.runAs(getTestAdmin())
+		{
+			holdAuditEntriesInMemory();
+			UTIL_BypassAudit.isTestBuilderSaveRecordedInsideTest = true;
+
+			Test.startTest();
+			Foobar__c record = (Foobar__c)TST_Builder.of(Foobar__c.SObjectType).withoutInsertion().build();
+			saveOneRecordInSystemMode();
+			Test.stopTest();
+
+			Assert.isNull(record.Id, 'Expected the builder not to save the record');
+			List<Object> bypassTargets = new List<Object>();
+			for(Map<String, Object> entry : UTIL_BypassAudit_TEST.findBufferedBypassEntries(UTIL_BypassAudit.SURFACE_DML, UTIL_String.EMPTY))
+			{
+				bypassTargets.add(entry.get(UTIL_BypassAudit.CONTEXT_TARGET));
+			}
+			List<Object> expectedTargets = new List<Object> {SYSTEM_MODE_TARGET_PREFIX + String.valueOf(Foobar__c.SObjectType)};
+			Assert.areEqual(expectedTargets, bypassTargets,
+					'Expected only the entry of the test\'s own save, not one for the builder that does not save');
+		}
+	}
+
+	/**
+	 * @description Turns logging on for the bypass audit tests and keeps the entries in memory instead of saving them,
+	 * so a test can read them from the audit buffer.
+	 */
+	private static void holdAuditEntriesInMemory()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		TST_Factory.setupLoggerForTest();
+		LOG_Builder.suspendSaving();
+	}
+
+	/**
+	 * @description Saves one Foobar__c record through DML_Transaction in system mode. The test data builders do not make
+	 * this save, so it always writes a bypass entry while logging is on. A test uses it to show that the audit was on.
+	 */
+	private static void saveOneRecordInSystemMode()
+	{
+		DML_Transaction recordedTransaction = new DML_Transaction();
+		recordedTransaction.setAccessLevel(AccessLevel.SYSTEM_MODE);
+		recordedTransaction.doInsert(TST_Factory.newFoobar());
+		recordedTransaction.commitWork();
+	}
+
+	/**
+	 * @description Checks the caller a bypass entry names. With no namespace, the caller is the given method of this
+	 * test class, because the audit walks past the builder classes. With any namespace, every frame carries it, test
+	 * frames included, so the entry names the fallback caller, the emit method of UTIL_BypassAudit.
+	 *
+	 * @param entry The context of the bypass entry.
+	 * @param methodName The test method that called the builder.
+	 */
+	private static void assertResolvedCaller(Map<String, Object> entry, String methodName)
+	{
+		String caller = (String)entry.get(UTIL_BypassAudit.CONTEXT_CALLER);
+		if(String.isBlank(UTIL_System.getManagedPackageNamespace()))
+		{
+			String expectedStart = TST_Builder_TEST.class.getName() + '.' + methodName;
+			Assert.isTrue(caller?.startsWith(expectedStart) == true, 'Expected the caller to start with ' + expectedStart + ', got ' + caller);
+		}
+		else
+		{
+			Assert.areEqual(UTIL_BypassAudit.class.getName() + '.emit', caller, 'Expected the fallback caller in a namespaced org, got ' + caller);
 		}
 	}
 

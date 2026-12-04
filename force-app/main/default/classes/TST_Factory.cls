@@ -5,6 +5,10 @@
  * It has helpers for: users (new or inserted, with or without a permission set), permission set assignments, feature flag records,
  * API call records (inbound and outbound), API setting records (inbound and outbound), and content versions (files).
  *
+ * Outside a test, for example in anonymous Apex, a save made through this class is recorded in the bypass audit (the log
+ * of times code turned a safety check off): one `system-mode` entry for each object saved. Inside a test no entry is
+ * written.
+ *
  * @see TST_Factory_TEST
  *
  * @author Jason van Beukering
@@ -35,6 +39,11 @@ global without sharing class TST_Factory
 	 */
 	@TestVisible
 	private static final String TEST_USER_MARKER = '17f0e4b4-e3f5-4861-95c8-ce8cdbb6545';
+
+	/**
+	 * @description The operation a bypass entry names for the insert of setup records.
+	 */
+	private static final String OPERATION_INSERT = 'insert';
 
 	/**
 	 * @description The default cron expression for scheduling jobs.
@@ -244,6 +253,8 @@ global without sharing class TST_Factory
 	 * here. Each user needs a free licence seat for its profile's licence; the platform's own error is thrown when there
 	 * is none.
 	 *
+	 * Outside a test the save is recorded in the bypass audit; see the class description.
+	 *
 	 * @param users The unsaved User records to save.
 	 *
 	 * @return The same records, saved, with Ids.
@@ -268,6 +279,8 @@ global without sharing class TST_Factory
 	/**
 	 * @description Creates and saves a list of User records with the specified profile, inside the factory's own guard.
 	 *
+	 * Outside a test the save is recorded in the bypass audit; see the class description.
+	 *
 	 * @param profileName The name of the profile to assign to the users.
 	 * @param numberOfUsers The number of users to create and save.
 	 *
@@ -290,6 +303,8 @@ global without sharing class TST_Factory
 	/**
 	 * @description Creates and saves a single User record with the specified profile, inside the factory's own guard,
 	 * ready for System.runAs.
+	 *
+	 * Outside a test the save is recorded in the bypass audit; see the class description.
 	 *
 	 * @param profileName The name of the profile to assign to the user.
 	 *
@@ -316,6 +331,8 @@ global without sharing class TST_Factory
 	/**
 	 * @description Creates and saves a User record with a custom company name, inside the factory's own guard. The
 	 * company name can be used as a unique identifier to later retrieve this specific user.
+	 *
+	 * Outside a test the save is recorded in the bypass audit; see the class description.
 	 *
 	 * @param profileName The Profile name to assign to the user.
 	 * @param companyName A unique company name for this user.
@@ -355,6 +372,8 @@ global without sharing class TST_Factory
 	 * receives a fresh permission cache, bypassing the stale-cache issue that affects mutation
 	 * of the currently-running user's permission set mid-transaction (the failure mode that made
 	 * assignAdministratorPermissionSet() unreliable in the 2GP synthetic validation org).
+	 *
+	 * Outside a test each of the two saves is recorded in the bypass audit; see the class description.
 	 *
 	 * @param profileName The Profile name to assign to the user.
 	 * @param companyName A unique company name for this user. Used as the retrieval discriminator
@@ -1536,6 +1555,8 @@ global without sharing class TST_Factory
 	 * are saved in one statement, inside the factory's own guard while a test runs, so ordinary records a test saves before
 	 * or after this call in the same transaction do not collide with them.
 	 *
+	 * Outside a test the save is recorded in the bypass audit; see the class description.
+	 *
 	 * @param users The list of users to assign the permission set to.
 	 * @param permissionSetOrGroupName The name of the permission set.
 	 *
@@ -1568,6 +1589,8 @@ global without sharing class TST_Factory
 	 * @description Creates PermissionSetAssignment records for a list of users and a permission set Id. The assignments
 	 * are saved in one statement, inside the factory's own guard while a test runs, so ordinary records a test saves before
 	 * or after this call in the same transaction do not collide with them.
+	 *
+	 * Outside a test the save is recorded in the bypass audit; see the class description.
 	 *
 	 * @param users The list of users to assign the permission set to.
 	 * @param permissionSetOrGroupId The Id of the permission set.
@@ -1617,6 +1640,9 @@ global without sharing class TST_Factory
 	 * stretch of the transaction as the ordinary records the test saves before or after it. Outside a test the platform
 	 * refuses System.runAs, so the records are saved by the same system-mode insert without the guard.
 	 *
+	 * Outside a test, before the insert, it also writes one `system-mode` bypass entry for each object it saves, because
+	 * the insert skips the running user's object and field permission checks.
+	 *
 	 * @param records The unsaved setup records to save.
 	 *
 	 * @example
@@ -1627,6 +1653,10 @@ global without sharing class TST_Factory
 	@SuppressWarnings('PMD.ApexCRUDViolation')
 	private static void insertSetupRecords(List<SObject> records)
 	{
+		if(records?.isEmpty() == false && UTIL_BypassAudit.isTestBuilderSaveRecorded())
+		{
+			writeSetupRecordAuditEntries(records);
+		}
 		// A write can change any cached read, and this raw insert does not commit through DML_Transaction.
 		QRY_Engine.clearQueryResultMemoryCache();
 		if(Test.isRunningTest())
@@ -1639,6 +1669,23 @@ global without sharing class TST_Factory
 		}
 		// kern-coverage-exempt: the platform refuses System.runAs outside a test method, so this line runs only in production and no test can execute it
 		Database.insert(records, true, AccessLevel.SYSTEM_MODE);
+	}
+
+	/**
+	 * @description Writes the `system-mode` bypass entries for an insert of setup records: one entry for each object in
+	 * the list, with the `insert` operation and the number of records of that object.
+	 *
+	 * @param records The setup records about to be inserted.
+	 */
+	private static void writeSetupRecordAuditEntries(List<SObject> records)
+	{
+		UTIL_BypassAudit.AuditQueue bypassAuditQueue = new UTIL_BypassAudit.AuditQueue(UTIL_BypassAudit.SURFACE_DML);
+		bypassAuditQueue.queueSystemMode();
+		for(SObject record : records)
+		{
+			bypassAuditQueue.recordOperation(String.valueOf(record.getSObjectType()), OPERATION_INSERT, 1);
+		}
+		bypassAuditQueue.flush();
 	}
 
 	/**

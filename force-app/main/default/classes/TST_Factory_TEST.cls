@@ -45,9 +45,20 @@ private class TST_Factory_TEST
 	private static final Integer MEMORY_CACHE_KEY_LENGTH = 20;
 
 	/**
-	 * @description The start of the target of a bypass entry for a system-mode read. The object's name follows it.
+	 * @description The start of the target of a bypass entry for a read or a save in system mode. The object's name
+	 * follows it.
 	 */
 	private static final String SYSTEM_MODE_TARGET_PREFIX = 'system-mode:';
+
+	/**
+	 * @description The operation a bypass entry names for a save that inserts records.
+	 */
+	private static final String INSERT_OPERATION = 'insert';
+
+	/**
+	 * @description The row count of a bypass entry for a save of one record.
+	 */
+	private static final Integer ONE_ROW = 1;
 
 	/**
 	 * @description The query threshold for the logger settings tests; each log gets a distinct value so a swapped field shows.
@@ -1121,6 +1132,213 @@ private class TST_Factory_TEST
 		TST_Factory.insertUser(SEL_Profile.PROFILE_STANDARD_USER);
 
 		Assert.isNull(QRY_Engine.getCopyFromMemoryCache(key), 'Saving a user through the factory should empty the memory cache');
+	}
+
+	/**
+	 * @description Outside a test, the factory's insert of a setup record skips the user's object and field permission
+	 * checks, so it writes one bypass entry for the User object. The test asks the factory to behave as it does outside a
+	 * test. The entry counts the row and names this test as the code that called the factory.
+	 *
+	 * @see UTIL_BypassAudit.isTestBuilderSaveRecorded
+	 * @see TST_Factory.insertUser
+	 */
+	@IsTest
+	private static void shouldRecordASetupRecordInsertMadeOutsideATest()
+	{
+		holdAuditEntriesInMemory();
+		UTIL_BypassAudit.isTestBuilderSaveRecordedInsideTest = true;
+
+		Test.startTest();
+		User testUser = TST_Factory.insertUser(SEL_Profile.PROFILE_STANDARD_USER);
+		Test.stopTest();
+
+		Assert.isNotNull(testUser.Id, 'Expected the factory to save the user');
+		List<Map<String, Object>> entries = UTIL_BypassAudit_TEST.findBufferedBypassEntries(UTIL_BypassAudit.SURFACE_DML, UTIL_String.EMPTY);
+		Assert.areEqual(1, entries.size(), 'Expected one bypass entry, got ' + entries);
+		Map<String, Object> entry = entries[0];
+		Assert.areEqual(SYSTEM_MODE_TARGET_PREFIX + String.valueOf(User.SObjectType), entry.get(UTIL_BypassAudit.CONTEXT_TARGET),
+				'Expected the system mode target of the User object');
+		Assert.areEqual(INSERT_OPERATION, entry.get(UTIL_BypassAudit.CONTEXT_OPERATION), 'Expected the entry to name the insert operation');
+		Assert.areEqual(String.valueOf(ONE_ROW), String.valueOf(entry.get(UTIL_BypassAudit.CONTEXT_ROW_COUNT)), 'Expected the entry to count one row');
+		String caller = (String)entry.get(UTIL_BypassAudit.CONTEXT_CALLER);
+		if(String.isBlank(UTIL_System.getManagedPackageNamespace()))
+		{
+			String expectedStart = TST_Factory_TEST.class.getName() + '.shouldRecordASetupRecordInsertMadeOutsideATest';
+			Assert.isTrue(caller?.startsWith(expectedStart) == true, 'Expected the caller to start with ' + expectedStart + ', got ' + caller);
+		}
+		else
+		{
+			Assert.areEqual(UTIL_BypassAudit.class.getName() + '.emit', caller, 'Expected the fallback caller in a namespaced org, got ' + caller);
+		}
+	}
+
+	/**
+	 * @description Inside a test, the factory's insert of a setup record writes no bypass entry, even when the test turns
+	 * logging on. Test data must not add entries to a test that reads the audit.
+	 *
+	 * The test also makes one save of its own in system mode, which must be recorded. That proves the audit was on, so
+	 * the only entry found must be the test's own.
+	 *
+	 * @see UTIL_BypassAudit.isTestBuilderSaveRecorded
+	 * @see TST_Factory.insertUser
+	 */
+	@IsTest
+	private static void shouldRecordNothingForASetupRecordInsertInsideATest()
+	{
+		holdAuditEntriesInMemory();
+
+		Test.startTest();
+		User testUser = TST_Factory.insertUser(SEL_Profile.PROFILE_STANDARD_USER);
+		saveOneRecordInSystemMode();
+		Test.stopTest();
+
+		Assert.isNotNull(testUser.Id, 'Expected the factory to save the user');
+		assertOnlyTheEntryOfTheTestsOwnSave();
+	}
+
+	/**
+	 * @description Outside a test, the factory's insert of several users writes one bypass entry for the User object,
+	 * and that entry counts every user saved. The test asks the factory to behave as it does outside a test.
+	 *
+	 * @see UTIL_BypassAudit.isTestBuilderSaveRecorded
+	 * @see TST_Factory.insertUsers
+	 */
+	@IsTest
+	private static void shouldRecordOneEntryCountingEveryUserInserted()
+	{
+		holdAuditEntriesInMemory();
+		UTIL_BypassAudit.isTestBuilderSaveRecordedInsideTest = true;
+
+		Test.startTest();
+		List<User> users = TST_Factory.insertUsers(SEL_Profile.PROFILE_STANDARD_USER, NUMBER_OF_SAVED_USERS);
+		Test.stopTest();
+
+		Assert.areEqual(NUMBER_OF_SAVED_USERS, users.size(), 'Expected the factory to save every user');
+		List<Map<String, Object>> entries = UTIL_BypassAudit_TEST.findBufferedBypassEntries(UTIL_BypassAudit.SURFACE_DML, UTIL_String.EMPTY);
+		Assert.areEqual(1, entries.size(), 'Expected one bypass entry, got ' + entries);
+		Map<String, Object> entry = entries[0];
+		Assert.areEqual(SYSTEM_MODE_TARGET_PREFIX + String.valueOf(User.SObjectType), entry.get(UTIL_BypassAudit.CONTEXT_TARGET),
+				'Expected the system mode target of the User object');
+		Assert.areEqual(INSERT_OPERATION, entry.get(UTIL_BypassAudit.CONTEXT_OPERATION), 'Expected the entry to name the insert operation');
+		Assert.areEqual(String.valueOf(NUMBER_OF_SAVED_USERS), String.valueOf(entry.get(UTIL_BypassAudit.CONTEXT_ROW_COUNT)),
+				'Expected the entry to count every user saved');
+	}
+
+	/**
+	 * @description Outside a test, one insert of setup records of two objects writes one bypass entry for each object,
+	 * each with the number of records of that object. The test asks the factory to behave as it does outside a test.
+	 * insertUserWithOneHiddenField saves the object permission row and the field permission rows in one list.
+	 *
+	 * The number of field permission rows is taken from the org's field definitions: one row for each field that can
+	 * carry a field permission, except the hidden field.
+	 *
+	 * @see UTIL_BypassAudit.isTestBuilderSaveRecorded
+	 * @see TST_Factory.insertUserWithOneHiddenField
+	 */
+	@IsTest
+	private static void shouldRecordOneEntryForEachObjectOfASetupRecordInsert()
+	{
+		holdAuditEntriesInMemory();
+		UTIL_BypassAudit.isTestBuilderSaveRecordedInsideTest = true;
+
+		Test.startTest();
+		User hiddenFieldUser = TST_Factory.insertUserWithOneHiddenField
+				(
+						SEL_Profile.PROFILE_STANDARD_USER,
+						new List<SObjectType> {Foobar__c.SObjectType},
+						new List<SObjectField> {ObjectPermissions.PermissionsRead},
+						Foobar__c.Email__c
+				);
+		Test.stopTest();
+
+		Assert.isNotNull(hiddenFieldUser.Id, 'Expected the factory to save the user');
+		List<SObjectField> grantedFields = getFieldsThatCarryAFieldPermission(Foobar__c.SObjectType);
+		grantedFields.remove(grantedFields.indexOf(Foobar__c.Email__c));
+		// ObjectPermissions and FieldPermissions each have a field named SobjectType, so the type token comes from an instance.
+		String objectPermissionsTarget = SYSTEM_MODE_TARGET_PREFIX + String.valueOf(new ObjectPermissions().getSObjectType());
+		String fieldPermissionsTarget = SYSTEM_MODE_TARGET_PREFIX + String.valueOf(new FieldPermissions().getSObjectType());
+		Assert.areEqual(String.valueOf(ONE_ROW), assertOneEntryAndGetRowCount(objectPermissionsTarget), 'Expected the ObjectPermissions entry to count its one row');
+		Assert.areEqual(String.valueOf(grantedFields.size()), assertOneEntryAndGetRowCount(fieldPermissionsTarget),
+				'Expected the FieldPermissions entry to count each of its rows');
+	}
+
+	/**
+	 * @description An insert of an empty list of setup records writes no bypass entry, even when the factory behaves as
+	 * it does outside a test. Nothing was saved, so nothing skipped the user's permission checks.
+	 *
+	 * The test also makes one save of its own in system mode, which must be recorded. That proves the audit was on, so
+	 * the only entry found must be the test's own.
+	 *
+	 * @see UTIL_BypassAudit.isTestBuilderSaveRecorded
+	 * @see TST_Factory.insertUsers
+	 */
+	@IsTest
+	private static void shouldRecordNothingForAnEmptySetupRecordInsert()
+	{
+		holdAuditEntriesInMemory();
+		UTIL_BypassAudit.isTestBuilderSaveRecordedInsideTest = true;
+
+		Test.startTest();
+		List<User> users = TST_Factory.insertUsers(new List<User>());
+		saveOneRecordInSystemMode();
+		Test.stopTest();
+
+		Assert.isTrue(users.isEmpty(), 'Expected the factory to save no user');
+		assertOnlyTheEntryOfTheTestsOwnSave();
+	}
+
+	/**
+	 * @description Saves one Foobar__c record through DML_Transaction in system mode. The test data builders do not make
+	 * this save, so it always writes a bypass entry while logging is on. A test uses it to show that the audit was on.
+	 */
+	private static void saveOneRecordInSystemMode()
+	{
+		DML_Transaction recordedTransaction = new DML_Transaction();
+		recordedTransaction.setAccessLevel(AccessLevel.SYSTEM_MODE);
+		recordedTransaction.doInsert(TST_Factory.newFoobar());
+		recordedTransaction.commitWork();
+	}
+
+	/**
+	 * @description Checks that the audit buffer holds exactly one save entry, the one written by
+	 * saveOneRecordInSystemMode: the system mode target of Foobar__c, counting one row.
+	 */
+	private static void assertOnlyTheEntryOfTheTestsOwnSave()
+	{
+		List<Map<String, Object>> entries = UTIL_BypassAudit_TEST.findBufferedBypassEntries(UTIL_BypassAudit.SURFACE_DML, UTIL_String.EMPTY);
+		Assert.areEqual(1, entries.size(), 'Expected only the entry of the test\'s own save, got ' + entries);
+		Assert.areEqual(SYSTEM_MODE_TARGET_PREFIX + String.valueOf(Foobar__c.SObjectType), entries[0].get(UTIL_BypassAudit.CONTEXT_TARGET),
+				'Expected the system mode target of the test\'s own save');
+		Assert.areEqual(String.valueOf(ONE_ROW), String.valueOf(entries[0].get(UTIL_BypassAudit.CONTEXT_ROW_COUNT)), 'Expected the test\'s own save to count one row');
+	}
+
+	/**
+	 * @description Checks that the audit buffer holds exactly one save entry for one target, an insert, and gives its
+	 * row count. It fails the test unless exactly one entry names that target, because a save writes one entry for each
+	 * object.
+	 *
+	 * @param target The target of the entry, such as system-mode:FieldPermissions.
+	 *
+	 * @return The row count of the entry, as text.
+	 */
+	private static String assertOneEntryAndGetRowCount(String target)
+	{
+		List<Map<String, Object>> entries = UTIL_BypassAudit_TEST.findBufferedBypassEntries(UTIL_BypassAudit.SURFACE_DML, target);
+		Assert.areEqual(1, entries.size(), 'Expected one entry for ' + target + ', got ' + entries);
+		Assert.areEqual(target, entries[0].get(UTIL_BypassAudit.CONTEXT_TARGET), 'Expected the entry to name exactly ' + target);
+		Assert.areEqual(INSERT_OPERATION, entries[0].get(UTIL_BypassAudit.CONTEXT_OPERATION), 'Expected the entry to name the insert operation');
+		return String.valueOf(entries[0].get(UTIL_BypassAudit.CONTEXT_ROW_COUNT));
+	}
+
+	/**
+	 * @description Turns logging on for the bypass audit tests and keeps the entries in memory instead of saving them,
+	 * so a test can read them from the audit buffer.
+	 */
+	private static void holdAuditEntriesInMemory()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		TST_Factory.setupLoggerForTest();
+		LOG_Builder.suspendSaving();
 	}
 
 	/**
