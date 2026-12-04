@@ -770,7 +770,7 @@ box, three rules fire:
 
 - **`MaskSecretKeys`** redacts common secret JSON keys (`password`, `token`, `apiKey`, `authorization`,
   `bearer`, `client_secret`, `private_key`, `access_token`, `refresh_token`).
-- **`MaskPaymentCard`** redacts 13–19 digit sequences that pass the Luhn (mod-10) checksum, covering all
+- **`MaskPaymentCard`** redacts card numbers, covering all
   major card brands; the digits may be separated by spaces or hyphens. (This replaces the original
   `MaskCreditCard` rule, which still ships, switched off. If you switch it on, switch its four targets on
   with it.)
@@ -778,7 +778,11 @@ box, three rules fire:
   with `eyJ` and has three dot-separated parts) as `[JWT_REDACTED]`.
 
 So if your outbound request body contains a `password` or a card number, the saved `ApiCall__c.Request__c`
-has them redacted. The actual HTTP request going over the wire is unchanged: only the stored copy is masked.
+has them redacted. A call sent at once sends what you wrote: only the saved record is masked. A call sent later from
+its saved record (queued, batched, a scheduled retry, or **Retry** on its issue) is not sent when a masking rule hid a
+value in its parameters. It is saved as `Aborted`, and the call record says why, as does its issue when the service
+logs issues. See
+[What happens when a rule hides a value KernDX needs later?](Data%20Masking%20-%20Guide.md#what-happens-when-a-rule-hides-a-value-kerndx-needs-later)
 
 - **Fourteen more rules ship as inactive templates** (SSN, IBAN, SWIFT/BIC, MBI, health keywords, email, US phone,
   AWS access key, URL basic auth, authorization header, private IPv4, postal address, free text, and

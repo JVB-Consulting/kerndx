@@ -51,7 +51,7 @@ UTIL_FormulaContext.AccountContext context = new UTIL_FormulaContext.AccountCont
 for(Account account : accounts)
 {
     context.setContext(null, account);
-    if((Boolean)formula.evaluate(context))
+    if((Boolean)formula.evaluate(context) == true)
     {
         // Account matches criteria
     }

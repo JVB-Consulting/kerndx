@@ -292,6 +292,10 @@ There are three ways to switch masking off:
 | One setting, with all its actions | Tick Bypass Execution on that setting. The setting is left out entirely, so masking stays on only if another setting for the object has Apply Masking ticked |
 | Every object in your org | Turn off the `MaskingFramework_Enabled` feature flag (Masking Framework Enabled) |
 
+In the managed package, the trigger setting of the framework's own objects, such as `ApiCall__c`, is protected, so you
+cannot tick Bypass Execution there. On those objects, only the `MaskingFramework_Enabled` feature flag, or making the
+object's masking targets or their rules inactive, switches masking off.
+
 **How it runs:**
 
 - **When:** on every **before-insert** and **before-update**, the dispatcher masks the records *before* the first trigger action fires, so
@@ -487,7 +491,8 @@ Bypass Execution: true
 1. Framework instantiates context class
 2. Sets newRecord/oldRecord properties
 3. Evaluates formula using FormulaEval
-4. Only records where formula = true are passed to action
+4. Only records where the formula is true are passed to the action. A formula that gives no answer (null) counts as not
+   true. When no record matches, the action is still created and called, with empty lists of records.
 
 If your context class also implements `kern.UTIL_ValidationRule.INT_BulkValidationContext`, its `preLoad()` method runs before the formula
 is checked, as it does for validation rules:
@@ -529,6 +534,27 @@ TEXT(newRecord.Industry) <> TEXT(oldRecord.Industry)
 
 Industry is a picklist field. A formula cannot compare a picklist with `=` or `<>`, so turn it into text with `TEXT()`
 first. On API Call and API Issue, write `TEXT(newRecord.Status__c) = "Failed"`, for example.
+
+An entry formula cannot use `ISCHANGED`, `PRIORVALUE` or `ISNEW`. A formula that uses one is refused when the action runs, and
+the save fails with that error. To find out whether a field changed, compare its old and new values instead, as in
+`TEXT(newRecord.Industry) <> TEXT(oldRecord.Industry)` above.
+
+A formula can also give no answer (null) instead of true or false. The framework treats no answer as not true: the action
+does not run for that record, the save goes through, and nothing is logged.
+
+These give no answer when the field is blank:
+
+- `CONTAINS()` and `BEGINS()`, also inside `NOT()`, and also on a picklist inside `TEXT()`;
+- any comparison of a date field or a date and time field, such as `newRecord.CloseDate <> oldRecord.CloseDate`.
+
+So a formula that compares the old and the new value of a date does not run the action when the date is filled for the
+first time, or when it is cleared. It runs the action only when both dates are filled and differ. To run the action in
+those two cases as well, write
+`OR(ISBLANK(newRecord.CloseDate) <> ISBLANK(oldRecord.CloseDate), newRecord.CloseDate <> oldRecord.CloseDate)`. It runs
+the action when the date is filled for the first time, cleared, or changed, and not when it stays blank or stays the same.
+
+For "does not contain", write `OR(ISBLANK(newRecord.Name), NOT(CONTAINS(newRecord.Name, "x")))`. It is true for a blank
+name and for a name without an x.
 
 **Custom Context Classes (for custom objects or advanced business logic):**
 
@@ -2482,7 +2508,8 @@ TriggerSetting__mdt:
   Bypass Execution: true
 ```
 
-**Effect:** All actions for Account are bypassed.
+**Effect:** All actions for Account are bypassed. The setting's Apply Masking no longer counts either, so Account is
+masked only if another of its trigger settings has Apply Masking ticked.
 
 **Programmatic Bypass:**
 
@@ -2499,6 +2526,14 @@ DML_Builder.newTransaction().doInsert(new Account(Name = 'Test')).execute();
 // Clear bypass
 TRG_Base.clearBypass(Account.SObjectType);
 ```
+
+> **A bypass does not switch data masking off.** While an object is bypassed, its trigger actions are skipped, but
+> before insert and before update its records are still masked when masking is set up for the object. A masking rule set to
+> `BlockDml` still refuses the save when it fails.
+>
+> A bypass lasts until the end of the transaction. To save records without masking, use one of the
+> [three ways to switch masking off](#applymasking__c-subscriber-controlled) instead. They stay as you set them until
+> you switch them back.
 
 #### Action-Level Bypass (TriggerAction__mdt)
 
@@ -2605,12 +2640,15 @@ Declarative orgs can toggle bypasses from Flow without Apex:
 
 | Invocable | What it does |
 |---|---|
-| `FLOW_BypassTrigger` | Accepts a `DTO_Request` with `action` (`BYPASS` / `CLEAR` / `CLEAR_ALL`), `bypassType` (`OBJECT_NAME` / `CLASS_NAME`), and `name` (the SObject API name or action class name). |
+| The Trigger Bypass Flow action (`FLOW_BypassTrigger`) | Accepts a `DTO_Request` with `action` (`BYPASS` / `CLEAR` / `CLEAR_ALL`), `bypassType` (`OBJECT_NAME` / `CLASS_NAME`), and `name` (the SObject API name or action class name). |
 | `FLOW_CheckTriggerBypassed` | The companion: reports whether a bypass is currently in effect. |
 
 Flow Builder offers the `action` and `bypassType` values as picklists in the action's property panel (for both
 invocables), so you pick them rather than typing the raw values. Both emit the same `BypassEvent`-category audit log as
 the Apex API, so Flow-driven bypasses show up in the same audit trail.
+
+A Flow bypass of an object (`OBJECT_NAME`) works like `TRG_Base.bypass`: it skips the object's trigger actions, and it
+does not switch data masking off (see [Object-Level Bypass](#object-level-bypass-triggersetting__mdt)).
 
 ### Feature Flag Integration
 
@@ -3326,6 +3364,9 @@ private static void bypass_givenBypassed_shouldSkipAction()
 }
 ```
 
+A bypass does not switch data masking off in a test either. A test that saves records under a bypass and reads back a
+field that a masking target covers gets the masked value.
+
 ### Testing Action Coordination
 
 ```apex
@@ -3874,8 +3915,8 @@ The common mistakes that make trigger logic hard to maintain:
 4. **Always set `AllowRecursion__c` deliberately** - The field defaults to `true`, which suits most actions. Set it to `false` for actions whose
    own changes can fire the same trigger again (e.g., cascade updates that write to related records), so they cannot loop.
 
-5. **Use entry criteria to reduce processing** - Configure `EntryCriteriaFormula__c` on `TriggerAction__mdt` to skip actions when records do
-   not meet conditions. This avoids unnecessary class instantiation and execution for irrelevant records.
+5. **Use entry criteria to reduce processing** - Configure `EntryCriteriaFormula__c` on `TriggerAction__mdt` so an action gets only the
+   records that meet its conditions. The action is still called, with empty lists when no record matches, so write it to do nothing then.
 
 6. **Use caching actions for shared queries** - When multiple actions need the same related data, create a dedicated caching action with a
    low `Order__c` value that queries once and stores results in a static variable. Subsequent actions read from the cache instead of re-querying.
@@ -4070,6 +4111,8 @@ Order 40: TRG_CreateRelated
 1. Formula syntax error
 2. Context class properties don't match formula
 3. Context class not instantiable
+4. The formula gives no answer for a record with a blank field (see Entry Criteria Fields). The action is skipped for
+   that record, with no error and no log entry.
 
 **Solutions:**
 
@@ -4182,7 +4225,7 @@ DML_Builder.newTransaction().doInsert(tasks).execute();
 
 #### Issue: Recursion Loop
 
-**Symptoms:** Stack depth exceeded, governor limits.
+**Symptoms:** The trigger runs twice or more for one save, stack depth exceeded, governor limits.
 
 **Possible Causes:**
 

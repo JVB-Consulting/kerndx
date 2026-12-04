@@ -5,7 +5,7 @@ pageClass: reference
 description: "Logs an event within a Flow with correlation support. Use this to log messages, warnings, or errors during Flow execution."
 author: "Jason Van Beukering"
 group: "Logging"
-date: "December 2025, October 2026"
+date: "December 2025, November 2026"
 since: "1.0"
 category: apex
 ---
@@ -44,7 +44,9 @@ Logs an event within a Flow with correlation support. Use this to log messages, 
 @InvocableMethod(category='Logging' description='Logs a message within a Flow with correlation support.' label='Log Flow Event') global static void execute(List<FLOW_LoggerLog.DTO_Request> inputs)
 ```
 
-Logs an event within a Flow.
+Logs an event within a Flow. A request with a Fingerprint is grouped with every other entry that
+has the same key: one full row, then a count for each day. A request with a blank Fingerprint is saved as its
+own row.
 
 **Parameters**
 

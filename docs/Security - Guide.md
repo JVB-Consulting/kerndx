@@ -202,9 +202,17 @@ Each bypass call writes a `LogEntryEvent__e` record with category `BypassEvent`,
 | Saves: `DML_Builder.withSystemMode` / `bypassSharing` | Yes |
 | Validations: `UTIL_ValidationRule.bypassObject` / `bypassGroup` / `bypassRule` | Yes |
 | `withUserMode()`, `withSharing()` and `stripInaccessible()` | No: they turn no check off |
-| Three lower-level save methods your code can call directly: `DML_Transaction.setAccessLevel(AccessLevel.SYSTEM_MODE)`, `DML_Transaction.commitWork(false)`, and `PROC_ExecuteDML` built with `AccessLevel.SYSTEM_MODE` | Yes. A `DML_Transaction` commit writes one entry per object it saves (`system-mode:Account`, `sharing:Account`), once per `commitWork` call and only when it saves records. `PROC_ExecuteDML` writes one entry when you build it, before it has its records, so the target is `system-mode` with the operation and no object |
+| Three lower-level save methods your code can call directly: `DML_Transaction.setAccessLevel(AccessLevel.SYSTEM_MODE)`, `DML_Transaction.commitWork(false)`, and `PROC_ExecuteDML` built with `AccessLevel.SYSTEM_MODE` | Yes. A `DML_Transaction` commit writes one entry per object it saves (`system-mode:Account`, `sharing:Account`), once per `commitWork` call and only when it saves records. `PROC_ExecuteDML` writes one entry when you build it, before it has its records, so the target is `system-mode` with the operation and no object. Call `setAccessLevel` before `commitWork`: a call made while the save runs is refused (see below the table) |
+| `TST_Builder` (`build()`, `buildList()`) and the `TST_Factory` methods that save users and permission set assignments (`insertUsers`, `insertUser`, `newUserWithPermissionSet`, `createPermissionSetAssignments`), run outside a test, for example from anonymous Apex | Yes. They save in system mode, so each save writes one entry for each object it saves, such as `system-mode:Account`, with the operation (`insert`) and the row count. `ClassMethod__c` names the code that called the builder; from anonymous Apex it shows `AnonymousBlock`. Inside a test they write no entry |
 | A selector that overrides `SEL_Base.systemModeRequired()` | No: it is a design choice written in the selector's own source, where code review sees it, not a call that turns a check off |
 | The framework's own reads and saves in system mode that no call of yours asked for, such as logging and resolving API issues, setting up the Health Check's scheduled jobs and reading the recipients of the Send Email (Flow-Delegated) and Log Activity action | No: they are the framework's own work, not a check your code turned off |
+
+A save through `DML_Transaction` runs in the access level set before `commitWork` was called, so its entry always
+names the level the save really ran in. While `commitWork` runs, `setAccessLevel` throws a
+`UTIL_Exceptions.IllegalStateException` with the message "The access level cannot be changed while the save is
+running. Set it before calling commitWork." That covers a call from a save hook, such as `onDMLStarting`, and from any
+method a hook calls. The DML guide has the details:
+[When can I change the access level of a save?](DML%20-%20Guide.md#when-can-i-change-the-access-level-of-a-save)
 
 Two switches turn the whole audit off:
 
@@ -280,7 +288,9 @@ of the bypass. That is the case for:
   as a background job. A read it makes before the job starts, and a call of yours to its `execute` method, record your class;
 - an API service that calls `setAccessLevel(AccessLevel.SYSTEM_MODE)` in its own code and leaves the save to the
   framework. The entry is written when the save runs and names the class that started the save, so when the framework
-  starts it (a send in the background, for example), `ClassMethod__c` shows a framework class instead of yours.
+  starts it (a send in the background, for example), `ClassMethod__c` shows a framework class instead of yours. Such a
+  call must come before the save starts: a call from a save hook, or from a method the framework calls during the save,
+  is refused.
 
 How the audit class reads depends on how the framework is installed:
 
@@ -760,7 +770,7 @@ Masking rewrites the value of **text-shaped fields** as records are saved, follo
 | **Regex**       | A regular expression matched against the whole value; matches are replaced (capture groups `$1`, `$2` supported) | Free-text redaction                       |
 | **JSON by Key** | A regex matched against JSON *keys*; the value under each matching key is replaced, at any nesting depth | Redacting `password` / `token` values inside a JSON payload |
 | **Exact Match** | A literal substring; every occurrence is replaced                                                       | A known fixed string                              |
-| **Credit Card** | Like Regex, but each match must also pass the Luhn (mod-10) checksum                                    | Card-number redaction without catching ordinary long digit runs |
+| **Credit Card** | Like Regex, but each match must also pass the Luhn (mod-10) checksum                                    | Card-number redaction without catching most ordinary long digit runs |
 
 Out of the box, the logging, web-service, and async-chain subsystems mask their own records. Request and response bodies, async-chain payloads, and integration error records have card numbers and credential-shaped values redacted before they are saved. The shipped rules cover categories such as Contact, Personal, Payment, Health, Credentials, Financial, Identity, and Network.
 

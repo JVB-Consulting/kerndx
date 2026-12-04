@@ -530,12 +530,16 @@ Out of the box, three rules fire:
 
 - **`MaskSecretKeys`**: redacts common secret JSON keys (`password`, `token`, `apiKey`, `authorization`, `bearer`, `client_secret`, `private_key`, `access_token`,
   `refresh_token`).
-- **`MaskPaymentCard`**: redacts 13–19 digit sequences that pass the Luhn (mod-10) checksum, covering all major card brands; digits may be separated by spaces or hyphens.
+- **`MaskPaymentCard`**: redacts card numbers, covering all major card brands; digits may be separated by spaces or hyphens.
   (Replaces the original `MaskCreditCard` rule, which still ships, switched off. If you switch it on, switch its four targets on with it.)
 - **`MaskJwt`**: redacts JSON Web Tokens (the signed access tokens many APIs pass around; each one starts with `eyJ` and has three dot-separated parts) as `[JWT_REDACTED]`.
 
 So if a caller posts a body containing a `password` or card number, the persisted `ApiCall__c.Request__c` has those redacted. The response you generate and return to the caller is
 untouched.
+
+When **Idempotency Enabled** is on (see [Idempotency](#idempotency)), a caller that repeats a request with the same Idempotency-Key normally gets the first call's stored response again. When a masking rule hid a value in the
+first call's stored data, the repeat gets HTTP 409 instead, because the stored copy no longer holds the real value. See
+[What happens when a rule hides a value KernDX needs later?](Data%20Masking%20-%20Guide.md#what-happens-when-a-rule-hides-a-value-kerndx-needs-later)
 
 Fourteen more rules ship as inactive templates: SSN, IBAN, SWIFT/BIC, MBI, health keywords, email, US phone, AWS access key, URL basic auth, authorization header, private IPv4, postal address,
 free text, and international phone. To turn one on, set `kern__MaskingRule__mdt.IsActive__c = true` and add a `kern__MaskingTarget__mdt` record wiring the rule to the field(s)

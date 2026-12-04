@@ -19,7 +19,7 @@
  *
  * @group Query Infrastructure
  *
- * @date February 2026, November 2026
+ * @date February 2026, December 2026
  *
  * @since 1.0
  *
@@ -3393,7 +3393,9 @@ global inherited sharing class QRY_Builder
 		}
 
 		/**
-		 * @description Configures the query to select ALL fields on the object.
+		 * @description Asks for every field on the object. A field the running user cannot read is left out of the query, even
+		 * when the query runs in system mode (without the user's permissions). It also leaves out compound address and
+		 * location fields, file content fields and encrypted text fields.
 		 *
 		 * @return Builder for chaining
 		 *

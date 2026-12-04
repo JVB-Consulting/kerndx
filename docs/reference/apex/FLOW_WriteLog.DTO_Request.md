@@ -30,6 +30,7 @@ Data Transfer Object (DTO) for log requests, specifying log level, message detai
 |-------|-------------|
 | global [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) [classMethod](#classmethod) | An optional class and method name for context. |
 | global [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) [correlationId](#correlationid) | An optional correlation ID for tracing across transactions. |
+| global [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) [fingerprint](#fingerprint) | An optional key that turns on flood control for this entry. |
 | global [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) [logLevel](#loglevel) | The logging level (DEBUG, INFO, WARN, ERROR). |
 | global [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) [message](#message) | The detailed (long) message to log. |
 | global [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) [recordId](#recordid) | An optional record ID associated with the log entry. |
@@ -54,6 +55,37 @@ An optional class and method name for context.
 **Type:** [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm)
 
 An optional correlation ID for tracing across transactions.
+
+### fingerprint
+
+```apex
+@InvocableVariable(required=false description='Optional. Groups entries about the same problem: the first is saved in full, and each repeat only adds one to a count for the day. Use a fixed name for the kind of problem, such as order-sync-failed. Do not put a record Id or a time in it. If you do, every entry is saved in full and also gets its own count row.' label='Fingerprint') global String fingerprint
+```
+
+**Type:** [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm)
+
+An optional key that turns on flood control for this entry. Flood control stops one problem
+from filling the log. The first entry with a key is saved in full. Each repeat with the same key only adds one
+to a count for the day. Leave it blank to save every entry as its own row.
+
+Use a key that names the kind of problem and never changes, such as 'order-sync-failed'. Never put a record
+Id or a time in the key. If you do, every entry is saved in full and also gets its own count row, so the log
+grows faster, not slower.
+
+The key goes to LOG_Builder.LogEntry.withFingerprint, so it follows the same rules as a key set from Apex.
+Spaces at the start and end are removed. A key longer than 200 characters, or one that starts with
+'bypass:', is saved as its hash (a fixed-length code worked out from the key), and the entry's context keeps
+the key as given.
+
+**Example**
+
+```apex
+FLOW_WriteLog.DTO_Request dtoRequest = new FLOW_WriteLog.DTO_Request();
+dtoRequest.logLevel = 'ERROR';
+dtoRequest.message = 'Order sync failed';
+dtoRequest.fingerprint = 'order-sync-failed';
+FLOW_WriteLog.writeLog(new List<FLOW_WriteLog.DTO_Request> {dtoRequest});
+```
 
 ### logLevel
 

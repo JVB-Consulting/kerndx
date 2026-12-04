@@ -881,7 +881,7 @@ language.** Until now, the only way to show a label was a property on the contex
 - The Error Message field's description and help text say this on new installs. An upgrade keeps the earlier help text,
   which says that Custom Labels are not resolved.
 
-Read more: [Multi-Language Support](../docs/Validation%20-%20Guide.md#multi-language-support) in the Validation guide. See
+Read more: [Custom Labels in Error Messages](../docs/Validation%20-%20Guide.md#custom-labels-in-error-messages) in the Validation guide. See
 also: [A label in a validation error message is filled](#a-label-in-a-validation-error-message-is-filled).
 
 ## Bulk retry skips a request with an issue that failed permanently

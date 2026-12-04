@@ -339,6 +339,8 @@ Rename `ACME_ClassTypeResolver` to suit your org. Two steps then happen outside 
 1. Deploy the class like any other Apex (Salesforce blocks creating Apex through a setup screen in production).
 2. Register its name on the Class Type Resolver custom metadata record so the framework knows to call it.
 
+Once it is registered, the resolver also lets the Scheduled Job editor suggest your `public` Schedulable classes as you type their name; see [Your class is not in the list](Fast%20Start%20-%20Scheduled%20Jobs.md#your-class-is-not-in-the-list-type-its-name) in the Scheduled Jobs Fast Start.
+
 For the full walkthrough, see [Type Resolution](Code%20Conventions%20-%20Guide.md#type-resolution) in the Code Conventions Guide.
 
 **Feature flags.** KernDX has no dedicated screen for these; you manage them as records and read them in code. See the [Feature Flags Guide](Feature%20Flags%20-%20Guide.md) for how to define and check a flag.

@@ -118,6 +118,9 @@ Rules**, then **New**, and save a record with these values:
 | Severity              | `kern__Severity__c`            | `Error`                                  |
 | Validation Rule Group | `kern__ValidationRuleGroup__c` | `AccountValidation`                      |
 
+You can also write `{!$Label.YourLabel}` in **Error Message**, and the user sees the text of that Custom Label (see
+[Custom Labels in Error Messages](Validation%20-%20Guide.md#custom-labels-in-error-messages)).
+
 #### Step 1.4: Pull the three records into your project
 
 **In the terminal**, pull all three records in one command:

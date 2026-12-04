@@ -146,7 +146,8 @@ build and manage the package yourself.
 >   of it is meant to be called from test code (`@IsTest`).
 > - `TST_Builder` and the `TST_Factory` methods run from anonymous Apex and from an `@IsTest` class in your org. That
 >   is also how you fill a sandbox with records to click through (see
->   [How do I seed a sandbox or scratch org?](#how-do-i-seed-a-sandbox-or-scratch-org)).
+>   [How do I seed a sandbox or scratch org?](#how-do-i-seed-a-sandbox-or-scratch-org)). Outside a test, each save is
+>   recorded in the bypass audit, because it skips the running user's permission checks.
 > - Framework configuration records for your tests (trigger settings, validation rules, masking) are deployed as
 >   `CustomMetadata` records via XML (see [Framework Metadata](#framework-metadata-triggers-and-validations)).
 
@@ -735,6 +736,13 @@ user needs a free seat for its profile's licence, and a profile with that exact 
   permission checks that apply to the user running the script, so it can fill fields that user could
   not edit on screen. Record sharing is unchanged. Check the result as the people who will use the
   org, not as yourself.
+- **Each save is recorded in the bypass audit.** The bypass audit is the log of times code turned a
+  safety check off. A save made outside a test writes one entry for each object it saves. The entry
+  holds the target (`system-mode:Account`, for example), the operation (`insert`), the number of
+  rows, and the code that called the builder: from a script that is `AnonymousBlock`. The script
+  above writes three entries: `Account` with 3 rows, `Contact` with 6 rows and `User` with 1 row.
+  Inside a test no entry is written. See
+  [How do I see who turned a check off?](Security%20-%20Guide.md#how-do-i-see-who-turned-a-check-off)
 - **Defaults are random, and only required fields are filled.** Every required field you do not
   override gets a valid random value: names, emails, dates, picklist entries.
 - **Fields Salesforce does not require stay empty.** List the ones people will see on screen with

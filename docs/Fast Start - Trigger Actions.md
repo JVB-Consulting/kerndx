@@ -473,6 +473,13 @@ global inherited sharing class TRG_AccountIndustryChanged extends kern.TRG_Base
 Update the physical trigger to declare `after update`, create a matching `TriggerAction__mdt` record
 with `Event__c = After Update` and `TriggerSetting__c = Account`.
 
+When a field change is the only reason for the `if`, you can leave the `if` out: put the entry formula
+`TEXT(newRecord.Industry) <> TEXT(oldRecord.Industry)` on the trigger action record, and the framework runs the action
+only for the records whose Industry changed, with no code (see
+[Entry Criteria Fields](Triggers%20-%20Guide.md#entry-criteria-fields-subscriber-controlled)). A comparison of a date
+field gives no answer when the date is blank. An action with a formula such as
+`newRecord.CloseDate <> oldRecord.CloseDate` does not run when the date is filled for the first time or cleared.
+
 ### Bypass Mechanisms
 
 Sometimes you need to turn a trigger off for a moment, for example during a one-off data fix. You can do this

@@ -37,7 +37,7 @@
  *
  * @group Utilities
  *
- * @date January 2026, November 2026
+ * @date January 2026, December 2026
  *
  * @since 1.0
  *
@@ -90,7 +90,7 @@ global inherited sharing class UTIL_FormulaContext
 	 * for(Account account : accounts)
 	 * {
 	 *     context.setContext(null, account);
-	 *     if((Boolean)formula.evaluate(context))
+	 *     if((Boolean)formula.evaluate(context) == true)
 	 *     {
 	 *         // Account matches criteria
 	 *     }

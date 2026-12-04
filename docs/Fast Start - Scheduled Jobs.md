@@ -42,7 +42,7 @@ does the scheduling whenever you save that record. Here are the pieces you'll wo
 |------------------------------|-------------------------------------------------------------------------------------------------------------------------------|
 | `kern.SCHED_Base`            | The base your class extends: it declares the parameters the job takes, and reads their values with the right type             |
 | `kern__ScheduledJob__c`      | The record: which class runs, when, whether it is switched on, and where it runs                                              |
-| The Scheduled Jobs editor    | New and Edit on the record: suggests your classes, takes a name you type, keeps a job's time zone, and previews the next run  |
+| The Scheduled Jobs editor    | New and Edit: suggests your classes, checks a typed name, says why it is refused, keeps the time zone, previews the next run  |
 | The job runner               | A few platform scheduled jobs that start every job set to run on it; you switch it on from the Kern Home tab                  |
 | Kern Job Runner Management   | The permission set that lets you put jobs on the runner and run them now                                                      |
 
@@ -496,20 +496,50 @@ the one that holds `sfdx-project.json`, and run the command again.
 
 #### Your class is not in the list: type its name
 
-The editor keeps its list of classes for up to eight hours, so a class deployed since the list was stored is not
-suggested yet. Type `FastStart_ScheduledJob_DEMO` into Class Name and leave the field: the editor checks the name you
-typed and accepts it.
+You can always type the full name. Type `FastStart_ScheduledJob_DEMO` into Class Name and leave the field: the editor
+checks the name you typed and accepts it.
 
-#### The field says no class of that name can be scheduled
+Where the suggestions come from:
 
-Under Class Name you see `No class named FastStart_ScheduledJob_DEMO can be scheduled. Check the spelling, that the
-class is deployed to this org, and that it implements Schedulable.` The causes you can reach in this guide:
+- **The list the field opens with** holds the framework's Schedulable classes and your `global` ones. If your org
+  stored a list of class names by hand under the key `SchedulableClasses` (for example with
+  `kern.UTIL_Cache.org().put('SchedulableClasses', classNames)`), those names are added to it.
+- **Your `public` Schedulable classes** are not in that list. If your org has a Type Resolver, type two characters or
+  more of the name. After a short pause the field searches the class names, checks up to ten matching names at
+  a time, and adds each one that can be scheduled. While it looks, the list says `Looking for more classes…`. When
+  more names match than it checked, it says `More classes match. Keep typing to narrow the search.` With no Type
+  Resolver, the field does not search.
+- **Classes with a namespace prefix.** The search also finds your classes in your org's own namespace, and the
+  classes of other installed packages that your Type Resolver can reach. The field shows them with their namespace in
+  front, such as `yourns.ClassName`. You can also type a name with its namespace, such as `yourns.Class`, to search
+  that namespace only. A class with the same name as one the field already shows or has refused is not suggested,
+  even in another namespace: type its full name.
+- **Large installed packages.** In an org with large installed packages, the first names the search finds may be
+  other packages' classes that cannot be scheduled. The field checks them, drops them and does not ask about them
+  again, so keep typing to narrow the search.
+- **When KernDX is installed as a package, its own classes are not searched.** The list the field opens with already
+  holds every one you can schedule.
 
-- The name is misspelt. Any letter case works, but every letter must be there.
-- Step 1's deploy did not succeed. Run it again and check it prints `Status: Succeeded`.
-- The class is `public` and your org has no Type Resolver (see the "Why `global`?" note in Step 1).
-- The class declares a constructor. Remove it.
-- The class does not extend `kern.SCHED_Base`, which is what makes it schedulable.
+When nothing matches what you typed, the list says `Nothing to suggest. Press Enter to check this name.`
+
+Your browser keeps the list the field opens with. After you deploy a new class, reload the page to see it in the list.
+
+A user who may not create or edit Scheduled Job records sees no class list at all.
+
+#### The field refuses the class name
+
+While the editor checks a name, you see `Checking class…` under Class Name, and Save stays greyed out until the check
+has answered. When the name is refused, the field says why:
+
+| What the field says                                                                                             | What to do                                                                                                                                                                                           |
+|-----------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `No Apex class is named FastStart_ScheduledJob_DEMO.`                                                           | Check the spelling: any letter case works, but every letter must be there. Check that Step 1's deploy printed `Status: Succeeded`.                                                                   |
+| `KernDX cannot see FastStart_ScheduledJob_DEMO. Make the class global, or register a type resolver.`            | The class is `public` and no Type Resolver finds it. Make the class `global` (see the "Why `global`?" note in Step 1), or register a resolver that finds it.                                         |
+| `FastStart_ScheduledJob_DEMO does not compile:` followed by Salesforce's error                                  | The text after the colon is the first line of the compile error. Fix the class and deploy it again.                                                                                                  |
+| `FastStart_ScheduledJob_DEMO cannot be scheduled. The class does not implement Schedulable, or it is abstract.` | Make the class extend `kern.SCHED_Base`, which is what makes it schedulable, and make sure it is not abstract. If it declares a constructor, remove it: the field shows this text for that case too. |
+
+If the editor cannot find out why, it shows `No class named FastStart_ScheduledJob_DEMO can be scheduled. Check the
+spelling, that the class is deployed to this org, and that it implements Schedulable.` Work through the rows above.
 
 #### Save stays greyed out
 
@@ -605,8 +635,9 @@ Still stuck? [Tell us](https://github.com/JVB-Consulting/kerndx/issues/new?templ
   them with typed getters in `execute()`
 - **A `kern__ScheduledJob__c` record** schedules a class, either on a scheduled job of its own (at most hourly, one
   slot) or on the job runner (as often as every five minutes, no slot of its own)
-- **The Scheduled Jobs editor** suggests your classes, takes a class name you type, stamps your time zone on a new
-  record, and keeps the record's time zone when you edit it
+- **The Scheduled Jobs editor** suggests your classes (with a Type Resolver, it also finds your `public` ones as you
+  type), takes a class name you type and says why it refused one, stamps your time zone on a new record, and keeps the
+  record's time zone when you edit it
 - **The job runner** is switched on from the Kern Home tab; putting jobs on it needs the Kern Job Runner Management
   permission set, and in production an integration user activates it
 - **Run now** starts a job on the runner straight away; **Outcome** shows how the last run went, and a failed run's

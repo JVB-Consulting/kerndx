@@ -5,7 +5,7 @@ pageClass: reference
 description: "Utility class containing type resolution components for resolving Apex class types."
 author: "Jason Van Beukering"
 group: "Utilities"
-date: "March 2025, October 2026"
+date: "March 2025, November 2026"
 since: "1.0"
 category: apex
 ---

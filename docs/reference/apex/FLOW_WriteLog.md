@@ -5,7 +5,7 @@ pageClass: reference
 description: "Provides an invocable method for logging messages at specified levels (DEBUG, INFO, WARN, ERROR) from Salesforce flows. Allows control over log levels and additional details such as short messages and"
 author: "Jason Van Beukering"
 group: "Logging"
-date: "September 2025, October 2026"
+date: "September 2025, November 2026"
 since: "1.0"
 category: apex
 ---
@@ -56,6 +56,9 @@ FLOW_WriteLog.writeLog(new List<FLOW_WriteLog.DTO_Request> {request});
 
 Logs messages at specified levels with additional context, designed for use in Salesforce flows.
 Supports multiple messages with customizable log levels, short messages, record IDs, and class/method references for enhanced monitoring and troubleshooting.
+
+A request with a Fingerprint is grouped with every other entry that has the same key: one full row, then a
+count for each day. A request with a blank Fingerprint is saved as its own row.
 
 **Parameters**
 

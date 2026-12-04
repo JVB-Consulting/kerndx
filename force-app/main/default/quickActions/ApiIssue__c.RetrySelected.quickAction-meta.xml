@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <QuickAction xmlns="http://soap.sforce.com/2006/04/metadata">
     <actionSubtype>Action</actionSubtype>
-    <description>Runs the failed calls of the selected API issues again, in one background job.</description>
+    <description>Runs the failed calls of the selected API issues again, in background jobs.</description>
     <flowDefinition>RetrySelectedApiIssues</flowDefinition>
     <label>Retry Selected</label>
     <optionsCreateFeedItem>false</optionsCreateFeedItem>

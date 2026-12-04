@@ -28,7 +28,7 @@ What the action answers: the job, the count and a message for the person who ask
 
 | Field | Description |
 |-------|-------------|
-| global [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) [jobId](#jobid) | The id of the background job, empty when nothing was queued. |
+| global [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) [jobId](#jobid) | The id of the first background job, empty when nothing was queued. |
 | global [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) [message](#message) | What happened, in words you can show the person who asked. |
 | global [Integer](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_integer.htm) [queuedCount](#queuedcount) | How many of the issues were open and were handed to the job. |
 | global [Boolean](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_boolean.htm) [success](#success) | Whether the request was accepted: true when you hold the Retry API Issue permission and at least one issue was handed to the retry job, false otherwise. |
@@ -36,12 +36,12 @@ What the action answers: the job, the count and a message for the person who ask
 ### jobId
 
 ```apex
-@InvocableVariable(description='The id of the background job, empty when nothing was queued.' label='Job Id') global String jobId
+@InvocableVariable(description='The id of the first background job, empty when nothing was queued. Later jobs of the same retry have their own ids.' label='Job Id') global String jobId
 ```
 
 **Type:** [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm)
 
-The id of the background job, empty when nothing was queued.
+The id of the first background job, empty when nothing was queued. Later jobs of the same retry have their own ids.
 
 ### message
 

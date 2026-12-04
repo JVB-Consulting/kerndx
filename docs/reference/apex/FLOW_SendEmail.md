@@ -5,7 +5,7 @@ pageClass: reference
 description: "Provides an invocable entry point for sending emails via Salesforce Flow with advanced capabilities. Supports: Hybrid execution (Direct Apex or delegating to a secondary Flow). Custom Merge Fields (re"
 author: "Jason Van Beukering"
 group: "Email"
-date: "February 2026, October 2026"
+date: "February 2026, December 2026"
 since: "1.0"
 category: apex
 ---
@@ -20,7 +20,7 @@ category: apex
 global inherited sharing class FLOW_SendEmail
 ```
 
-Provides an invocable entry point for sending emails via Salesforce Flow with advanced capabilities. Supports: Hybrid execution (Direct Apex or delegating to a secondary Flow). Custom Merge Fields (replacing [placeholder] text). Conditional Activity Logging (using standard TargetObjectId or the Workflow Engine).
+Provides an invocable entry point for sending emails via Salesforce Flow with advanced capabilities. Supports: Hybrid execution (Direct Apex or delegating to a secondary Flow). Custom Merge Fields (replacing [placeholder] text). Conditional Activity Logging (using standard TargetObjectId or the Workflow Engine). The email is sent from the org-wide email address in orgWideEmailAddress, or from the running user when that is empty. A request that names an address that is not one of the org's verified org-wide email addresses is refused, and nothing is sent. The email is sent as the running user. Salesforce decides whether that user may use an org-wide email address, and the user needs access to the related record and to the email template. When Salesforce cannot send, success is false and errors holds Salesforce's message, or the framework's own message when Salesforce gives no reason. With standard activity logging (useStandardLogActivity true), Salesforce saves the activity with the running user's own rights, so that user must be able to create it. With custom logging, the framework saves its own Task whatever the user's rights.
 
 **Example**
 

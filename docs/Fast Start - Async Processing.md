@@ -419,9 +419,11 @@ step logs, and error messages all pass through the data masking framework first.
 - `MaskPaymentCard` blanks out card numbers that pass the standard card-number check (Luhn).
 
 **Don't pass credentials between steps in the chain context; use a Named Credential instead.** Putting a secret in
-the context, such as `context.put('password', userPassword)`, is safe once stored, but the scrubbing is permanent: a
-later step that re-reads the saved row sees only the redacted value, not the original. So the context cannot carry
-credentials for an authenticated callout.
+the context, such as `context.put('password', userPassword)`, is safe once stored, but the scrubbing is permanent: the
+real value is no longer stored, so the next step cannot run from it. The chain stops before its next step, and the run
+ends `Failed` with the error "The chain stopped before its next step.", followed by the reason. A retry or a restart
+of that run is refused. So the context cannot carry credentials for an authenticated callout. See
+[What happens when a rule hides a value KernDX needs later?](Data%20Masking%20-%20Guide.md#what-happens-when-a-rule-hides-a-value-kerndx-needs-later)
 
 ### Clean up
 

@@ -24,7 +24,7 @@ This file covers the latest KernDX release. The three most recent earlier releas
 
 ## Core capabilities
 
-- [Trigger Actions](https://docs.jvb-consulting.io/fast-start-trigger-actions): metadata-driven trigger framework (`TRG_*`) with an audited bypass and kill switch
+- [Trigger Actions](https://docs.jvb-consulting.io/fast-start-trigger-actions): metadata-driven trigger framework (`TRG_*`) with an audited bypass and kill switch; run an action only when a field changes with an entry formula on the trigger action record, with no flow and no code; a comparison of a blank date gives no answer, so the action does not run for a record whose date is first filled or cleared
 - [Selectors](https://docs.jvb-consulting.io/fast-start-selectors): SOQL query builder (`SEL_*`, `QRY_Builder`) with field-level security on by default
 - [DML](https://docs.jvb-consulting.io/fast-start-dml): writes through `DML_Builder` with batching, async DML, and parent-child save ordering
 - [Outbound APIs](https://docs.jvb-consulting.io/fast-start-outbound-apis): callouts with retry, circuit breaker, idempotency keys, and a dead-letter queue
@@ -34,7 +34,7 @@ This file covers the latest KernDX release. The three most recent earlier releas
 - [Scheduled Jobs](https://docs.jvb-consulting.io/fast-start-scheduled-jobs): schedule a class with a `ScheduledJob__c` record and run many jobs on the job runner
 - [Test Data](https://docs.jvb-consulting.io/fast-start-test-data): builder-pattern factory (`TST_*`) with DML-free selector mocks
 - [Feature Flags](https://docs.jvb-consulting.io/fast-start-feature-flags): metadata-driven flags callable from Apex, Flow, and LWC
-- [Custom Validations](https://docs.jvb-consulting.io/fast-start-custom-validations): metadata validations with shadow mode and a levelled bypass
+- [Custom Validations](https://docs.jvb-consulting.io/fast-start-custom-validations): metadata validations with shadow mode and a levelled bypass; error messages from Custom Labels (`{!$Label.MyLabel}`), which a standard validation rule shows as written
 - [Resilience](https://docs.jvb-consulting.io/fast-start-resilience): retry, backoff, and circuit breaker on any callout
 - [Security](https://docs.jvb-consulting.io/fast-start-security): user-mode object and field permissions enforced on every read and write
 - [Data Masking](https://docs.jvb-consulting.io/fast-start-data-masking): write-time field redaction with a scanning advisor
@@ -46,6 +46,7 @@ This file covers the latest KernDX release. The three most recent earlier releas
 
 - [Code Conventions Guide](https://docs.jvb-consulting.io/code-conventions-guide): the full rule set the framework and CI enforce
 - [Apex and LWC reference](https://docs.jvb-consulting.io/reference): the per-class reference; check here whether a class name is part of the framework
+- [UTIL_SObjectDescribe reference](https://docs.jvb-consulting.io/reference/apex/util-sobjectdescribe): cached describes: field names, field describes, and a record type Id by developer name (`getRecordTypeByDeveloperName`)
 - [Glossary](https://docs.jvb-consulting.io/strategic-guide-glossary): plain-language definitions of the framework's terms
 - [Metrics](https://docs.jvb-consulting.io/strategic-guide-metrics): the measured facts and figures for the current release
 
@@ -61,7 +62,7 @@ This file covers the latest KernDX release. The three most recent earlier releas
 
 ## Optional
 
-- [Triggers Guide](https://docs.jvb-consulting.io/triggers-guide)
+- [Triggers Guide](https://docs.jvb-consulting.io/triggers-guide): the full trigger reference, including entry formulas (`EntryCriteriaFormula__c`) that run an action only when a field changes, and what a formula does when a field is blank
 - [Selectors Guide](https://docs.jvb-consulting.io/selectors-guide)
 - [DML Guide](https://docs.jvb-consulting.io/dml-guide)
 - [Web Services Guide](https://docs.jvb-consulting.io/web-services-guide)

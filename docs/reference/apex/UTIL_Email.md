@@ -5,7 +5,7 @@ pageClass: reference
 description: "Utility class for validating and sending emails within the Salesforce platform. Includes a unicode-aware email validation pattern and a two-step deliverability detection mechanism."
 author: "Jason Van Beukering"
 group: "Email"
-date: "February 2026, September 2026"
+date: "February 2026, November 2026"
 since: "1.0"
 category: apex
 ---
@@ -41,7 +41,7 @@ UTIL_Email.DeliverabilityAccessLevel level = UTIL_Email.getEmailDeliverabilityAc
 | global static [UTIL_Email.DeliverabilityAccessLevel](UTIL_Email.DeliverabilityAccessLevel.md) [getEmailDeliverabilityAccessLevel](#getemaildeliverabilityaccesslevel)() | Determines the org's current email deliverability access level. |
 | global static [Boolean](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_boolean.htm) [isNotValidEmailAddress](#isnotvalidemailaddress)([String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) address) | Convenience inverse of isValidEmailAddress(String). |
 | global static [Boolean](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_boolean.htm) [isValidEmailAddress](#isvalidemailaddress)([String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) address) | Checks whether the supplied address matches the default email pattern. |
-| global static void [sendEmail](#sendemail)([List](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_list.htm)<[String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm)> toAddresses, [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) subject, [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) body, [Boolean](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_boolean.htm) isHtml, [List](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_list.htm)<[Messaging.EmailFileAttachment](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_classes_email_outbound_attachment.htm)> fileAttachments) | Internal send method that assembles and dispatches a SingleEmailMessage. |
+| global static void [sendEmail](#sendemail)([List](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_list.htm)<[String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm)> toAddresses, [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) subject, [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) body, [Boolean](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_boolean.htm) isHtml, [List](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_list.htm)<[Messaging.EmailFileAttachment](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_classes_email_outbound_attachment.htm)> fileAttachments) | Sends one plain text or HTML email to the given addresses. |
 
 ### getEmailDeliverabilityAccessLevel
 
@@ -107,7 +107,13 @@ Checks whether the supplied address matches the default email pattern.
 global static void sendEmail(List<String> toAddresses, String subject, String body, Boolean isHtml, List<Messaging.EmailFileAttachment> fileAttachments)
 ```
 
-Internal send method that assembles and dispatches a SingleEmailMessage.
+Sends one plain text or HTML email to the given addresses.
+
+The email is sent from the running user's own email address.
+
+To send from an org-wide email address (a shared address, such as a support address, that you add in Setup,
+Organization-Wide Addresses), use `FLOW_SendEmail` with an email template, or build a
+`Messaging.SingleEmailMessage` yourself and call its `setOrgWideEmailAddressId` method.
 
 **Parameters**
 

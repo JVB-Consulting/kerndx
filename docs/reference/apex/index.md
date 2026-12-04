@@ -341,7 +341,7 @@
 | [FLOW_CallApi.DTO_Request](FLOW_CallApi.DTO_Request.md) | Data Transfer Object representing the web service call request. |
 | [FLOW_CallApi.DTO_Response](FLOW_CallApi.DTO_Response.md) | Data Transfer Object representing the web service response or errors. |
 | [FLOW_CallApiAsync](FLOW_CallApiAsync.md) | Asynchronously invokes web service calls, allowing large or delayed API callouts to be processed out |
-| [FLOW_RetryApiIssues](FLOW_RetryApiIssues.md) | Runs the failed calls of the API issues you select again, in one background job: from the Retry Sele |
+| [FLOW_RetryApiIssues](FLOW_RetryApiIssues.md) | Runs the failed calls of the API issues you select again, in background jobs: from the Retry Selecte |
 | [FLOW_RetryApiIssues.DTO_Request](FLOW_RetryApiIssues.DTO_Request.md) | What the action is asked: the API issues to run again. |
 | [FLOW_RetryApiIssues.DTO_Response](FLOW_RetryApiIssues.DTO_Response.md) | What the action answers: the job, the count and a message for the person who asked. |
 | [REST_Echo](REST_Echo.md) | REST Endpoint wrapper class for the inbound echo test service. This class serves as a RESTFUL endpoi |

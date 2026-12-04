@@ -8,7 +8,7 @@ navOrder: 34
 
 Part of the [KernDX Strategic Guide](Strategic%20Guide%20-%20Overview.md).
 
-**Last verified:** 2026-11-17 (counts recomputed from the source tree for the 1.12 release, including 80 Jest test files and 3,597 Jest test cases, each test declaration counted once; package-version rows re-verified the same day against `sfdx-project.json` at 1.12.0-3)
+**Last verified:** 2026-12-04 (counts recomputed from the source tree for the 1.13 release, including 80 Jest test files and 3,669 Jest test cases, each test declaration counted once; package-version rows re-verified the same day against `sfdx-project.json` at 1.13.0-3)
 **Source:** Counts derive from the `force-app/` source tree and from `git log` on the **Last verified** date above. Update this file when the codebase changes.
 
 ---
@@ -40,10 +40,10 @@ Part of the [KernDX Strategic Guide](Strategic%20Guide%20-%20Overview.md).
 
 | Metric                          |                Count | Notes                                                                                                                                              |
 |---------------------------------|---------------------:|----------------------------------------------------------------------------------------------------------------------------------------------------|
-| Apex classes (total)            |                  410 | sum of production + test                                                                                                                           |
-| Apex production classes         |                  204 | `force-app/main/default/classes/*.cls` excluding `_TEST.cls`                                                                                       |
-| Apex test classes               |                  206 | `force-app/main/default/classes/*_TEST.cls`                                                                                                        |
-| Apex test methods               |                6,380 | counted from `force-app/main/default/classes/*_TEST.cls` (method-level `@IsTest` annotations; class-level `@IsTest(...)` annotations are excluded) |
+| Apex classes (total)            |                  416 | sum of production + test                                                                                                                           |
+| Apex production classes         |                  206 | `force-app/main/default/classes/*.cls` excluding `_TEST.cls`                                                                                       |
+| Apex test classes               |                  210 | `force-app/main/default/classes/*_TEST.cls`                                                                                                        |
+| Apex test methods               |                6,887 | counted from `force-app/main/default/classes/*_TEST.cls` (method-level `@IsTest` annotations; class-level `@IsTest(...)` annotations are excluded) |
 | Apex test coverage              |        100% per-file | enforced at every release build by `scripts/evaluate-coverage.js`                                                                                  |
 | Lines of code (production Apex) |                ~105K | counted from `force-app/main/default/classes/*.cls` excluding `_TEST.cls`                                                                          |
 | Lines of code (test Apex)       |                ~114K | counted from `force-app/main/default/classes/*_TEST.cls`                                                                                           |
@@ -51,7 +51,7 @@ Part of the [KernDX Strategic Guide](Strategic%20Guide%20-%20Overview.md).
 | Lines of code (LWC Jest tests)  |                 ~49K | counted from `force-app/main/default/lwc/**/*.test.js`                                                                                             |
 | Lines of code (total)           |                ~294K | the rows above are rounded; exact total 294,036                                                                                                    |
 | Source API version              |                 68.0 | visible in Setup → Installed Packages → Kern → API Version; also in `sfdx-project.json`                                                            |
-| Latest packaged version         |        1.12.0-3 (released) | `sfdx-project.json` `packageAliases`                                                                                                               |
+| Latest packaged version         |        1.13.0-3 (released) | `sfdx-project.json` `packageAliases`                                                                                                               |
 
 ## Org Apex Usage (Unmanaged)
 
@@ -134,18 +134,18 @@ Part of the [KernDX Strategic Guide](Strategic%20Guide%20-%20Overview.md).
 |------------------------|-----------------------------:|-------------------------------------------------------------------|
 | LWC components (total) |                           78 | `force-app/main/default/lwc/**/`                                  |
 | Jest test files        |                           80 | counted from `force-app/main/default/lwc/**/*.test.js`            |
-| Jest test cases        |                        3,597 | each test declaration counted once; a Jest run reports more, because it runs a table-driven test once per row |
+| Jest test cases        |                        3,669 | each test declaration counted once; a Jest run reports more, because it runs a table-driven test once per row |
 | Jest test coverage     | 95%+ statement / 95%+ branch | enforced at every release build by `scripts/evaluate-coverage.js` |
 
 ## Salesforce Metadata
 
 | Metric                          | Count |
 |---------------------------------|------:|
-| Custom objects (`__c`)          |    11 |
+| Custom objects (`__c`)          |    12 |
 | Custom metadata types (`__mdt`) |    15 |
 | Platform events (`__e`)         |     1 |
-| Custom fields (total)           |   304 |
-| — on custom objects             |   162 |
+| Custom fields (total)           |   311 |
+| — on custom objects             |   169 |
 | — on custom metadata types      |   122 |
 | — on platform events            |    20 |
 | Pre-built CMDT records          |    79 |
@@ -159,9 +159,9 @@ Part of the [KernDX Strategic Guide](Strategic%20Guide%20-%20Overview.md).
 | Strategic Guide documents                     |     9 | Overview + Architecture & Philosophy + Adoption + Operations + Risks + Glossary + Personas + Metrics + Choosing a Framework |
 | API reference pages (Apex)                    |   252 |                                                                                                                             |
 | API reference pages (metadata)                |    16 |                                                                                                                             |
-| API reference pages (objects)                 |    12 |                                                                                                                             |
+| API reference pages (objects)                 |    13 |                                                                                                                             |
 | API reference pages (events)                  |     2 |                                                                                                                             |
-| API reference pages (total)                   |   282 | sum of all reference categories                                                                                             |
+| API reference pages (total)                   |   283 | sum of all reference categories                                                                                             |
 | Total documentation files (developer-focused) |    47 | 21 developer guides + 17 Fast Start guides + 9 Strategic Guide documents (excluding `reference/`)                           |
 | Security Guide (lines)                        | 2,511 | bespoke threat-model guide; counted from `docs/Security - Guide.md`                                                         |
 
@@ -182,12 +182,12 @@ These tests run in a separate org with the package installed the way you would i
 
 | Metric                                | Count |
 |---------------------------------------|------:|
-| Subscriber Apex classes (production)  |    88 |
+| Subscriber Apex classes (production)  |    89 |
 | Subscriber test classes               |    66 |
 | Subscriber test methods               |   388 |
 | Anonymous Apex test sections          |    85 |
-| Anonymous Apex assertions (`PASS:`)   |   463 |
-| Anonymous Apex assertions (`Assert.`) |   595 |
+| Anonymous Apex assertions (`PASS:`)   |   477 |
+| Anonymous Apex assertions (`Assert.`) |   632 |
 
 ### Local test run
 
@@ -223,7 +223,7 @@ The package's own Apex tests, run on a computer with no Salesforce org. The figu
 | Metric              | Count |
 |---------------------|------:|
 | Spec files          |    15 |
-| Test cases          |   132 |
+| Test cases          |   133 |
 | Page objects        |    14 |
 | Helper modules      |     8 |
 | CMDT fixture states |    24 |
@@ -234,23 +234,23 @@ The package's own Apex tests, run on a computer with no Salesforce org. The figu
 
 | Layer                       |         Tests |  Assertions |
 |-----------------------------|--------------:|------------:|
-| Package Apex tests          | 6,380 methods |      ~7,729 |
-| Package Jest tests          |   3,597 cases |      ~5,054 |
+| Package Apex tests          | 6,887 methods |      ~7,729 |
+| Package Jest tests          |   3,669 cases |      ~5,054 |
 | Subscriber Apex tests       |   388 methods |        ~349 |
-| Subscriber anonymous Apex   |   85 sections |         463 |
-| Subscriber E2E (Playwright) |     132 cases |        ~342 |
-| **Total**                   |    **10,582** | **~13,937** |
+| Subscriber anonymous Apex   |   85 sections |         477 |
+| Subscriber E2E (Playwright) |     133 cases |        ~342 |
+| **Total**                   |    **11,162** | **~13,951** |
 
 > The Tests column is recounted from source every release. The Assertions column carries forward from the 1.6 reconciliation and was not recounted this release, except the anonymous Apex row, which takes the `PASS:` count from the Release Testing table above.
 
 ## Activity Snapshot
 
-These figures describe how well-supported and ready-to-install the package is, measured on 2026-11-17. They are kept separate from the capability counts on purpose: how long a project has been active should not be confused with how much it does, so neither number skews the other. Figures derive from `sfdx-project.json` `packageAliases`.
+These figures describe how well-supported and ready-to-install the package is, measured on 2026-12-04. They are kept separate from the capability counts on purpose: how long a project has been active should not be confused with how much it does, so neither number skews the other. Figures derive from `sfdx-project.json` `packageAliases`.
 
 | Metric                             |                Value | Source                                                                                  |
 |------------------------------------|---------------------:|-----------------------------------------------------------------------------------------|
-| Published managed-package versions |                  151 | `sfdx-project.json` `packageAliases`: `04tfj000000EtB7AAK` through `04tfj000000lFlBAAU` |
-| Latest packaged version            |        1.12.0-3 (released) | `sfdx-project.json` `packageAliases`                                                    |
+| Published managed-package versions |                  151 | `sfdx-project.json` `packageAliases`: `04tfj000000EtB7AAK` through `04tfj000000pXTNAA2` |
+| Latest packaged version            |        1.13.0-3 (released) | `sfdx-project.json` `packageAliases`                                                    |
 | Primary contributors               |                    1 | single-maintainer project                                                               |
 
 > KernDX is a single-maintainer project. Its readiness to install shows up in the 151 published managed-package versions, rather than in a long public commit history. So what this means for you: the package itself is well-exercised through repeated releases, even though it does not yet have the years-long open commit log of an older project.

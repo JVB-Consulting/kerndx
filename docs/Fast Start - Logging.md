@@ -474,6 +474,8 @@ kern.LOG_Builder.build()
 
 Pick a fingerprint that identifies the *kind* of event, and keep it stable (never use a record Id or timestamp, or every occurrence looks unique and the rollup never kicks in). See [Log Grouping & Flood Control](Logging%20-%20Guide.md#log-grouping--flood-control) in the Logging Guide for reading grouped logs and reporting on occurrence counts.
 
+A Flow can set a fingerprint too, through the **Fingerprint** input of its log action. See [Flood Control in a Flow](Logging%20-%20Guide.md#flood-control-in-a-flow).
+
 ### Shorthand: `.emitAt()`
 
 When you don't need `.forRecord()` or `.withContext()`, use `.emitAt()` as shorthand for `.at().emit()`.
@@ -683,8 +685,8 @@ masking framework before it is saved. Out of the box, two rules fire:
 - **`MaskSecretKeys`** redacts common secret JSON keys (`password`, `token`, `apiKey`, `authorization`,
   `bearer`, `client_secret`, `private_key`, `access_token`, `refresh_token`) anywhere they appear in a
   field value.
-- **`MaskPaymentCard`** redacts 13–19 digit sequences that pass the Luhn (mod-10) checksum, covering all
-  major card brands (digits may be separated by spaces or hyphens). The Luhn check filters out most
+- **`MaskPaymentCard`** redacts card numbers, covering all major card brands (digits may be separated by
+  spaces or hyphens). The Luhn check, the checksum built into card numbers, filters out most
   transaction IDs, order numbers, and other long digit runs that would otherwise false-positive as card
   data. (It replaces the original `MaskCreditCard` rule, which still ships, switched off. If you switch it
   on, switch its four targets on with it.)

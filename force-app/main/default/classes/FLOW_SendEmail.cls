@@ -6,14 +6,27 @@
  * - Custom Merge Fields (replacing `[placeholder]` text).
  * - Conditional Activity Logging (using standard `TargetObjectId` or the Workflow Engine).
  *
+ * The email is sent from the org-wide email address in `orgWideEmailAddress`, or from the running user when that is
+ * empty. A request that names an address that is not one of the org's verified org-wide email addresses is refused, and
+ * nothing is sent.
+ *
+ * The email is sent as the running user. Salesforce decides whether that user may use an org-wide email address, and
+ * the user needs access to the related record and to the email template. When Salesforce cannot send, `success` is
+ * `false` and `errors` holds Salesforce's message, or the framework's own message when Salesforce gives no reason.
+ *
+ * With standard activity logging (`useStandardLogActivity` true), Salesforce saves the activity with the running user's
+ * own rights, so that user must be able to create it. With custom logging, the framework saves its own Task whatever
+ * the user's rights.
+ *
  * @see FLOW_SendEmailInternal
  * @see FLOW_SendEmail_TEST
+ * @see FLOW_SendEmailSender_TEST
  *
  * @author Jason van Beukering
  *
  * @group Email
  *
- * @date February 2026, October 2026
+ * @date February 2026, December 2026
  *
  * @since 1.0
  *
@@ -100,15 +113,29 @@ global inherited sharing class FLOW_SendEmail
 		global String templateUniqueName;
 
 		/**
-		 * @description The email address defined in Organization-Wide Email Addresses to be used as the sender.
+		 * @description The org-wide email address that the email is sent from. An org-wide email address is a shared
+		 * address, such as a support address, that you add in Setup, Organization-Wide Addresses.
+		 *
+		 * Upper and lower case do not matter, and spaces around the address are ignored.
+		 *
+		 * The request is refused, and nothing is sent, when the address is not one of your org's org-wide email
+		 * addresses, or when it is not verified. Then `success` is `false` and `errors` names the address and says which
+		 * of the two it is.
+		 *
+		 * An org-wide email address can be limited to some profiles and permission sets in Setup. Salesforce decides
+		 * whether the running user may use it. When it may not, nothing is sent, `success` is `false` and `errors` holds
+		 * Salesforce's message.
+		 *
+		 * Leave it empty to send from the running user's own email address. Salesforce drops such an email, without an
+		 * error, when that address is not verified. To avoid this, name a verified org-wide email address.
 		 *
 		 * @since 1.0
 		 */
 		@InvocableVariable
 		(
 				label='Sender Org Wide Email Address'
-				description='The org-wide email address to be used as the sender (From address).'
-				required=true
+				description='The org-wide email address to send from (From address). The running user must be allowed to use it. Leave it empty to send from the running user.'
+				required=false
 		)
 		global String orgWideEmailAddress;
 

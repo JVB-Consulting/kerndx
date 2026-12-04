@@ -132,7 +132,7 @@ List<Account> accounts = query.toList();
 | global [QRY_Builder.Builder](QRY_Builder.Builder.md) [relatedField](#relatedfield)([String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) parentField) | Adds a single parent field. |
 | global [QRY_Builder.Builder](QRY_Builder.Builder.md) [relatedFields](#relatedfields)([List](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_list.htm)<[String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm)> parentFields) | Adds parent (related) fields to the selection. |
 | global [QRY_Builder.Builder](QRY_Builder.Builder.md) [rollup](#rollup)() | Flags the GROUP BY clause as ROLLUP for subtotals. |
-| global [QRY_Builder.Builder](QRY_Builder.Builder.md) [selectAllFields](#selectallfields)() | Configures the query to select ALL fields on the object. |
+| global [QRY_Builder.Builder](QRY_Builder.Builder.md) [selectAllFields](#selectallfields)() | Asks for every field on the object. |
 | global [QRY_Builder.Builder](QRY_Builder.Builder.md) [stripInaccessible](#stripinaccessible)() | Strips inaccessible fields from results. |
 | global [QRY_Builder.Builder](QRY_Builder.Builder.md) [subselect](#subselect)([QRY_Builder.Builder](QRY_Builder.Builder.md) childQuery, [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) relationshipName) | Adds a child subquery (child relationship query). |
 | global [QRY_Builder.Builder](QRY_Builder.Builder.md) [sum](#sum)([SObjectField](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_class_Schema_SObjectField.htm) field) | Applies a SUM aggregate function. |
@@ -2901,7 +2901,9 @@ List<QRY_Builder.AggregateRow> results = QRY_Builder.selectFrom(Opportunity.SObj
 global QRY_Builder.Builder selectAllFields()
 ```
 
-Configures the query to select ALL fields on the object.
+Asks for every field on the object. A field the running user cannot read is left out of the query, even
+when the query runs in system mode (without the user's permissions). It also leaves out compound address and
+location fields, file content fields and encrypted text fields.
 
 **Returns** [QRY_Builder.Builder](QRY_Builder.Builder.md) — Builder for chaining
 

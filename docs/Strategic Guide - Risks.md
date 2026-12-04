@@ -362,12 +362,12 @@ Any framework, whether integrated like KernDX or assembled from separate librari
 | G-1  | Semantic versioning documented    | Committed for the released line (see [Metrics](Strategic%20Guide%20-%20Metrics.md#activity-snapshot) for the versions) | PASS        |
 | G-2  | Backward compatibility guarantee  | `global` API stability on the released line                                                  | PASS        |
 | G-3  | Deprecation lifecycle formalised  | Planned, not formalised                                                                      | FAIL        |
-| G-4  | Released in the 4 months before 2026-10-30 | Released in that window, including two releases in October 2026 (see [Metrics](Strategic%20Guide%20-%20Metrics.md#activity-snapshot)) | PASS        |
+| G-4  | Released in the 4 months before 2026-11-21 | Released in that window, including two releases in October 2026 and one in November 2026 (see [Metrics](Strategic%20Guide%20-%20Metrics.md#activity-snapshot)) | PASS        |
 | G-5  | Named secondary maintainer        | Single primary; succession via source ownership                                              | CONDITIONAL |
 | G-6  | Contribution guidelines published | `CONTRIBUTING.md` published in the source repository                                         | PASS        |
 | G-7  | CI transparency                   | `.github/workflows/ci.yml` and Actions run history publicly visible on the source repository | PASS        |
 
-**Assessment:** KernDX passes 5 of 7 gates, with 1 conditional and 1 failure. G-4 uses the same rule as the comparison table below: at least one release in the 4 months before the comparison evidence was taken, 2026-10-30. If you adopt KernDX, document explicit risk acceptance for gate G-3 and
+**Assessment:** KernDX passes 5 of 7 gates, with 1 conditional and 1 failure. G-4 uses the same rule as the comparison table below: at least one release in the 4 months before 2026-11-21, the day we last checked each library's releases. If you adopt KernDX, document explicit risk acceptance for gate G-3 and
 establish contractual mitigations (source ownership, a defined handover process, succession planning).
 
 The conditional G-5 gate ("succession via source ownership") is materially
@@ -377,14 +377,14 @@ AI coding tools.
 
 **For comparison**, the same gates applied to modular frameworks, read from each library's own repository as our evidence records it. The table scores the four libraries evaluators ask about most; the [Choosing a Framework](Strategic%20Guide%20-%20Choosing%20a%20Framework.md) guide compares the rest.
 
-One rule scores G-4 for all four, and for KernDX above: the gate asks whether the library has released at least once in the 4 months before the comparison evidence was taken, 2026-10-30. Salesforce ships three releases a year, so a library that goes longer without a release has missed a platform release. Our evidence records no published release schedule for any of these libraries, KernDX included, so the gate measures release activity instead. `taf` releases as package versions, not tags; its latest was on 2025-10-20, about a year before.
+One rule scores G-4 for all four, and for KernDX above: the gate asks whether the library has released at least once in the 4 months before 2026-11-21, the day we last checked each library's releases. Salesforce ships three releases a year, so a library that goes longer without a release has missed a platform release. Our evidence records no published release schedule for any of these libraries, KernDX included, so the gate measures release activity instead. `taf` releases as package versions, not tags; its latest, 0.3.5, was published on 2026-11-18.
 
 | Gate                        | `taf`       | `apex-fluently-soql` | `nebula-logger`         | `fflib`                           |
 |-----------------------------|-------------|----------------------|-------------------------|-----------------------------------|
 | G-1 Semantic versioning     | FAIL (no published versioning policy or release notes) | PASS                 | PASS                    | FAIL (no version tags)            |
 | G-2 Backward compatibility  | Not assessed‡ | Not assessed‡      | Not assessed‡           | Not assessed‡                     |
 | G-3 Deprecation lifecycle   | FAIL (no upgrade or migration guide) | CONDITIONAL          | CONDITIONAL             | CONDITIONAL (a changelog of important changes) |
-| G-4 Released in the 4 months before 2026-10-30 | FAIL (latest release 2025-10-20) | PASS (40 tagged releases, the latest in October 2026) | PASS (latest release v4.19.5, 2026-08-25) | FAIL (no versioned release; its one tag, from 2020-04-05, marks a change of source format) |
+| G-4 Released in the 4 months before 2026-11-21 | PASS (latest release 0.3.5, 2026-11-18) | PASS (41 tagged releases, the latest v6.14.0 on 2026-11-18) | PASS (latest release v4.19.5, 2026-08-25) | FAIL (no versioned release; its one tag, from 2020-04-05, marks a change of source format) |
 | G-5 Secondary maintainer    | CONDITIONAL | CONDITIONAL†         | CONDITIONAL             | PASS (several maintainers)        |
 | G-6 Contribution guidelines | Not assessed‡ | Not assessed‡      | Not assessed‡           | Not assessed‡                     |
 | G-7 CI transparency         | PASS        | PASS                 | PASS                    | PASS                              |

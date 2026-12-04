@@ -62,6 +62,11 @@ Id: 001...
 
 You did not have to set a name: `TST_Builder` fills in every Salesforce-required field for you. If your org has custom validation rules that demand specific values, add a `.withOverride()` call for each of those fields.
 
+The builder saves in system mode, which skips your object and field permission checks. Outside a test, as here, that
+save is recorded in the bypass audit (the log of times code turned a safety check off): one entry for `Account`, with
+the operation `insert`, the row count, and `AnonymousBlock` as the code that made the call. Inside a test it writes no
+entry. See [How do I see who turned a check off?](Security%20-%20Guide.md#how-do-i-see-who-turned-a-check-off)
+
 ### Override Specific Fields
 
 **In Salesforce**, in the same Execute Anonymous window, run:

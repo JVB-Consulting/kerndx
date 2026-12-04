@@ -28,7 +28,7 @@ Enum representing the three possible email deliverability settings in a Salesfor
 
 | Class | Description |
 |-------|-------------|
-| [ALL_EMAIL](#all_email) | All outbound email — user-initiated and Apex — is permitted. |
+| [ALL_EMAIL](#all_email) | All outbound email is permitted, both email that users send and email that Apex sends. |
 | [NO_ACCESS](#no_access) | No outbound email is permitted. |
 | [SYSTEM_EMAIL_ONLY](#system_email_only) | Only system-generated email (e.g., password resets) is permitted. |
 
@@ -42,7 +42,7 @@ Enum representing the three possible email deliverability settings in a Salesfor
 global ALL_EMAIL
 ```
 
-All outbound email — user-initiated and Apex — is permitted.
+All outbound email is permitted, both email that users send and email that Apex sends.
 
 ### NO_ACCESS
 

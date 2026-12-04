@@ -30,7 +30,7 @@ Data Transfer Object (DTO) representing the input parameters for a single email 
 |-------|-------------|
 | global [List](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_list.htm)<[Id](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_id.htm)> [fileIds](#fileids) | A list of ContentVersion IDs to attach to the email. |
 | global [List](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_list.htm)<[DTO_NameValue](DTO_NameValue.md)> [mergeFields](#mergefields) | A list of custom key-value pairs to replace placeholders in the email body (e.g., [InvoiceNumber]). |
-| global [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) [orgWideEmailAddress](#orgwideemailaddress) | The email address defined in Organization-Wide Email Addresses to be used as the sender. |
+| global [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) [orgWideEmailAddress](#orgwideemailaddress) | The org-wide email address that the email is sent from. |
 | global [Boolean](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_boolean.htm) [saveAsActivity](#saveasactivity) | Whether the email is logged as an activity. |
 | global [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) [templateUniqueName](#templateuniquename) | The DeveloperName of the Email Template. |
 | global [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm) [toAddress](#toaddress) | The recipient. |
@@ -60,12 +60,26 @@ A list of custom key-value pairs to replace placeholders in the email body (e.g.
 ### orgWideEmailAddress
 
 ```apex
-@InvocableVariable(required=true description='The org-wide email address to be used as the sender (From address).' label='Sender Org Wide Email Address') global String orgWideEmailAddress
+@InvocableVariable(required=false description='The org-wide email address to send from (From address). The running user must be allowed to use it. Leave it empty to send from the running user.' label='Sender Org Wide Email Address') global String orgWideEmailAddress
 ```
 
 **Type:** [String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm)
 
-The email address defined in Organization-Wide Email Addresses to be used as the sender.
+The org-wide email address that the email is sent from. An org-wide email address is a shared
+address, such as a support address, that you add in Setup, Organization-Wide Addresses.
+
+Upper and lower case do not matter, and spaces around the address are ignored.
+
+The request is refused, and nothing is sent, when the address is not one of your org's org-wide email
+addresses, or when it is not verified. Then success is false and errors names the address and says which
+of the two it is.
+
+An org-wide email address can be limited to some profiles and permission sets in Setup. Salesforce decides
+whether the running user may use it. When it may not, nothing is sent, success is false and errors holds
+Salesforce's message.
+
+Leave it empty to send from the running user's own email address. Salesforce drops such an email, without an
+error, when that address is not verified. To avoid this, name a verified org-wide email address.
 
 ### saveAsActivity
 

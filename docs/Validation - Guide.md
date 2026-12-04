@@ -62,7 +62,7 @@ log record.
 | Run the rules from Apex and put the errors on the records            | [Direct Validation](#direct-validation)                                         |
 | Test a rule without saving a record                                  | [Using UTIL_ValidationTestHelper](#using-util_validationtesthelper)             |
 | Try a rule without blocking saves, or only warn                      | [Shadow Mode](#shadow-mode), [Severity Levels](#severity-levels)                |
-| Show error messages in more than one language                        | [Multi-Language Support](#multi-language-support)                               |
+| Keep error message text in Custom Labels, in one or more languages   | [Custom Labels in Error Messages](#custom-labels-in-error-messages)             |
 | Load a large amount of data                                          | [Bulk Data Load Considerations](#bulk-data-load-considerations)                 |
 | Ship a sample rule in my own package                                 | [Demo rules you ship in your own package](#demo-rules-you-ship-in-your-own-package) |
 | Find the slow rules                                                  | [Enabling Performance Monitoring](#enabling-performance-monitoring)             |
@@ -580,6 +580,11 @@ These are the functions you will use most:
 For the complete list of supported functions,
 see [Formula Operators and Functions](https://help.salesforce.com/s/articleView?id=platform.customize_functions_parent.htm&language=en_US&type=5) in Salesforce Help.
 
+A rule fires only when its formula is true. `CONTAINS()` and `BEGINS()` give no answer on a blank field, also inside
+`NOT()`, so a rule written as `NOT(CONTAINS(...))` does not fire for a record whose field is blank. To make it fire for a
+blank field too, write `OR(ISBLANK(newRecord.Name), NOT(CONTAINS(newRecord.Name, "x")))`. A comparison of a date field
+or a date and time field that is blank gives no answer too, so such a rule does not fire for that record.
+
 **Global Variables:**
 
 Formulas can also read the usual Salesforce [global variables](https://help.salesforce.com/s/articleView?language=en_US&id=sf.dev_understanding_global_variables.htm), which is how you make a rule depend on who is saving the record (for example, to skip it for a given permission):
@@ -644,8 +649,10 @@ Account {!newRecord.Name} requires at least one contact before converting to Cus
 - `{!newRecord.FieldName}`: a field on the record being saved
 - `{!oldRecord.FieldName}`: a field on the record's previous version
 - `{!CustomProperty}`: a value your context class computed
-- `{!$Label.MyLabel}`: a Custom Label, shown in the language of the user who saves the record (see
-  [Multi-Language Support](#multi-language-support))
+- `{!$Label.MyLabel}`: a Custom Label, the place for any message text, shown in the language of the user who saves the
+  record (see [Custom Labels in Error Messages](#custom-labels-in-error-messages)). A merge field written inside the
+  label's own text is not read as a merge field: KernDX fills only the merge fields written in `ErrorMessage__c`. (If the
+  same merge field also comes after the label in `ErrorMessage__c`, its copy in the label is filled too.)
 
 If you wrote the context class yourself, it needs `@JsonAccess(serializable='always')`, or the merge fields filled from it
 come back blank (see [Creating Custom Context Classes](#creating-custom-context-classes)). Both fields and properties with
@@ -1015,13 +1022,19 @@ Not every data problem should stop a save. A rule's severity decides whether a f
 - Soft deprecation notices
 - Informational alerts
 
-### Multi-Language Support
+### Custom Labels in Error Messages
+
+A Custom Label is the place for any message text your users read, whether you translate it or not. You can use the same
+label in several rules and in your Apex code. If you translate the label later, the rule needs no change.
 
 The framework shows the text in `ErrorMessage__c` as you wrote it. The only parts it replaces are merge fields. A merge
 field such as `{!ContactCount}` is filled from the context class. A merge field such as `{!$Label.MyLabel}` is filled
-from your org's Custom Labels.
+from your org's Custom Labels. A merge field inside the label's own text, such as a label whose text is
+`Account {!newRecord.Name} needs a phone`, is not read as a merge field: KernDX fills only the merge fields written in
+`ErrorMessage__c`. (If the same merge field also comes after the label in `ErrorMessage__c`, its copy in the label is
+filled too.) Keep merge fields in `ErrorMessage__c`, beside the label: `{!$Label.AccountPhoneRequired} {!newRecord.Name}`.
 
-To show the same message in several languages, put a Custom Label in the message:
+To put a Custom Label in the message:
 
 - Write `{!$Label.MyLabel}` in `ErrorMessage__c`. Each user sees the label in their own language.
 - Write `{!$Label.ns__MyLabel}` for a label from a managed package with the namespace `ns`.
@@ -1030,10 +1043,14 @@ To show the same message in several languages, put a Custom Label in the message
   each transaction.
 - Every other merge field is filled from the context class.
 
+This works in the framework's rules only. A standard Salesforce validation rule accepts `{!$Label.MyLabel}` in its error
+message, but shows it as written: it does not fill in the label.
+
 The framework does not apply
 [Translation Workbench](https://help.salesforce.com/s/articleView?id=sf.workbench_overview.htm&language=en_US&type=5)
 translations of the `ErrorMessage__c` field. Each rule record holds one message. If your users work in several
-languages, use a Custom Label and translate the label. If your org uses one language, write the message in that language.
+languages, use a Custom Label and translate the label. If your org uses one language, use a label all the same: you can
+then change the text in one place, without editing each rule that shows it.
 
 You can also add a property to your context class that returns a Custom Label (`System.Label.YourLabel`) and put
 `{!YourProperty}` in `ErrorMessage__c`. As with every context class merge field, this works only when your context class

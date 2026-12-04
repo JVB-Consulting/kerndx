@@ -2,10 +2,10 @@
 title: "FLOW_RetryApiIssues"
 type: class
 pageClass: reference
-description: "Runs the failed calls of the API issues you select again, in one background job: from the Retry Selected action on the API Issues list, from your own flow, or from Apex. The issues that are still open"
+description: "Runs the failed calls of the API issues you select again, in background jobs: from the Retry Selected action on the API Issues list, from your own flow, or from Apex. The issues that are still open ar"
 author: "Jason Van Beukering"
 group: "Web Services"
-date: "October 2026"
+date: "October 2026, November 2026"
 since: "1.8"
 category: apex
 ---
@@ -20,7 +20,7 @@ category: apex
 global inherited sharing class FLOW_RetryApiIssues
 ```
 
-Runs the failed calls of the API issues you select again, in one background job: from the Retry Selected action on the API Issues list, from your own flow, or from Apex. The issues that are still open are handed to the job. The job sends each distinct request once and marks resolved every issue whose call succeeds. It skips an issue whose external system may already have acted, an issue whose call or record still has a call in progress, and an issue whose service is paused or does not allow retries (Retry Issues is off in its API setting). It also skips an issue whose call failed in a way a new run cannot fix, and an issue of a call your org received when the call no longer holds the request exactly as it was received. A request your org received is run again from the call that received it. You need the Retry API Issue permission; without it nothing is queued and the message says so.
+Runs the failed calls of the API issues you select again, in background jobs: from the Retry Selected action on the API Issues list, from your own flow, or from Apex. The issues that are still open are handed to the job. A job that cannot finish its issues passes the rest on to a new job. The job sends each distinct request once and marks resolved every issue whose call succeeds. It skips an issue whose external system may already have acted, an issue whose call or record still has a call in progress, and an issue whose service is paused or does not allow retries (Retry Issues is off in its API setting). It also skips an issue whose call failed in a way a new run cannot fix, and an issue of a call your org received when the call no longer holds the request exactly as it was received. A request your org received is run again from the call that received it. You need the Retry API Issue permission; without it nothing is queued and the message says so.
 
 **Example**
 
@@ -45,7 +45,7 @@ FLOW_RetryApiIssues.DTO_Response response = FLOW_RetryApiIssues.retryApiIssues(n
 <div class="apex-member">
 
 ```apex
-@InvocableMethod(category='Api Callouts' description='Runs the failed calls of the API issues you select again, in one background job. Needs the Retry API Issue permission.' label='Retry API Issues') global static List<FLOW_RetryApiIssues.DTO_Response> retryApiIssues(List<FLOW_RetryApiIssues.DTO_Request> requests)
+@InvocableMethod(category='Api Callouts' description='Runs the failed calls of the API issues you select again, in background jobs. Needs the Retry API Issue permission.' label='Retry API Issues') global static List<FLOW_RetryApiIssues.DTO_Response> retryApiIssues(List<FLOW_RetryApiIssues.DTO_Request> requests)
 ```
 
 Queues a retry of the open issues among the ids you pass and tells you how many were queued. Ids that are

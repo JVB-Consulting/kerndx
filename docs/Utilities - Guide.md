@@ -1,7 +1,7 @@
 ---
 navOrder: 72
 navLabel: "Utilities (helper classes)"
-searchTerms: {"invocable-methods-for-flows":["@InvocableMethod"]}
+searchTerms: {"invocable-methods-for-flows":["@InvocableMethod"], "record-type-operations":["RecordTypeId"]}
 movedAnchors: {"kerndx-vs-ootb-platform-cache-comparison": "/#cache", "salesforce-out-of-the-box-alternative": "/#cache", "pros-cons-comparison": "/#cache", "when-to-use-kerndx-util-cache": "/#cache", "when-to-use-ootb-platform-cache": "/#cache", "example-comparison": "/#cache", "metadata-introspection": "/utilities-guide#best-practices-1"}
 ---
 
@@ -540,6 +540,8 @@ UTIL_Email.sendEmail(
 	new List<Messaging.EmailFileAttachment>{fileAttachment}
 );
 ```
+
+`UTIL_Email.sendEmail` sends from the running user's own email address. To send from an org-wide email address instead, use [`FLOW_SendEmail`](reference/apex/FLOW_SendEmail.md) with an email template, or build a `Messaging.SingleEmailMessage` yourself and call its `setOrgWideEmailAddressId` method.
 
 #### Working with Attachments
 
@@ -1676,6 +1678,8 @@ Register your custom resolver using the [`ClassTypeResolver__mdt`](reference/met
 2. Set `ClassName__c` to the fully qualified name of your resolver class (e.g., `CMN_UTIL_ClassNameResolver`)
 3. The framework automatically loads and chains your resolver
 
+Once your resolver is registered, the Scheduled Job editor also finds your `public` Schedulable classes through it as you type part of their name (see [Your class is not in the list](Fast%20Start%20-%20Scheduled%20Jobs.md#your-class-is-not-in-the-list-type-its-name)).
+
 ### Testing the Custom Resolver
 
 Write a test class to verify your custom resolver handles all resolution paths: local classes, nested classes, unknown
@@ -2176,13 +2180,13 @@ UTIL_SObjectDescribe accountDescribe = UTIL_SObjectDescribe.getDescribe(Account.
 
 // Get specific field
 SObjectField nameField = accountDescribe.getField('Name');
-// nameField.getDescribe().getLabel() = 'Account Name'
-// nameField.getDescribe().getType() = STRING
-// !nameField.getDescribe().isNillable() = true
+// UTIL_SObjectDescribe.getCachedFieldDescribe(nameField).getLabel() = 'Account Name'
+// UTIL_SObjectDescribe.getCachedFieldDescribe(nameField).getType() = STRING
+// !UTIL_SObjectDescribe.getCachedFieldDescribe(nameField).isNillable() = true
 
 // Get field with relationship notation - automatically converts to ID field
 SObjectField accountField = accountDescribe.getField('Parent'); // Returns ParentId field
-// accountField.getDescribe().getName() = 'ParentId'
+// UTIL_SObjectDescribe.getCachedFieldName(accountField) = 'ParentId'
 ```
 
 **Using FieldsMap:**
@@ -2202,7 +2206,7 @@ SObjectField phoneField = fields.get('Phone');
 if(fields.containsKey('CustomField__c'))
 {
 	SObjectField customField = fields.get('CustomField__c');
-	// e.g., customField.getDescribe().getLabel() = 'Custom Field'
+	// e.g., UTIL_SObjectDescribe.getCachedFieldDescribe(customField).getLabel() = 'Custom Field'
 }
 
 // Get all field names
@@ -2212,7 +2216,7 @@ Set<String> fieldNames = fields.keySet();
 // Iterate over all fields
 for(SObjectField field : fields.values())
 {
-	DescribeFieldResult fieldDescribe = field.getDescribe();
+	DescribeFieldResult fieldDescribe = UTIL_SObjectDescribe.getCachedFieldDescribe(field);
 	// e.g., 'Email (STRING)', 'Phone (PHONE)', etc.
 }
 ```
@@ -2225,12 +2229,12 @@ UTIL_SObjectDescribe accountDescribe = UTIL_SObjectDescribe.getDescribe(Account.
 
 // Get the field where isNameField() == true
 SObjectField nameField = accountDescribe.getNameField();
-// nameField.getDescribe().getName() = 'Name'
+// UTIL_SObjectDescribe.getCachedFieldName(nameField) = 'Name'
 
 // For custom objects, this returns the Auto Number or custom name field
 UTIL_SObjectDescribe customDescribe = UTIL_SObjectDescribe.getDescribe('CustomObject__c');
 SObjectField customNameField = customDescribe.getNameField();
-// e.g., customNameField.getDescribe().getName() = 'Name' or 'CustomObject_Name__c'
+// e.g., UTIL_SObjectDescribe.getCachedFieldName(customNameField) = 'Name' or 'CustomObject_Name__c'
 ```
 
 ### Field Set Operations
@@ -2278,16 +2282,41 @@ UTIL_SObjectDescribe.GlobalDescribeMap wrappedDescribe = UTIL_SObjectDescribe.ge
 
 // Get SObjectType with automatic namespace handling
 SObjectType accountType = wrappedDescribe.get('Account');
-// accountType.getDescribe().getLabel() = 'Account'
+// UTIL_SObjectDescribe.getDescribe(accountType).getDescribe().getLabel() = 'Account'
 
 // Iterate over all SObjects
 for(SObjectType objType : wrappedDescribe.values())
 {
-	if(objType.getDescribe().isCustom())
+	if(UTIL_SObjectDescribe.getDescribe(objType).getDescribe().isCustom())
 	{
-		// e.g., objType.getDescribe().getName() = 'Foobar__c'
+		// e.g., UTIL_SObjectDescribe.getObjectNameFromType(objType) = 'kern__ApiCall__c'
 	}
 }
+// Every object's describe is now cached for this transaction; call UTIL_SObjectDescribe.flushCache() if heap is tight
+```
+
+### Record Type Operations
+
+**Getting a Record Type Id by Developer Name:**
+
+`UTIL_SObjectDescribe.getRecordTypeByDeveloperName(SObjectType, String)` returns the Id of the record type with that
+developer name. The name is matched without regard to case, so `'Master'` and `'mASTER'` give the same Id. It returns
+null when no record type matches, when the type is null, or when the name is blank.
+
+Before you set `RecordTypeId` on a record, check with `UTIL_SObjectDescribe.isRecordTypeAvailable(SObjectType, String)`.
+It returns true only when the record type exists, is active and is assigned to the running user's profile or a
+permission set. Otherwise the insert fails with `INVALID_CROSS_REFERENCE_KEY`.
+
+```apex
+// Check that the running user can use the record type, then read its Id
+if(UTIL_SObjectDescribe.isRecordTypeAvailable(Account.SObjectType, 'Master'))
+{
+	Id recordTypeId = UTIL_SObjectDescribe.getRecordTypeByDeveloperName(Account.SObjectType, 'Master');
+	Account account = new Account(Name = 'Example', RecordTypeId = recordTypeId);
+}
+
+// UTIL_SObjectDescribe.getRecordTypeByDeveloperName(Account.SObjectType, 'NoSuchRecordType') = null
+// UTIL_SObjectDescribe.isRecordTypeAvailable(Account.SObjectType, 'NoSuchRecordType') = false
 ```
 
 ### Namespace Handling
@@ -2391,7 +2420,7 @@ public with sharing class FieldValidator
 		// Check required fields
 		for(SObjectField field : fields.values())
 		{
-			DescribeFieldResult fieldDesc = field.getDescribe();
+			DescribeFieldResult fieldDesc = UTIL_SObjectDescribe.getCachedFieldDescribe(field);
 
 			// Skip non-required and read-only fields
 			if(!fieldDesc.isNillable() && fieldDesc.isCreateable())
@@ -2757,6 +2786,19 @@ else
 	LOG_Builder.build().error('Email failed: ' + responses[0].errors).emitAt('EmailExample.send');
 }
 ```
+
+**Who the email comes from.** The email is sent from the org-wide email address in `orgWideEmailAddress` (Sender Org Wide Email Address in Flow Builder). An org-wide email address is a shared address, such as a support address, that you add in Setup, Organization-Wide Addresses.
+
+- Upper and lower case do not matter, and spaces around the address are ignored.
+- The request is refused, and nothing is sent, when the address is not one of your org's org-wide email addresses, or when it is not verified. Then `success` is `false` and `errors` names the address and says which of the two it is. A flow that does not read the action's output will not notice, so check Send Successful.
+- An org-wide email address can be limited to some profiles and permission sets (set on the address in Setup, Organization-Wide Addresses). Salesforce decides whether the running user may use it. When the user may not, nothing is sent, `success` is `false` and `errors` holds Salesforce's message. This also holds when a record-triggered flow calls the action: the record is still saved.
+- To send from the running user's own email address, leave Sender Org Wide Email Address empty. Salesforce drops an email from an address that is not verified, without an error. To avoid this, name a verified org-wide email address.
+
+Before a flow names an address, check in Setup, Organization-Wide Addresses that the address is there, that it is verified, and that the users who run the flow may use it.
+
+**The email is sent as the running user.** The user needs access to the related record in `whatId` and to the email template. A request whose related record the user cannot see fails, and `errors` says why. With `useStandardLogActivity` set to `true`, Salesforce saves the activity with the running user's own rights, so that user must be able to create it; with `false`, KernDX saves its own activity whatever the user's rights.
+
+**When Salesforce cannot send.** `success` is `false` and `errors` holds Salesforce's own sentence, for example "Looks like you don't have permission to use this organization-wide email address...", or a KernDX message when Salesforce gives no reason. No failed flow interview is left, but Salesforce still emails your admin its flow error notice for each send it stops. A flow or Apex class that checks for a failed send should read `success`, not the words in `errors`.
 
 **Logging the email as an activity.** Set `saveAsActivity` to `true`, then pick the method with `useStandardLogActivity`:
 

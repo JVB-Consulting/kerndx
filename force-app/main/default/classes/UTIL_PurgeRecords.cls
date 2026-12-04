@@ -4,15 +4,13 @@
  * Automatically selects between Queueable and Batch execution based on data volume and governor limits.
  * Supports deleting all records or records older than a specified number of days.
  *
- * All entry points inherit the flag-driven default `AccessLevel` resolved by
- * `DML_SharingProxy.defaultAccessLevel()` — under the secure-by-default posture this is
- * `USER_MODE`, so the invoking user must have delete CRUD on the target object for the purge to
- * succeed. This is deliberate: `UTIL_PurgeRecords` is `global`, so any Apex caller in your org can
- * reach it, and silently elevating to SYSTEM_MODE would let a low-privilege user destructively
- * delete records they have no native right to delete. Integrations that genuinely need admin-mandate
- * semantics (for example, cleanup utilities behind a custom permission gate) should construct a
- * `PROC_ExecuteDML(operation, allOrNothing, AccessLevel.SYSTEM_MODE)` explicitly and pair it with a
- * caller-side permission check; the framework declines to make that elevation implicit.
+ * Every entry point uses the default access level that the feature flag `UserModeDml_Enabled` sets. With the flag on,
+ * which is the safe default, this is `USER_MODE` (the running user's permissions apply), so the user who runs the purge
+ * needs delete access to the object.
+ *
+ * Any Apex in your org can call this class, so it never switches to `SYSTEM_MODE` (no permission checks) by itself. To
+ * delete as an administrator, construct `PROC_ExecuteDML(operation, allOrNothing, AccessLevel.SYSTEM_MODE)` yourself
+ * and check the caller's permission first.
  *
  * API calls and API issues can be deleted only by a user the BypassApiRecordDeleteGuard feature flag is on for. A
  * built-in rule turns the flag on for every holder of the Delete API Records permission, which the Kern Administrator
@@ -41,7 +39,7 @@
  *
  * @group Bulk DML
  *
- * @date February 2026, November 2026
+ * @date February 2026, December 2026
  *
  * @since 1.0
  *
@@ -354,14 +352,15 @@ global inherited sharing class UTIL_PurgeRecords
 
 	/**
 	 * @description Checks whether the running user can read the Status and Stalled At fields of a chain run. The purge of
-	 * chain runs needs both to find the runs that stay Stalled.
+	 * chain runs needs both to find the runs that stay Stalled. It asks the platform again on every call, because the
+	 * field details the framework stores answer for the user who first asked for them.
 	 *
 	 * @return True when the user can read both fields, false otherwise.
 	 */
 	private static Boolean canReadStallTimeFields()
 	{
-		return UTIL_SObjectDescribe.getCachedFieldDescribe(AsyncChainExecution__c.Status__c).isAccessible()
-				&& UTIL_SObjectDescribe.getCachedFieldDescribe(AsyncChainExecution__c.StalledAt__c).isAccessible();
+		return UTIL_SObjectDescribe.isFieldAccessible(AsyncChainExecution__c.Status__c)
+				&& UTIL_SObjectDescribe.isFieldAccessible(AsyncChainExecution__c.StalledAt__c);
 	}
 
 	/**
@@ -406,15 +405,16 @@ global inherited sharing class UTIL_PurgeRecords
 
 	/**
 	 * @description Checks whether the running user can read API issues and their Status and API Call fields. The purge of
-	 * API calls needs all three to leave out the calls that still have an open issue.
+	 * API calls needs all three to leave out the calls that still have an open issue. It asks the platform again on
+	 * every call, because the field details the framework stores answer for the user who first asked for them.
 	 *
 	 * @return True when the user can read API issues and both fields, false otherwise.
 	 */
 	private static Boolean canReadApiIssues()
 	{
 		return UTIL_SObjectDescribe.isObjectAccessible(ApiIssue__c.SObjectType)
-				&& UTIL_SObjectDescribe.getCachedFieldDescribe(ApiIssue__c.Status__c).isAccessible()
-				&& UTIL_SObjectDescribe.getCachedFieldDescribe(ApiIssue__c.ApiCall__c).isAccessible();
+				&& UTIL_SObjectDescribe.isFieldAccessible(ApiIssue__c.Status__c)
+				&& UTIL_SObjectDescribe.isFieldAccessible(ApiIssue__c.ApiCall__c);
 	}
 
 	/**

@@ -55,6 +55,7 @@ record sharing then follows your class's sharing keyword.
 | Log a refusal I expect at WARN, not ERROR                              | [Logging a refusal you expect below ERROR](#logging-a-refusal-you-expect-below-error)               |
 | Understand how sharing applies to a save                               | [Sharing Enforcement](#sharing-enforcement)                                                         |
 | Choose between user mode and system mode, or switch user mode off      | [Access Mode (USER_MODE / SYSTEM_MODE)](#access-mode-user_mode--system_mode)                        |
+| Know when I can change the access level of a save                      | [When can I change the access level of a save?](#when-can-i-change-the-access-level-of-a-save)      |
 | Check a user's permissions before I save                               | [Permission Checking](#permission-checking-flow_checkobjectpermissions)                             |
 | Build test records                                                     | [Test Data Factory](#test-data-factory)                                                             |
 | Build test records with Ids but no save, for query mocking             | [Mock ID Generation for Query Mocking](#mock-id-generation-for-query-mocking)                       |
@@ -707,6 +708,46 @@ DML_Builder.newTransaction()
 	.doInsert(newContact, Contact.AccountId, account)
 	.execute();
 ```
+
+#### When can I change the access level of a save?
+
+Only before the save starts. If you save through `DML_Transaction`, call `setAccessLevel` before you call
+`commitWork`. The save then runs in that access level from start to end, and the bypass audit records the level it
+really ran in.
+
+While `commitWork` runs, `setAccessLevel` throws a `UTIL_Exceptions.IllegalStateException` with this message, and the
+access level stays as it was:
+
+```text
+The access level cannot be changed while the save is running. Set it before calling commitWork.
+```
+
+| Where the call is made | What happens |
+|---|---|
+| Your own code, before `commitWork` | The level is set. |
+| One of the five hooks (`onCommitWorkStarting`, `onDMLStarting`, `onDMLFinished`, `onCommitWorkFinishing`, `onCommitWorkFinished`), or a method a hook calls | Refused. The exception reaches the code that called `commitWork` unless a hook catches it, also on a save that allows partial success. |
+| A trigger that runs during the save and calls `setAccessLevel` on the same transaction | Refused. The platform passes it on as a `DmlException`, or as an error on the row when the save allows partial success. |
+| Your own code after `commitWork` has returned, whether the save worked or failed (for example in your `catch`) | The level is set, for the next save. |
+
+When the refusal comes from a hook, an all-or-nothing save is rolled back first. Records that were already saved stay
+saved when it comes from `onCommitWorkFinished`, and on a save that allows partial success.
+
+To set the level for every save of your own class that extends `DML_Transaction`, override
+`commitWork(Boolean enforceSharing)`, set the level, then call `super.commitWork(enforceSharing)`. `commitWork()` passes
+through it too. Inside such a class, write `System.AccessLevel.USER_MODE` in full, as here:
+
+```apex
+public with sharing class AccountTransaction extends DML_Transaction
+{
+	public override void commitWork(Boolean enforceSharing)
+	{
+		setAccessLevel(System.AccessLevel.USER_MODE);
+		super.commitWork(enforceSharing);
+	}
+}
+```
+
+A hook may still create a new transaction and set that transaction's own level before its save starts.
 
 ### Bypass vs Enforce vs Inherited
 

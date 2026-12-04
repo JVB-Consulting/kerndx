@@ -190,7 +190,7 @@ One difference the table does not show: KernDX can fake query results and build 
     - Framework-internal selectors opt into `SYSTEM_MODE` (which skips those object and field permission checks) by design, declared in source through the documented `SEL_Base.systemModeRequired()`
       method; the metadata kill-switches double as emergency rollback.
 - **`taf` / `apex-fluently-soql`:** each covers one area. `apex-fluently-soql` runs reads with the user's permissions (`USER_MODE`) by default; `taf` has no query layer, so the reads in your trigger actions run however your own code runs them.
-    - Both have an established release and commit history (`apex-fluently-soql` at 129 commits in 12 months and 40 tagged releases as of 2026-10-30, plus a hosted docs site; `taf` at 33 published versions).
+    - Both have an established release and commit history (`apex-fluently-soql` at 129 commits in 12 months and 40 tagged releases as of 2026-10-30, plus a hosted docs site; `taf` at 34 published versions as of 2026-11-21).
     - KernDX matches them on substance,
       including the query features `apex-fluently-soql` is known for (both cover semi-joins and ROLLUP/CUBE; both open a cursor, and KernDX also returns a page object with the records, the total and whether more pages remain), records it when a call opts out of permission checks, and adds the other areas, already built to work together. The choice is not one area against many: KernDX is adopted one feature at a time, so you can use only its triggers or only its queries.
 - **Mix-and-match:** teams commonly combine `taf` (triggers) plus `apex-fluently-soql` (queries) plus `nebula-logger` (logging). The three install side by side without conflict, but nothing
