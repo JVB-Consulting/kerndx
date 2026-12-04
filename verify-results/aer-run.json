@@ -1,62 +1,132 @@
 {
-	"aerVersion": "1.6.10",
-	"commit": "37c91a3a594914c1141dbf0c80e3a250a0777911",
-	"release": "v1.12.0-3",
-	"measuredAt": "2026-11-18T00:43:11.238Z",
+	"aerVersion": "1.6.31",
+	"commit": "9998a42ea911a8b243dd6277f219c8862718b6d5",
+	"release": "v1.13.0-3",
+	"measuredAt": "2026-12-04T12:03:57.588Z",
 	"permissionSet": "Administrator",
-	"total": 6380,
-	"passed": 6370,
+	"total": 6887,
+	"passed": 6863,
 	"failures": [
 		{
-			"test": "QRY_BuilderBypassSharing_TEST.bypassSharingAloneChecksATypeofWhoseWhenNamesLocationLikeAnyObject",
-			"error": "System.AssertException: QRY_BuilderBypassSharing_TEST.cls:3120: Assertion Failed: The provided object is not an instance of class System.QueryException: Expected the refusal for the TYPEOF with a Location branch. Actual: System.TypeException: Invalid conversion from runtime type System.Location to SObject",
-			"category": "runtime gap"
+			"test": "CTRL_ExecuteSearch_TEST.shouldRunASearchClassTheUserHasThroughAPermissionSetGroup",
+			"error": "System.AuraHandledException: You do not have access to the search class CTRL_Search. Ask your administrator to give you access to it.",
+			"category": "unclassified"
 		},
 		{
-			"test": "QRY_BuilderBypassSharing_TEST.bypassSharingAloneReadsANameRecordFieldThatTheRelatedObjectHides",
-			"error": "System.AssertException: QRY_BuilderBypassSharing_TEST.cls:1497: Assertion Failed: Expected the filter on the phone of the Name record to read the Event, sharing bypassed: true: Expected: 1, Actual: 0",
-			"category": "runtime gap"
+			"test": "CTRL_RetryApiIssueBulkRetry_TEST.shouldNotScheduleAServiceRetryWhenAnUnseenDuplicateIsOnAPermanentCall",
+			"error": "SVC_EncryptedValue.cls:628: getSObjectType() called on non-SObject instance",
+			"category": "unclassified"
 		},
 		{
-			"test": "QRY_BuilderBypassSharing_TEST.bypassSharingAloneReadsAPathThatCanPointToAnObjectTheUserCannotRead",
-			"error": "System.AssertException: QRY_BuilderBypassSharing_TEST.cls:1664: Assertion Failed: Expected the filter on the last name of the lead to read the Event, sharing bypassed: true: Expected: 1, Actual: 0",
-			"category": "runtime gap"
+			"test": "CTRL_ScheduledJob_TEST.shouldNotStoreTheListInOrgCache",
+			"error": "System.AssertException: CTRL_ScheduledJob_TEST.cls:453: Assertion Failed: Expected at least one Schedulable class",
+			"category": "unclassified"
 		},
 		{
-			"test": "QRY_BuilderBypassSharing_TEST.bypassSharingAloneReadsTheUserFieldsOfTheNameRecordForAStandardUser",
-			"error": "System.QueryException: No such column 'ProfileId' on entity 'Account'. If you are attempting to use a custom field, be sure to append the '__c' after the custom field name. Please reference your WSDL or the describe call for the appropriate names.",
-			"category": "runtime gap"
+			"test": "CTRL_ScheduledJob_TEST.shouldReturnSchedulableClasses",
+			"error": "System.AssertException: CTRL_ScheduledJob_TEST.cls:244: Assertion Failed: Expected at least one Schedulable class",
+			"category": "unclassified"
 		},
 		{
-			"test": "QRY_BuilderBypassSharing_TEST.bypassSharingAloneRefusesAHiddenFieldOfAParentTheUserCanRead",
-			"error": "System.AssertException: QRY_BuilderBypassSharing_TEST.cls:3353: Assertion Failed: Assertion failed: Expected user mode to refuse the sort on the type of the account; it returned 1 rows",
-			"category": "runtime gap"
+			"test": "CTRL_ScheduledJob_TEST.shouldTellTheEditorThatNoResolverIsRegistered",
+			"error": "System.AssertException: CTRL_ScheduledJob_TEST.cls:494: Assertion Failed: Expected at least one Schedulable class",
+			"category": "unclassified"
 		},
 		{
-			"test": "QRY_BuilderBypassSharing_TEST.bypassSharingAloneRefusesAPathThroughALookupTheUserCannotRead",
-			"error": "System.AssertException: QRY_BuilderBypassSharing_TEST.cls:3353: Assertion Failed: Assertion failed: Expected user mode to refuse the selected toLabel(Lookup__r.Picklist__c) shownLabel; it returned 1 rows",
-			"category": "runtime gap"
+			"test": "FLOW_SendEmailSender_TEST.shouldDecideTheSenderForEachRequestOfOneCall",
+			"error": "System.AssertException: FLOW_SendEmailSender_TEST.cls:459: Assertion Failed: Expected the send to fail for a mocked org-wide address, got {",
+			"category": "unclassified"
 		},
 		{
-			"test": "QRY_BuilderBypassSharing_TEST.bypassSharingAloneRefusesASelectedPathThroughALookupTheUserCannotRead",
-			"error": "System.AssertException: QRY_BuilderBypassSharing_TEST.cls:3353: Assertion Failed: Assertion failed: Expected user mode to refuse the selected Event.What.Name; it returned 1 rows",
-			"category": "runtime gap"
+			"test": "FLOW_SendEmailSender_TEST.shouldFailWithAMessageOfItsOwnWhenSalesforceGivesNoReason",
+			"error": "System.AssertException: FLOW_SendEmailSender_TEST.cls:342: Assertion Failed: Expected the request to fail when Salesforce cannot save the activity, got {",
+			"category": "unclassified"
 		},
 		{
-			"test": "QRY_BuilderBypassSharing_TEST.bypassSharingAloneRefusesATypeofWithATypeTheUserCannotRead",
-			"error": "System.AssertException: QRY_BuilderBypassSharing_TEST.cls:3353: Assertion Failed: Assertion failed: Expected user mode to refuse the TYPEOF with an Account branch; it returned 1 rows",
-			"category": "runtime gap"
+			"test": "FLOW_SendEmailSender_TEST.shouldFailWithTheMessageOfSalesforceWhenTheFlowCannotSend",
+			"error": "System.AssertException: FLOW_SendEmailSender_TEST.cls:459: Assertion Failed: Expected the send to fail for a mocked org-wide address, got {",
+			"category": "unclassified"
 		},
 		{
-			"test": "QRY_BuilderBypassSharing_TEST.bypassSharingAloneRefusesTheUserFieldsOfTheNameRecordForAMinimumAccessUser",
-			"error": "System.AssertException: QRY_BuilderBypassSharing_TEST.cls:3120: Assertion Failed: The provided object is not an instance of class UTIL_Exceptions.IllegalStateException: Expected the refusal for the sort on What.RecordTypeId. Actual: System.QueryException: No such column 'RecordTypeId' on entity 'Name'. If you are attempting to use a custom field, be sure to append the '__c' after the custom field name. Please reference your WSDL or the describe call for the appropriate names.",
-			"category": "runtime gap"
+			"test": "FLOW_SendEmailSender_TEST.shouldLogTheSameFlowMessageOnceForEachCall",
+			"error": "System.AssertException: FLOW_SendEmailSender_TEST.cls:269: Assertion Failed: Expected each request to fail in the flow, got {",
+			"category": "unclassified"
 		},
 		{
-			"test": "UTIL_SObjectDescribe_TEST.shouldFindObjectWhoseNameIsAlsoSystemTypeName",
-			"error": "System.TypeException: Invalid conversion from runtime type System.Location to SObject",
-			"category": "runtime gap"
+			"test": "FLOW_SendEmailSender_TEST.shouldSendFromTheStoredOrgWideAddressWhateverItsCase",
+			"error": "System.AssertException: FLOW_SendEmailSender_TEST.cls:459: Assertion Failed: Expected the send to fail for a mocked org-wide address, got {",
+			"category": "unclassified"
+		},
+		{
+			"test": "QRY_Engine_TEST.shouldCountNoMockWhenAListConditionIsEmpty",
+			"error": "System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)",
+			"category": "unclassified"
+		},
+		{
+			"test": "QRY_Engine_TEST.shouldReturnNoMockForAnEmptyListOnAnObjectWithNoContextClass",
+			"error": "System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)",
+			"category": "unclassified"
+		},
+		{
+			"test": "QRY_Engine_TEST.shouldReturnNoMockFromAQueuedAnswerWhenAListConditionIsEmpty",
+			"error": "System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)",
+			"category": "unclassified"
+		},
+		{
+			"test": "QRY_Engine_TEST.shouldReturnNoMockWhenAListConditionIsEmpty",
+			"error": "System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)",
+			"category": "unclassified"
+		},
+		{
+			"test": "QRY_Engine_TEST.shouldReturnNoMockWhenAnEmptyListIsJoinedWithAConditionTheMockCannotCheck",
+			"error": "System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)",
+			"category": "unclassified"
+		},
+		{
+			"test": "QRY_Engine_TEST.shouldReturnNoMockWhenAnEmptyListIsJoinedWithAnd",
+			"error": "System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)",
+			"category": "unclassified"
+		},
+		{
+			"test": "QRY_Engine_TEST.shouldReturnNoMockWhenEveryMemberOfAnOrIsAnEmptyList",
+			"error": "System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)",
+			"category": "unclassified"
+		},
+		{
+			"test": "QRY_Engine_TEST.shouldStillReturnEveryMockForAnOrGroupWithNoMember",
+			"error": "System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)",
+			"category": "unclassified"
+		},
+		{
+			"test": "QRY_Engine_TEST.shouldStillReturnEveryMockWhenAnEmptyListIsUnderNot",
+			"error": "System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)",
+			"category": "unclassified"
+		},
+		{
+			"test": "QRY_Engine_TEST.shouldStillReturnEveryMockWhenAnEmptyListSitsInAnOrBesideAnotherCondition",
+			"error": "System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)",
+			"category": "unclassified"
+		},
+		{
+			"test": "SEL_ApexTypeImplementor_TEST.shouldReturnTheConcreteSchedulableClassesOfThisPackage",
+			"error": "System.AssertException: SEL_ApexTypeImplementor_TEST.cls:50: Assertion Failed: Expected the list to hold a Schedulable class of this package",
+			"category": "unclassified"
+		},
+		{
+			"test": "SVC_EncryptedValue_TEST.shouldAnswerUnreadableAndNeverThrowForBrokenInput",
+			"error": "System.AssertException: SVC_EncryptedValue_TEST.cls:766: Assertion Failed: Expected a real text of the wrong kind to be unreadable: Expected: UNREADABLE, Actual: OPENED",
+			"category": "unclassified"
+		},
+		{
+			"test": "UTIL_PurgeRecords_TEST.shouldPurgeACallOnceItsIssueIsResolved",
+			"error": "System.DmlException: Operation failed due to fields being inaccessible on Sobject ApiIssue__c, check errors on Exception or Result!",
+			"category": "unclassified"
+		},
+		{
+			"test": "UTIL_PurgeRecords_TEST.shouldPurgeApiCallsAndIssuesForAnAdministrator",
+			"error": "System.DmlException: Operation failed due to fields being inaccessible on Sobject ApiIssue__c, check errors on Exception or Result!",
+			"category": "unclassified"
 		}
 	],
-	"durationSeconds": 281
+	"durationSeconds": 229
 }
