@@ -2,8 +2,129 @@
 	"description": "Apex tests that fail on aer, the local Apex runtime, and pass in a Salesforce org. scripts/aer-run.js --gate fails on any other failure and on a test that reports no result. Categories: \"runtime gap\" (aer behaves differently from Salesforce, shown), \"profile\" (the copy has no profiles folder) and \"unclassified\" (the cause is not yet known).",
 	"measuredWith": {
 		"aerVersion": "1.6.31",
-		"commit": "0fa843e32a697c98f01b3793c49dfec9ddf871d4",
+		"commit": "9998a42ea911a8b243dd6277f219c8862718b6d5",
 		"permissionSet": "Administrator"
 	},
-	"failures": []
+	"failures": [
+		{
+			"test": "CTRL_ExecuteSearch_TEST.shouldRunASearchClassTheUserHasThroughAPermissionSetGroup",
+			"category": "unclassified",
+			"error": "Passes in a Salesforce org. Fails on aer 1.6.10 and 1.6.31 alike, each run alone on the 1.13.0-3 source; its cause is not yet narrowed. First error on aer: System.AuraHandledException: You do not have access to the search class CTRL_Search. Ask your administrator to give you access to it."
+		},
+		{
+			"test": "CTRL_RetryApiIssueBulkRetry_TEST.shouldNotScheduleAServiceRetryWhenAnUnseenDuplicateIsOnAPermanentCall",
+			"category": "unclassified",
+			"error": "Passes in a Salesforce org. Fails on aer 1.6.10 and 1.6.31 alike, each run alone on the 1.13.0-3 source; its cause is not yet narrowed. First error on aer: SVC_EncryptedValue.cls:628: getSObjectType() called on non-SObject instance"
+		},
+		{
+			"test": "CTRL_ScheduledJob_TEST.shouldNotStoreTheListInOrgCache",
+			"category": "unclassified",
+			"error": "Passes in a Salesforce org. Fails on aer 1.6.10 and 1.6.31 alike, each run alone on the 1.13.0-3 source; its cause is not yet narrowed. First error on aer: System.AssertException: CTRL_ScheduledJob_TEST.cls:453: Assertion Failed: Expected at least one Schedulable class"
+		},
+		{
+			"test": "CTRL_ScheduledJob_TEST.shouldReturnSchedulableClasses",
+			"category": "unclassified",
+			"error": "Passes in a Salesforce org. Fails on aer 1.6.10 and 1.6.31 alike, each run alone on the 1.13.0-3 source; its cause is not yet narrowed. First error on aer: System.AssertException: CTRL_ScheduledJob_TEST.cls:244: Assertion Failed: Expected at least one Schedulable class"
+		},
+		{
+			"test": "CTRL_ScheduledJob_TEST.shouldTellTheEditorThatNoResolverIsRegistered",
+			"category": "unclassified",
+			"error": "Passes in a Salesforce org. Fails on aer 1.6.10 and 1.6.31 alike, each run alone on the 1.13.0-3 source; its cause is not yet narrowed. First error on aer: System.AssertException: CTRL_ScheduledJob_TEST.cls:494: Assertion Failed: Expected at least one Schedulable class"
+		},
+		{
+			"test": "FLOW_SendEmailSender_TEST.shouldDecideTheSenderForEachRequestOfOneCall",
+			"category": "unclassified",
+			"error": "Passes in a Salesforce org. Fails on aer 1.6.10 and 1.6.31 alike, each run alone on the 1.13.0-3 source; its cause is not yet narrowed. First error on aer: System.AssertException: FLOW_SendEmailSender_TEST.cls:459: Assertion Failed: Expected the send to fail for a mocked org-wide address, got {"
+		},
+		{
+			"test": "FLOW_SendEmailSender_TEST.shouldFailWithAMessageOfItsOwnWhenSalesforceGivesNoReason",
+			"category": "unclassified",
+			"error": "Passes in a Salesforce org. Fails on aer 1.6.10 and 1.6.31 alike, each run alone on the 1.13.0-3 source; its cause is not yet narrowed. First error on aer: System.AssertException: FLOW_SendEmailSender_TEST.cls:342: Assertion Failed: Expected the request to fail when Salesforce cannot save the activity, got {"
+		},
+		{
+			"test": "FLOW_SendEmailSender_TEST.shouldFailWithTheMessageOfSalesforceWhenTheFlowCannotSend",
+			"category": "unclassified",
+			"error": "Passes in a Salesforce org. Fails on aer 1.6.10 and 1.6.31 alike, each run alone on the 1.13.0-3 source; its cause is not yet narrowed. First error on aer: System.AssertException: FLOW_SendEmailSender_TEST.cls:459: Assertion Failed: Expected the send to fail for a mocked org-wide address, got {"
+		},
+		{
+			"test": "FLOW_SendEmailSender_TEST.shouldLogTheSameFlowMessageOnceForEachCall",
+			"category": "unclassified",
+			"error": "Passes in a Salesforce org. Fails on aer 1.6.10 and 1.6.31 alike, each run alone on the 1.13.0-3 source; its cause is not yet narrowed. First error on aer: System.AssertException: FLOW_SendEmailSender_TEST.cls:269: Assertion Failed: Expected each request to fail in the flow, got {"
+		},
+		{
+			"test": "FLOW_SendEmailSender_TEST.shouldSendFromTheStoredOrgWideAddressWhateverItsCase",
+			"category": "unclassified",
+			"error": "Passes in a Salesforce org. Fails on aer 1.6.10 and 1.6.31 alike, each run alone on the 1.13.0-3 source; its cause is not yet narrowed. First error on aer: System.AssertException: FLOW_SendEmailSender_TEST.cls:459: Assertion Failed: Expected the send to fail for a mocked org-wide address, got {"
+		},
+		{
+			"test": "QRY_Engine_TEST.shouldCountNoMockWhenAListConditionIsEmpty",
+			"category": "unclassified",
+			"error": "Passes in a Salesforce org. Fails on aer 1.6.10 and 1.6.31 alike, each run alone on the 1.13.0-3 source; its cause is not yet narrowed. First error on aer: System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)"
+		},
+		{
+			"test": "QRY_Engine_TEST.shouldReturnNoMockForAnEmptyListOnAnObjectWithNoContextClass",
+			"category": "unclassified",
+			"error": "Passes in a Salesforce org. Fails on aer 1.6.10 and 1.6.31 alike, each run alone on the 1.13.0-3 source; its cause is not yet narrowed. First error on aer: System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)"
+		},
+		{
+			"test": "QRY_Engine_TEST.shouldReturnNoMockFromAQueuedAnswerWhenAListConditionIsEmpty",
+			"category": "unclassified",
+			"error": "Passes in a Salesforce org. Fails on aer 1.6.10 and 1.6.31 alike, each run alone on the 1.13.0-3 source; its cause is not yet narrowed. First error on aer: System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)"
+		},
+		{
+			"test": "QRY_Engine_TEST.shouldReturnNoMockWhenAListConditionIsEmpty",
+			"category": "unclassified",
+			"error": "Passes in a Salesforce org. Fails on aer 1.6.10 and 1.6.31 alike, each run alone on the 1.13.0-3 source; its cause is not yet narrowed. First error on aer: System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)"
+		},
+		{
+			"test": "QRY_Engine_TEST.shouldReturnNoMockWhenAnEmptyListIsJoinedWithAConditionTheMockCannotCheck",
+			"category": "unclassified",
+			"error": "Passes in a Salesforce org. Fails on aer 1.6.10 and 1.6.31 alike, each run alone on the 1.13.0-3 source; its cause is not yet narrowed. First error on aer: System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)"
+		},
+		{
+			"test": "QRY_Engine_TEST.shouldReturnNoMockWhenAnEmptyListIsJoinedWithAnd",
+			"category": "unclassified",
+			"error": "Passes in a Salesforce org. Fails on aer 1.6.10 and 1.6.31 alike, each run alone on the 1.13.0-3 source; its cause is not yet narrowed. First error on aer: System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)"
+		},
+		{
+			"test": "QRY_Engine_TEST.shouldReturnNoMockWhenEveryMemberOfAnOrIsAnEmptyList",
+			"category": "unclassified",
+			"error": "Passes in a Salesforce org. Fails on aer 1.6.10 and 1.6.31 alike, each run alone on the 1.13.0-3 source; its cause is not yet narrowed. First error on aer: System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)"
+		},
+		{
+			"test": "QRY_Engine_TEST.shouldStillReturnEveryMockForAnOrGroupWithNoMember",
+			"category": "unclassified",
+			"error": "Passes in a Salesforce org. Fails on aer 1.6.10 and 1.6.31 alike, each run alone on the 1.13.0-3 source; its cause is not yet narrowed. First error on aer: System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)"
+		},
+		{
+			"test": "QRY_Engine_TEST.shouldStillReturnEveryMockWhenAnEmptyListIsUnderNot",
+			"category": "unclassified",
+			"error": "Passes in a Salesforce org. Fails on aer 1.6.10 and 1.6.31 alike, each run alone on the 1.13.0-3 source; its cause is not yet narrowed. First error on aer: System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)"
+		},
+		{
+			"test": "QRY_Engine_TEST.shouldStillReturnEveryMockWhenAnEmptyListSitsInAnOrBesideAnotherCondition",
+			"category": "unclassified",
+			"error": "Passes in a Salesforce org. Fails on aer 1.6.10 and 1.6.31 alike, each run alone on the 1.13.0-3 source; its cause is not yet narrowed. First error on aer: System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)"
+		},
+		{
+			"test": "SEL_ApexTypeImplementor_TEST.shouldReturnTheConcreteSchedulableClassesOfThisPackage",
+			"category": "unclassified",
+			"error": "Passes in a Salesforce org. Fails on aer 1.6.10 and 1.6.31 alike, each run alone on the 1.13.0-3 source; its cause is not yet narrowed. First error on aer: System.AssertException: SEL_ApexTypeImplementor_TEST.cls:50: Assertion Failed: Expected the list to hold a Schedulable class of this package"
+		},
+		{
+			"test": "SVC_EncryptedValue_TEST.shouldAnswerUnreadableAndNeverThrowForBrokenInput",
+			"category": "unclassified",
+			"error": "Passes in a Salesforce org. Fails on aer 1.6.10 and 1.6.31 alike, each run alone on the 1.13.0-3 source; its cause is not yet narrowed. First error on aer: System.AssertException: SVC_EncryptedValue_TEST.cls:766: Assertion Failed: Expected a real text of the wrong kind to be unreadable: Expected: UNREADABLE, Actual: OPENED"
+		},
+		{
+			"test": "UTIL_PurgeRecords_TEST.shouldPurgeACallOnceItsIssueIsResolved",
+			"category": "unclassified",
+			"error": "Passes in a Salesforce org. Fails on aer 1.6.10 and 1.6.31 alike, each run alone on the 1.13.0-3 source; its cause is not yet narrowed. First error on aer: System.DmlException: Operation failed due to fields being inaccessible on Sobject ApiIssue__c, check errors on Exception or Result!"
+		},
+		{
+			"test": "UTIL_PurgeRecords_TEST.shouldPurgeApiCallsAndIssuesForAnAdministrator",
+			"category": "unclassified",
+			"error": "Passes in a Salesforce org. Fails on aer 1.6.10 and 1.6.31 alike, each run alone on the 1.13.0-3 source; its cause is not yet narrowed. First error on aer: System.DmlException: Operation failed due to fields being inaccessible on Sobject ApiIssue__c, check errors on Exception or Result!"
+		}
+	]
 }
