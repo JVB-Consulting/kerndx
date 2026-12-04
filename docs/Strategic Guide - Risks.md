@@ -128,11 +128,14 @@ The framework's chain recovery job works the same way: it runs only once an admi
 - It marks the ones it cannot prove dead for a person to look at rather than touching them.
 - A restarted run picks up under the framework's default settings rather than the settings its original builder set.
 
-**Bypasses are audit-logged by default, so you can see who turned a safety check off and why.** Every bypass made through the builders, every trigger bypass and every validation-rule bypass writes a structured audit event via `LOG_Builder`, carrying the W3C correlation ID (one tracking ID that follows a single user action across triggers, queries, callouts and jobs).
+**Bypasses are audit-logged by default, so you can see who turned a safety check off and why.** Every bypass made through the builders, every trigger bypass made in code and every validation-rule bypass writes a structured audit event via `LOG_Builder`, carrying the W3C correlation ID (one tracking ID that follows a single user action across triggers, queries, callouts and jobs).
 
 That means each of those bypasses is traceable across triggers, async chains, and API calls, whether it was a
 deliberate P1 mitigation or an accidental call inside a loop. You get auditable evidence of each of those
 bypasses without writing any logging code yourself. The three lower-level save methods your code can call directly (`DML_Transaction.setAccessLevel(AccessLevel.SYSTEM_MODE)`, `DML_Transaction.commitWork(false)`, and `PROC_ExecuteDML` built with `AccessLevel.SYSTEM_MODE`) write an entry too.
+
+- You cannot change a save's access level once the save has started. A call to `DML_Transaction.setAccessLevel` during a save throws an error, so each entry names the level the save really ran in.
+- The test data builders (`TST_Builder`, `TST_Factory`) save in system mode. When you run them outside a test, for example from anonymous Apex, that save is recorded too.
 
 **How to read it back:** one query lists each distinct bypass with its user and first reason (`LogEntry__c` rows whose `Fingerprint__c` starts with `detail:bypass:`, with the user in `UserId__c` and the reason in `ContextData__c`), the `rollup:bypass:` rows give the days and counts of repeats, and the [Security Guide](Security%20-%20Guide.md#how-do-i-see-who-turned-a-check-off) shows both queries.
 
@@ -164,7 +167,7 @@ products (Financial Services Cloud, CPQ, Health Cloud) carry the same constraint
 - **Release tests.** They are validated against the [release tests](Strategic%20Guide%20-%20Metrics.md#release-testing), run in a separate org with the package installed the way you would install it (anonymous-Apex
   assertions across its numbered sections, plus `@IsTest` methods across the test classes in that org).
 - **Change rate.** They change less frequently than handler logic and are validated across every
-  package build ([151 published managed-package versions](Strategic%20Guide%20-%20Metrics.md#activity-snapshot) declared in `sfdx-project.json`).
+  package build ([152 published managed-package versions](Strategic%20Guide%20-%20Metrics.md#activity-snapshot) declared in `sfdx-project.json`).
 
 The risk is real but low-probability. Before adopting, your org should evaluate whether the
 vendor's support responsiveness is acceptable for your service-level agreement (SLA), and keep the exit-strategy documentation current.
@@ -294,7 +297,7 @@ the knowledge in someone's head has been moved into source-controlled documentat
 | `docs/Code Conventions - Guide.md`          | Canonical Apex/LWC/JS conventions: naming, sharing modifiers, testing patterns, framework idioms                                                                    |          690 lines |
 | `README.md`                                 | Project entry point: installation, getting started, references                                                                                                      |          103 lines |
 | Strategic Guides                            | Architectural decisions, adoption decisions, persona-tailored summaries, operations, risks, metrics, glossary                                                       |        9 documents |
-| `docs/Security - Guide.md`                  | Threat model, defaults, mitigations, bypass governance                                                                                                              |        2,511 lines |
+| `docs/Security - Guide.md`                  | Threat model, defaults, mitigations, bypass governance                                                                                                              |        2,521 lines |
 | Apex reference                              | Per-class API documentation auto-generated from ApexDoc on every release build (see [Metrics](Strategic%20Guide%20-%20Metrics.md#documentation) for the page count) | one page per class |
 | **Total Markdown documentation in `docs/`** | **All `.md` files under the docs tree**                                                                                                                             |      **323 files** |
 
@@ -348,7 +351,7 @@ Whether an upgrade can break your code, and what KernDX promises to keep stable.
 |------------------------|---------------------------------------------------------------------------------------------------------------------------------|
 | Versioning strategy    | Semantic versioning (major.minor.patch) on the released line                                                                     |
 | Backward compatibility | `global` API stability prioritised on the released line; breaking changes require major version bump                                       |
-| Current status         | Packaged with [151 published managed-package versions](Strategic%20Guide%20-%20Metrics.md#activity-snapshot) declared in `sfdx-project.json`                                            |
+| Current status         | Packaged with [152 published managed-package versions](Strategic%20Guide%20-%20Metrics.md#activity-snapshot) declared in `sfdx-project.json`                                            |
 | Upgrade guarantees     | Backward-compatible minor releases; breaking changes in major versions only                                                     |
 | API stability          | `global` members are the stable API; `public` members are internal and may change                                       |
 | Source delivery method | Public source repository under the Apache License 2.0; consulting engagements additionally include direct source delivery and handover support |
@@ -362,12 +365,12 @@ Any framework, whether integrated like KernDX or assembled from separate librari
 | G-1  | Semantic versioning documented    | Committed for the released line (see [Metrics](Strategic%20Guide%20-%20Metrics.md#activity-snapshot) for the versions) | PASS        |
 | G-2  | Backward compatibility guarantee  | `global` API stability on the released line                                                  | PASS        |
 | G-3  | Deprecation lifecycle formalised  | Planned, not formalised                                                                      | FAIL        |
-| G-4  | Released in the 4 months before 2026-11-21 | Released in that window, including two releases in October 2026 and one in November 2026 (see [Metrics](Strategic%20Guide%20-%20Metrics.md#activity-snapshot)) | PASS        |
+| G-4  | Released in the 4 months before 2026-12-04 | Seven releases in the 4 months up to 2026-12-04: four in October 2026, the latest on that day (see [Metrics](Strategic%20Guide%20-%20Metrics.md#activity-snapshot)) | PASS        |
 | G-5  | Named secondary maintainer        | Single primary; succession via source ownership                                              | CONDITIONAL |
 | G-6  | Contribution guidelines published | `CONTRIBUTING.md` published in the source repository                                         | PASS        |
 | G-7  | CI transparency                   | `.github/workflows/ci.yml` and Actions run history publicly visible on the source repository | PASS        |
 
-**Assessment:** KernDX passes 5 of 7 gates, with 1 conditional and 1 failure. G-4 uses the same rule as the comparison table below: at least one release in the 4 months before 2026-11-21, the day we last checked each library's releases. If you adopt KernDX, document explicit risk acceptance for gate G-3 and
+**Assessment:** KernDX passes 5 of 7 gates, with 1 conditional and 1 failure. G-4 uses the same rule as the comparison table below: at least one release in the 4 months before 2026-12-04, the day we last checked each library's releases. If you adopt KernDX, document explicit risk acceptance for gate G-3 and
 establish contractual mitigations (source ownership, a defined handover process, succession planning).
 
 The conditional G-5 gate ("succession via source ownership") is materially
@@ -377,14 +380,14 @@ AI coding tools.
 
 **For comparison**, the same gates applied to modular frameworks, read from each library's own repository as our evidence records it. The table scores the four libraries evaluators ask about most; the [Choosing a Framework](Strategic%20Guide%20-%20Choosing%20a%20Framework.md) guide compares the rest.
 
-One rule scores G-4 for all four, and for KernDX above: the gate asks whether the library has released at least once in the 4 months before 2026-11-21, the day we last checked each library's releases. Salesforce ships three releases a year, so a library that goes longer without a release has missed a platform release. Our evidence records no published release schedule for any of these libraries, KernDX included, so the gate measures release activity instead. `taf` releases as package versions, not tags; its latest, 0.3.5, was published on 2026-11-18.
+One rule scores G-4 for all four, and for KernDX above: the gate asks whether the library has released at least once in the 4 months before 2026-12-04, the day we last checked each library's releases. Salesforce ships three releases a year, so a library that goes longer without a release has missed a platform release. Our evidence records no published release schedule for any of these libraries, KernDX included, so the gate measures release activity instead. `taf` releases as package versions; from 0.3.6 it also tags each one and publishes a GitHub Release. Its latest, 0.3.6, was published on 2026-11-26.
 
 | Gate                        | `taf`       | `apex-fluently-soql` | `nebula-logger`         | `fflib`                           |
 |-----------------------------|-------------|----------------------|-------------------------|-----------------------------------|
-| G-1 Semantic versioning     | FAIL (no published versioning policy or release notes) | PASS                 | PASS                    | FAIL (no version tags)            |
+| G-1 Semantic versioning     | FAIL (no published versioning policy; release notes only from 0.3.6, generated from pull request titles) | PASS                 | PASS                    | FAIL (no version tags)            |
 | G-2 Backward compatibility  | Not assessed‡ | Not assessed‡      | Not assessed‡           | Not assessed‡                     |
 | G-3 Deprecation lifecycle   | FAIL (no upgrade or migration guide) | CONDITIONAL          | CONDITIONAL             | CONDITIONAL (a changelog of important changes) |
-| G-4 Released in the 4 months before 2026-11-21 | PASS (latest release 0.3.5, 2026-11-18) | PASS (41 tagged releases, the latest v6.14.0 on 2026-11-18) | PASS (latest release v4.19.5, 2026-08-25) | FAIL (no versioned release; its one tag, from 2020-04-05, marks a change of source format) |
+| G-4 Released in the 4 months before 2026-12-04 | PASS (latest release 0.3.6, 2026-11-26) | PASS (40 tagged releases, the latest v6.14.0 on 2026-11-18) | PASS (latest release v4.19.5, 2026-08-25) | FAIL (no versioned release; its one tag, from 2020-04-05, marks a change of source format) |
 | G-5 Secondary maintainer    | CONDITIONAL | CONDITIONAL†         | CONDITIONAL             | PASS (several maintainers)        |
 | G-6 Contribution guidelines | Not assessed‡ | Not assessed‡      | Not assessed‡           | Not assessed‡                     |
 | G-7 CI transparency         | PASS        | PASS                 | PASS                    | PASS                              |
