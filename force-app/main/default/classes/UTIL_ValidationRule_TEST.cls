@@ -9,7 +9,7 @@
  *
  * @group Validation
  *
- * @date January 2026, November 2026
+ * @date January 2026, December 2026
  */
 @IsTest(seeAllData=false isParallel=false)
 @SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs,PMD.CyclomaticComplexity,PMD.NcssTypeCount')
@@ -87,6 +87,24 @@ private class UTIL_ValidationRule_TEST
 	 * result to prove the rule ran.
 	 */
 	private static final String ALWAYS_FAILING_RULE_MESSAGE = 'Every record fails this rule';
+
+	/**
+	 * @description The text the rule formula RULE_FORMULA_CONTAINS_TEXT looks for in the text field of a record.
+	 */
+	private static final String SEARCHED_TEXT = 'x';
+
+	/**
+	 * @description A rule formula that is true, so the rule fires, when the text field of the new record holds
+	 * SEARCHED_TEXT. When the text field is blank, CONTAINS gives no answer at all: the formula answers null, not true or
+	 * false.
+	 */
+	private static final String RULE_FORMULA_CONTAINS_TEXT = 'CONTAINS(newRecord.' + SEL_Foobar.FIELD_TEXT + ', \'' + SEARCHED_TEXT + '\')';
+
+	/**
+	 * @description The error message of the rule whose formula is RULE_FORMULA_CONTAINS_TEXT. Finding it on a record
+	 * proves the rule fired for that record.
+	 */
+	private static final String RULE_MESSAGE_CONTAINS_TEXT = 'The text field holds the searched text';
 
 	/**
 	 * @description The name of the rule a shadow mode test reports. Shadow mode means the rule only writes to the log and
@@ -608,6 +626,34 @@ private class UTIL_ValidationRule_TEST
 		Assert.isFalse(record.hasErrors(), 'Expected no error on the record, because a warning never stops the save');
 		Assert.areEqual(1, entries.size(), 'Expected one log entry for the warning');
 		Assert.areEqual(LOG_Engine.LEVEL_WARN, entries[0].LogLevel__c, 'Expected the warning to be logged as a warning');
+	}
+
+	/**
+	 * @description Tests that a rule whose formula answers null for a record does not fire for that record, and that no
+	 * error entry is written to the log. The formula looks for a text in a field. It answers null for the record whose
+	 * field is blank, and a null answer counts as not true, so that record gets no error. The record whose field holds
+	 * the text gets the rule's error, which proves the rule ran.
+	 */
+	@IsTest
+	private static void shouldNotLogAnErrorWhenARuleFormulaAnswersNull()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		TST_Factory.setupLoggerForTest();
+		useRuleWithFormula(TriggerOperation.BEFORE_INSERT, RULE_FORMULA_CONTAINS_TEXT);
+		Foobar__c blankRecord = (Foobar__c)TST_Builder.of(Foobar__c.SObjectType).withoutInsertion().build();
+		blankRecord.Text__c = null;
+		Foobar__c matchingRecord = (Foobar__c)TST_Builder.of(Foobar__c.SObjectType).withoutInsertion().build();
+		matchingRecord.Text__c = SEARCHED_TEXT + UTIL_Random.randomUUID();
+
+		Test.startTest();
+		UTIL_ValidationRule.executeForTrigger(new List<Foobar__c> {blankRecord, matchingRecord}, null, TriggerOperation.BEFORE_INSERT);
+		Test.stopTest();
+
+		List<LogEntry__c> errorEntries = new SEL_LogEntry().findByLogLevel(LOG_Engine.LEVEL_ERROR);
+		Assert.isTrue(errorEntries.isEmpty(), 'Expected no error entry for a rule whose formula answers null, got ' + errorEntries);
+		Assert.isFalse(blankRecord.hasErrors(), 'Expected no error on the record whose text field is blank');
+		Assert.areEqual(1, matchingRecord.getErrors().size(), 'Expected the rule error on the record whose text field holds the searched text');
+		Assert.areEqual(RULE_MESSAGE_CONTAINS_TEXT, matchingRecord.getErrors()[0].getMessage(), 'Expected the error to carry the rule message');
 	}
 
 	/**
@@ -2511,6 +2557,30 @@ private class UTIL_ValidationRule_TEST
 	 */
 	private static void useFailingRules(Map<TriggerOperation, String> messageByOperation)
 	{
+		useRulesWithFormula(String.valueOf(true), messageByOperation);
+	}
+
+	/**
+	 * @description Makes the framework find one rule for one trigger operation on Foobar__c, with the given formula. A
+	 * record fails the rule when the formula is true for it, and then gets RULE_MESSAGE_CONTAINS_TEXT as its error.
+	 *
+	 * @param operation The trigger operation the rule applies to.
+	 * @param formula The formula of the rule.
+	 */
+	private static void useRuleWithFormula(TriggerOperation operation, String formula)
+	{
+		useRulesWithFormula(formula, new Map<TriggerOperation, String> {operation => RULE_MESSAGE_CONTAINS_TEXT});
+	}
+
+	/**
+	 * @description Hands the rule reader one rule for each trigger operation on Foobar__c. Every rule has the given
+	 * formula, and each rule reports the message given for its operation.
+	 *
+	 * @param formula The formula of every rule. A record fails a rule when the formula is true for it.
+	 * @param messageByOperation The error message of the rule, for each trigger operation.
+	 */
+	private static void useRulesWithFormula(String formula, Map<TriggerOperation, String> messageByOperation)
+	{
 		TriggerSetting__mdt triggerSetting = TST_Factory.newTriggerSetting(SEL_Foobar.OBJECT_NAME);
 		ValidationRuleGroup__mdt ruleGroup = TST_Factory.newValidationRuleGroup(triggerSetting, FOOBAR_CONTEXT_CLASS);
 		Map<String, List<SEL_ValidationRules.ValidationRuleWithGroup>> rulesByOperation = new Map<String, List<SEL_ValidationRules.ValidationRuleWithGroup>>();
@@ -2521,7 +2591,7 @@ private class UTIL_ValidationRule_TEST
 					(
 							new Map<SObjectField, Object>
 							{
-									ValidationRule__mdt.RuleFormula__c => String.valueOf(true),
+									ValidationRule__mdt.RuleFormula__c => formula,
 									ValidationRule__mdt.ErrorMessage__c => messageByOperation.get(operation)
 							}
 					);

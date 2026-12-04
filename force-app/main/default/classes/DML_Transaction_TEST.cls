@@ -3588,51 +3588,540 @@ private class DML_Transaction_TEST
 	}
 
 	/**
-	 * @description A subclass whose onCommitWorkStarting hook sets system mode through setAccessLevel saves in system
-	 * mode, so the commit writes one system mode entry for the record the hook registers.
+	 * @description A subclass whose onCommitWorkStarting hook asks for system mode through setAccessLevel is refused:
+	 * the commit throws, the row registered before the commit is not saved, and no bypass entry is written.
 	 *
+	 * @see DML_Transaction.setAccessLevel
 	 * @see DML_Transaction.onCommitWorkStarting
 	 */
 	@IsTest
-	private static void shouldRecordSystemModeTheStartingHookChooses()
+	private static void shouldRefuseSystemModeSetInTheStartingHook()
 	{
 		holdAuditEntriesInMemory();
-		AccessLevelChangingTransaction dmlTransaction = new AccessLevelChangingTransaction(AccessLevel.SYSTEM_MODE);
+		AccessLevelChangingTransaction dmlTransaction = new AccessLevelChangingTransaction(EVENT_COMMIT_STARTING, AccessLevel.SYSTEM_MODE);
+		dmlTransaction.doInsert(TST_Factory.newFoobar());
+
+		Test.startTest();
+		commitWorkExpectingRefusal(dmlTransaction);
+		Test.stopTest();
+
+		Assert.isTrue(new SEL_Foobar().getAll().isEmpty(), 'Expected the row registered before the commit not to be saved');
+		List<Map<String, Object>> entries = UTIL_BypassAudit_TEST.findBufferedBypassEntries(UTIL_BypassAudit.SURFACE_DML, UTIL_String.EMPTY);
+		Assert.isTrue(entries.isEmpty(), 'Expected no bypass entry for a refused save, got ' + entries);
+	}
+
+	/**
+	 * @description A transaction set to system mode before the commit, whose onCommitWorkStarting hook asks for user mode,
+	 * is refused: the commit throws and the row is not saved. The hook runs before the bypass entries are written, so the
+	 * refused commit writes none.
+	 *
+	 * @see DML_Transaction.setAccessLevel
+	 * @see DML_Transaction.onCommitWorkStarting
+	 */
+	@IsTest
+	private static void shouldRefuseUserModeSetInTheStartingHook()
+	{
+		holdAuditEntriesInMemory();
+		AccessLevelChangingTransaction dmlTransaction = new AccessLevelChangingTransaction(EVENT_COMMIT_STARTING, AccessLevel.USER_MODE);
+		dmlTransaction.setAccessLevel(AccessLevel.SYSTEM_MODE);
+		dmlTransaction.doInsert(TST_Factory.newFoobar());
+
+		Test.startTest();
+		commitWorkExpectingRefusal(dmlTransaction);
+		Test.stopTest();
+
+		Assert.isTrue(new SEL_Foobar().getAll().isEmpty(), 'Expected the row registered before the commit not to be saved');
+		List<Map<String, Object>> entries = UTIL_BypassAudit_TEST.findBufferedBypassEntries(UTIL_BypassAudit.SURFACE_DML, UTIL_String.EMPTY);
+		Assert.isTrue(entries.isEmpty(), 'Expected no bypass entry for a save refused before its entries are written, got ' + entries);
+	}
+
+	/**
+	 * @description A subclass whose onDMLStarting hook asks for system mode is refused. The hook runs just before the
+	 * statements, so without the refusal the rows would be saved in system mode with no bypass entry. The commit throws,
+	 * the row is not saved, and no bypass entry is written.
+	 *
+	 * @see DML_Transaction.setAccessLevel
+	 * @see DML_Transaction.onDMLStarting
+	 */
+	@IsTest
+	private static void shouldRefuseALevelSetInTheHookBeforeTheStatements()
+	{
+		holdAuditEntriesInMemory();
+		AccessLevelChangingTransaction dmlTransaction = new AccessLevelChangingTransaction(EVENT_DML_STARTING, AccessLevel.SYSTEM_MODE);
+		dmlTransaction.doInsert(TST_Factory.newFoobar());
+
+		Test.startTest();
+		commitWorkExpectingRefusal(dmlTransaction);
+		Test.stopTest();
+
+		Assert.isTrue(new SEL_Foobar().getAll().isEmpty(), 'Expected the row registered before the commit not to be saved');
+		List<Map<String, Object>> entries = UTIL_BypassAudit_TEST.findBufferedBypassEntries(UTIL_BypassAudit.SURFACE_DML, UTIL_String.EMPTY);
+		Assert.isTrue(entries.isEmpty(), 'Expected no bypass entry for a refused save, got ' + entries);
+	}
+
+	/**
+	 * @description A change of access level asked for in onDMLFinished or in onCommitWorkFinishing, which run after the
+	 * statements, is refused. The commit throws and the rows the statements wrote are rolled back.
+	 *
+	 * @see DML_Transaction.setAccessLevel
+	 * @see DML_Transaction.onDMLFinished
+	 * @see DML_Transaction.onCommitWorkFinishing
+	 */
+	@IsTest
+	private static void shouldRefuseALevelSetInAHookAfterTheStatements()
+	{
+		AccessLevelChangingTransaction finishedStatementsTransaction = new AccessLevelChangingTransaction(EVENT_DML_FINISHED, AccessLevel.USER_MODE);
+		finishedStatementsTransaction.setAccessLevel(AccessLevel.SYSTEM_MODE);
+		finishedStatementsTransaction.setSuppressLogging(true);
+		finishedStatementsTransaction.doInsert(TST_Factory.newFoobar());
+		AccessLevelChangingTransaction finishingTransaction = new AccessLevelChangingTransaction(EVENT_COMMIT_FINISHING, AccessLevel.USER_MODE);
+		finishingTransaction.setAccessLevel(AccessLevel.SYSTEM_MODE);
+		finishingTransaction.setSuppressLogging(true);
+		finishingTransaction.doInsert(TST_Factory.newFoobar());
+
+		Test.startTest();
+		commitWorkExpectingRefusal(finishedStatementsTransaction);
+		commitWorkExpectingRefusal(finishingTransaction);
+		Test.stopTest();
+
+		Assert.areEqual(1, finishedStatementsTransaction.hookRunCount, 'Expected onDMLFinished to run, so the statements had run');
+		Assert.areEqual(1, finishingTransaction.hookRunCount, 'Expected onCommitWorkFinishing to run, so the statements had run');
+		Assert.isTrue(new SEL_Foobar().getAll().isEmpty(), 'Expected the rows the statements wrote to be rolled back');
+	}
+
+	/**
+	 * @description A change of access level asked for in onCommitWorkFinished is refused too. That hook runs after the
+	 * outcome of the save is settled, so, as for any other failure of that hook, the exception reaches the caller and the
+	 * saved row stays saved.
+	 *
+	 * @see DML_Transaction.setAccessLevel
+	 * @see DML_Transaction.onCommitWorkFinished
+	 */
+	@IsTest
+	private static void shouldKeepTheSaveWhenALevelSetInTheFinishedHookIsRefused()
+	{
+		AccessLevelChangingTransaction dmlTransaction = new AccessLevelChangingTransaction(EVENT_COMMIT_FINISHED, AccessLevel.USER_MODE);
+		dmlTransaction.setAccessLevel(AccessLevel.SYSTEM_MODE);
+		Foobar__c record = TST_Factory.newFoobar();
+		dmlTransaction.doInsert(record);
+
+		Test.startTest();
+		commitWorkExpectingRefusal(dmlTransaction);
+		Test.stopTest();
+
+		Assert.areEqual(1, new SEL_Foobar().getAll().size(), 'Expected the saved row to stay saved when the finished hook fails');
+		Assert.isNotNull(record.Id, 'Expected the row to have been saved before the finished hook ran');
+	}
+
+	/**
+	 * @description The framework's own setter, setAccessLevelInternal, is refused in a hook just as setAccessLevel is, and
+	 * the refusal changes nothing.
+	 *
+	 * The transaction was set to system mode through setAccessLevel before the commit, so the choice of system mode is
+	 * recorded. The hook then asks for system mode through setAccessLevelInternal, which would stop that choice from being
+	 * recorded. The call is refused, and the row is not saved. The hook then stops asking, and the next commit saves the
+	 * row and still writes exactly one system mode entry.
+	 *
+	 * @see DML_Transaction.setAccessLevelInternal
+	 */
+	@IsTest
+	private static void shouldRefuseTheFrameworkSetterInAHook()
+	{
+		holdAuditEntriesInMemory();
+		FrameworkSetterTransaction dmlTransaction = new FrameworkSetterTransaction();
+		dmlTransaction.setAccessLevel(AccessLevel.SYSTEM_MODE);
+		Foobar__c record = TST_Factory.newFoobar();
+		dmlTransaction.doInsert(record);
+
+		Test.startTest();
+		commitWorkExpectingRefusal(dmlTransaction);
+		Boolean isSavedByRefusedCommit = !new SEL_Foobar().getAll().isEmpty();
+		dmlTransaction.stopChangingLevel();
+		dmlTransaction.commitWork();
+		Test.stopTest();
+
+		Assert.isFalse(isSavedByRefusedCommit, 'Expected the row registered before the commit not to be saved by the refused commit');
+		Assert.isNotNull(record.Id, 'Expected the next commit to save the row');
+		List<Map<String, Object>> entries = UTIL_BypassAudit_TEST.findBufferedBypassEntries(UTIL_BypassAudit.SURFACE_DML, UTIL_String.EMPTY);
+		Assert.areEqual(1, entries.size(), 'Expected one bypass entry, from the next commit, got ' + entries);
+		Assert.areEqual(SYSTEM_MODE_TARGET_PREFIX + String.valueOf(Foobar__c.SObjectType), entries[0].get(UTIL_BypassAudit.CONTEXT_TARGET),
+				'Expected the next commit to still record the system mode set before the refused commit');
+	}
+
+	/**
+	 * @description A refused change leaves the transaction as it was. The transaction was set to system mode before the
+	 * commit, and its hook asked for user mode and was refused. The hook then stops asking, and the next commit saves the
+	 * row in system mode and writes exactly one system mode entry.
+	 *
+	 * @see DML_Transaction.setAccessLevel
+	 */
+	@IsTest
+	private static void shouldChangeNothingWhenALevelChangeIsRefused()
+	{
+		holdAuditEntriesInMemory();
+		AccessLevelChangingTransaction dmlTransaction = new AccessLevelChangingTransaction(EVENT_COMMIT_STARTING, AccessLevel.USER_MODE);
+		dmlTransaction.setAccessLevel(AccessLevel.SYSTEM_MODE);
+		Foobar__c record = TST_Factory.newFoobar();
+		dmlTransaction.doInsert(record);
+
+		Test.startTest();
+		commitWorkExpectingRefusal(dmlTransaction);
+		dmlTransaction.stopChangingLevel();
+		dmlTransaction.commitWork();
+		Test.stopTest();
+
+		Assert.isNotNull(record.Id, 'Expected the next commit to save the row');
+		List<Map<String, Object>> entries = UTIL_BypassAudit_TEST.findBufferedBypassEntries(UTIL_BypassAudit.SURFACE_DML, UTIL_String.EMPTY);
+		Assert.areEqual(1, entries.size(), 'Expected one bypass entry, from the next commit, got ' + entries);
+		Assert.areEqual(SYSTEM_MODE_TARGET_PREFIX + String.valueOf(Foobar__c.SObjectType), entries[0].get(UTIL_BypassAudit.CONTEXT_TARGET),
+				'Expected the next commit to still run in the system mode set before the refused commit');
+	}
+
+	/**
+	 * @description Once a refused commit has returned, the access level can be set again on the same transaction.
+	 *
+	 * @see DML_Transaction.setAccessLevel
+	 */
+	@IsTest
+	private static void shouldLetTheLevelBeSetAfterARefusedSave()
+	{
+		AccessLevelChangingTransaction dmlTransaction = new AccessLevelChangingTransaction(EVENT_DML_STARTING, AccessLevel.SYSTEM_MODE);
+		dmlTransaction.setSuppressLogging(true);
+		dmlTransaction.doInsert(TST_Factory.newFoobar());
+
+		Test.startTest();
+		commitWorkExpectingRefusal(dmlTransaction);
+		dmlTransaction.setAccessLevel(AccessLevel.SYSTEM_MODE);
+		Test.stopTest();
+
+		Assert.isTrue(DML_SharingProxy.matchesAccessLevel(dmlTransaction.accessLevel, AccessLevel.SYSTEM_MODE), 'Expected the level set after the refused commit to be kept');
+	}
+
+	/**
+	 * @description Once a commit has saved and returned, the access level can be set again on the same transaction. The
+	 * first commit runs in system mode set by the framework's own setter, so it writes no entry. Then setAccessLevel sets
+	 * system mode without throwing, and the second commit writes exactly one system mode entry.
+	 *
+	 * @see DML_Transaction.setAccessLevel
+	 * @see DML_Transaction.setAccessLevelInternal
+	 */
+	@IsTest
+	private static void shouldLetTheLevelBeSetAfterASaveThatSaved()
+	{
+		holdAuditEntriesInMemory();
+		DML_Transaction dmlTransaction = new DML_Transaction();
+		dmlTransaction.setAccessLevelInternal(AccessLevel.SYSTEM_MODE);
+		Foobar__c firstRecord = TST_Factory.newFoobar();
+		Foobar__c secondRecord = TST_Factory.newFoobar();
+		dmlTransaction.doInsert(firstRecord);
+
+		Test.startTest();
+		dmlTransaction.commitWork();
+		Integer entriesAfterFirstCommit = UTIL_BypassAudit_TEST.findBufferedBypassEntries(UTIL_BypassAudit.SURFACE_DML, UTIL_String.EMPTY).size();
+		dmlTransaction.setAccessLevel(AccessLevel.SYSTEM_MODE);
+		dmlTransaction.doInsert(secondRecord);
+		dmlTransaction.commitWork();
+		Test.stopTest();
+
+		Assert.areEqual(0, entriesAfterFirstCommit, 'Expected no bypass entry for the save in the framework\'s own system mode');
+		Assert.isNotNull(firstRecord.Id, 'Expected the first commit to save its row');
+		Assert.isNotNull(secondRecord.Id, 'Expected the second commit to save its row');
+		List<Map<String, Object>> entries = UTIL_BypassAudit_TEST.findBufferedBypassEntries(UTIL_BypassAudit.SURFACE_DML, UTIL_String.EMPTY);
+		Assert.areEqual(1, entries.size(), 'Expected one bypass entry, from the second commit, got ' + entries);
+		Assert.areEqual(SYSTEM_MODE_TARGET_PREFIX + String.valueOf(Foobar__c.SObjectType), entries[0].get(UTIL_BypassAudit.CONTEXT_TARGET),
+				'Expected the second commit to record the system mode set after the first commit');
+	}
+
+	/**
+	 * @description A save in user mode that ignores record sharing keeps the running user's object and field permissions,
+	 * and still fills in a child's link to the parent saved in the same commit. The save runs as an administrator who can
+	 * create and edit every Foobar__c field, so no field is left out.
+	 *
+	 * @see DML_Transaction.commitWork
+	 */
+	@IsTest
+	private static void shouldSaveAChildWithItsParentWhenSharingIsIgnoredInUserMode()
+	{
+		Foobar__c parent = TST_Factory.newFoobar();
+		Foobar__c child = TST_Factory.newFoobar();
+		DML_Transaction dmlTransaction = new DML_Transaction();
+		dmlTransaction.setAccessLevel(AccessLevel.USER_MODE);
+		dmlTransaction.setSuppressLogging(true);
+		dmlTransaction.doInsert(parent);
+		dmlTransaction.doInsert(child, Foobar__c.Lookup__c, parent);
+
+		System.runAs(insertAdministrator())
+		{
+			Test.startTest();
+			dmlTransaction.commitWork(false);
+			Test.stopTest();
+		}
+
+		Assert.isNotNull(parent.Id, 'Expected the parent to be saved');
+		Foobar__c savedChild = (Foobar__c)new SEL_Foobar().findById(child.Id);
+		Assert.isNotNull(savedChild, 'Expected the child to be saved');
+		Assert.areEqual(parent.Id, savedChild.Lookup__c, 'Expected the child to point at the parent saved in the same commit');
+	}
+
+	/**
+	 * @description A save that allows partial success keeps most hook failures for getPartialCommitFailure instead of
+	 * throwing them. A refused change of access level is not kept: it reaches the caller, no row is saved, and the
+	 * failure is logged at the commit.
+	 *
+	 * @see DML_Transaction.setAllowPartial
+	 */
+	@IsTest
+	private static void shouldThrowTheRefusalOnAPartialSave()
+	{
+		captureLogEntries();
+		AccessLevelChangingTransaction dmlTransaction = new AccessLevelChangingTransaction(EVENT_DML_STARTING, AccessLevel.SYSTEM_MODE);
+		dmlTransaction.setAllowPartial(true);
+		dmlTransaction.doInsert(TST_Factory.newFoobar());
+
+		Test.startTest();
+		commitWorkExpectingRefusal(dmlTransaction);
+		Test.stopTest();
+
+		Assert.isTrue(new SEL_Foobar().getAll().isEmpty(), 'Expected no row to be saved');
+		Assert.isNull(dmlTransaction.getPartialCommitFailure(), 'Expected the refusal to be thrown, not kept');
+		LogEntry__c entry = new SEL_LogEntry().findByMethod(DML_Transaction.CLASS_METHOD_COMMIT);
+		Assert.isNotNull(entry, 'Expected the refusal to be logged at the commit');
+		Assert.areEqual(LOG_Engine.LEVEL_ERROR, entry.LogLevel__c, 'Expected the refusal to be logged at ERROR');
+	}
+
+	/**
+	 * @description With logging turned off, a refused change of access level on a save that allows partial success still
+	 * reaches the caller, no row is saved, and nothing is logged.
+	 *
+	 * @see DML_Transaction.setSuppressLogging
+	 */
+	@IsTest
+	private static void shouldThrowTheRefusalOnAPartialSaveWithLoggingTurnedOff()
+	{
+		captureLogEntries();
+		AccessLevelChangingTransaction dmlTransaction = new AccessLevelChangingTransaction(EVENT_DML_STARTING, AccessLevel.SYSTEM_MODE);
+		dmlTransaction.setAllowPartial(true);
+		dmlTransaction.setSuppressLogging(true);
+		dmlTransaction.doInsert(TST_Factory.newFoobar());
+
+		Test.startTest();
+		commitWorkExpectingRefusal(dmlTransaction);
+		Test.stopTest();
+
+		Assert.isTrue(new SEL_Foobar().getAll().isEmpty(), 'Expected no row to be saved');
+		Assert.isNull(dmlTransaction.getPartialCommitFailure(), 'Expected the refusal to be thrown, not kept');
+		Assert.isNull(new SEL_LogEntry().findByMethod(DML_Transaction.CLASS_METHOD_COMMIT), 'Expected nothing to be logged with logging turned off');
+	}
+
+	/**
+	 * @description On a save that allows partial success, a change of access level asked for in onDMLFinished, after the
+	 * statements, is refused. The exception reaches the caller, and the row the statements wrote stays written, because a
+	 * partial save is not rolled back.
+	 *
+	 * @see DML_Transaction.setAllowPartial
+	 * @see DML_Transaction.onDMLFinished
+	 */
+	@IsTest
+	private static void shouldKeepTheRowsOfAPartialSaveRefusedAfterTheStatements()
+	{
+		AccessLevelChangingTransaction dmlTransaction = new AccessLevelChangingTransaction(EVENT_DML_FINISHED, AccessLevel.USER_MODE);
+		dmlTransaction.setAccessLevel(AccessLevel.SYSTEM_MODE);
+		dmlTransaction.setAllowPartial(true);
+		dmlTransaction.setSuppressLogging(true);
+		Foobar__c record = TST_Factory.newFoobar();
+		dmlTransaction.doInsert(record);
+
+		Test.startTest();
+		commitWorkExpectingRefusal(dmlTransaction);
+		Test.stopTest();
+
+		Assert.areEqual(1, dmlTransaction.hookRunCount, 'Expected onDMLFinished to run, so the statements had run');
+		Assert.isNotNull(record.Id, 'Expected the statements to have saved the row');
+		Assert.areEqual(1, new SEL_Foobar().getAll().size(), 'Expected the row the statements wrote to stay written');
+	}
+
+	/**
+	 * @description A save the framework starts for itself, through commitWorkInternal, refuses a change of access level
+	 * in a hook just as commitWork does: the exception reaches the caller and the row is not saved.
+	 *
+	 * @see DML_Transaction.commitWorkInternal
+	 */
+	@IsTest
+	private static void shouldRefuseALevelSetInAHookOfASaveTheFrameworkStarts()
+	{
+		AccessLevelChangingTransaction dmlTransaction = new AccessLevelChangingTransaction(EVENT_DML_STARTING, AccessLevel.SYSTEM_MODE);
+		dmlTransaction.setSuppressLogging(true);
+		dmlTransaction.doInsert(TST_Factory.newFoobar());
+
+		Test.startTest();
+		try
+		{
+			dmlTransaction.commitWorkInternal(null);
+			Assert.fail('Expected the change of access level during the save to be refused');
+		}
+		catch(Exception error)
+		{
+			Assert.isInstanceOfType(error, UTIL_Exceptions.IllegalStateException.class, 'Expected the refusal, got ' + error);
+			Assert.areEqual(DML_Transaction.MESSAGE_ACCESS_LEVEL_CHANGE_REFUSED, error.getMessage(), 'Expected the message of the refusal');
+		}
+		Test.stopTest();
+
+		Assert.areEqual(1, dmlTransaction.hookRunCount, 'Expected the hook to run once');
+		Assert.isTrue(new SEL_Foobar().getAll().isEmpty(), 'Expected the row registered before the commit not to be saved');
+	}
+
+	/**
+	 * @description On a save that allows partial success, a hook that throws its own UTIL_Exceptions.IllegalStateException
+	 * is kept: nothing is thrown, and getPartialCommitFailure returns the hook's exception.
+	 *
+	 * @see DML_Transaction.getPartialCommitFailure
+	 */
+	@IsTest
+	private static void shouldKeepAnotherHookFailureOfAPartialSave()
+	{
+		DML_Transaction dmlTransaction = new ThrowingStartTransaction();
+		dmlTransaction.setAccessLevel(AccessLevel.SYSTEM_MODE);
+		dmlTransaction.setAllowPartial(true);
+		dmlTransaction.setSuppressLogging(true);
+		dmlTransaction.doInsert(TST_Factory.newFoobar());
 
 		Test.startTest();
 		dmlTransaction.commitWork();
 		Test.stopTest();
 
-		List<Map<String, Object>> entries = UTIL_BypassAudit_TEST.findBufferedBypassEntries(UTIL_BypassAudit.SURFACE_DML, UTIL_String.EMPTY);
-		Assert.areEqual(1, entries.size(), 'Expected one bypass entry, got ' + entries);
-		Assert.areEqual(SYSTEM_MODE_TARGET_PREFIX + String.valueOf(Foobar__c.SObjectType), entries[0].get(UTIL_BypassAudit.CONTEXT_TARGET),
-				'Expected the system mode target of the object the hook registered');
+		Exception kept = dmlTransaction.getPartialCommitFailure();
+		Assert.isInstanceOfType(kept, UTIL_Exceptions.IllegalStateException.class, 'Expected the hook failure to be kept, got ' + kept);
+		Assert.areEqual(HOOK_FAILURE_MESSAGE, kept.getMessage(), 'Expected the hook failure to be kept with its own message');
 	}
 
 	/**
-	 * @description A transaction set to system mode whose onCommitWorkStarting hook sets user mode again saves in user
-	 * mode, so the commit writes no bypass entry. The save runs as an administrator, because a save in user mode that
-	 * enforces sharing needs the running user to be able to write the record's fields.
+	 * @description A hook cannot pass its own exception off as a refusal. On a save that allows partial success, a hook
+	 * that throws a UTIL_Exceptions.IllegalStateException with the same message as the refusal is handled as any other
+	 * hook failure: nothing is thrown, and getPartialCommitFailure returns it.
 	 *
-	 * @see DML_Transaction.onCommitWorkStarting
+	 * @see DML_Transaction.getPartialCommitFailure
 	 */
 	@IsTest
-	private static void shouldRecordNothingWhenTheStartingHookSetsUserMode()
+	private static void shouldKeepAHookFailureThatCopiesTheRefusalMessage()
+	{
+		RefusalCopyingTransaction dmlTransaction = new RefusalCopyingTransaction();
+		dmlTransaction.setAccessLevel(AccessLevel.SYSTEM_MODE);
+		dmlTransaction.setAllowPartial(true);
+		dmlTransaction.setSuppressLogging(true);
+		dmlTransaction.doInsert(TST_Factory.newFoobar());
+
+		Test.startTest();
+		dmlTransaction.commitWork();
+		Test.stopTest();
+
+		Exception kept = dmlTransaction.getPartialCommitFailure();
+		Assert.isInstanceOfType(kept, UTIL_Exceptions.IllegalStateException.class, 'Expected the hook failure to be kept, got ' + kept);
+		Assert.areEqual(DML_Transaction.MESSAGE_ACCESS_LEVEL_CHANGE_REFUSED, kept.getMessage(), 'Expected the hook failure to be kept with the message it copied');
+	}
+
+	/**
+	 * @description A refused change of access level is not a row lock, so a commit set to try again after a row lock does
+	 * not run it again: the exception reaches the caller and the hook ran once.
+	 *
+	 * @see DML_Transaction.setRetryOnLock
+	 */
+	@IsTest
+	private static void shouldNotRetryARefusedLevelChange()
+	{
+		AccessLevelChangingTransaction dmlTransaction = new AccessLevelChangingTransaction(EVENT_DML_STARTING, AccessLevel.SYSTEM_MODE);
+		dmlTransaction.setRetryOnLock(1);
+		dmlTransaction.setSuppressLogging(true);
+		dmlTransaction.doInsert(TST_Factory.newFoobar());
+
+		Test.startTest();
+		commitWorkExpectingRefusal(dmlTransaction);
+		Test.stopTest();
+
+		Assert.areEqual(1, dmlTransaction.hookRunCount, 'Expected the hook to run once, because the refusal is not tried again');
+	}
+
+	/**
+	 * @description A hook may call commitWork on its own transaction. The access level stays fixed until the outer commit
+	 * returns: after the inner commit has returned, the hook still cannot change the level.
+	 *
+	 * @see DML_Transaction.commitWork
+	 */
+	@IsTest
+	private static void shouldKeepRefusingAfterAHookCommitsTheSameTransaction()
+	{
+		NestedCommitTransaction dmlTransaction = new NestedCommitTransaction();
+		dmlTransaction.setSuppressLogging(true);
+
+		Test.startTest();
+		commitWorkExpectingRefusal(dmlTransaction);
+		Test.stopTest();
+
+		Assert.isTrue(dmlTransaction.hasInnerCommitReturned, 'Expected the inner commit to return before the level change was refused');
+	}
+
+	/**
+	 * @description The DML guide shows how a subclass can always save in user mode: it overrides commitWork(Boolean),
+	 * sets user mode and then calls the parent method. This test uses that override as the guide writes it.
+	 *
+	 * The caller sets system mode first and calls commitWork with no argument. The call must reach the override, so the
+	 * row is saved in user mode and no system mode entry is written. The save runs as an administrator, because a save
+	 * in user mode needs the running user to be able to write the record's fields.
+	 *
+	 * @see DML_Transaction.commitWork
+	 * @see DML_Transaction.setAccessLevel
+	 */
+	@IsTest
+	private static void shouldSaveInUserModeWhenAnOverrideSetsItBeforeTheSave()
 	{
 		holdAuditEntriesInMemory();
+		Foobar__c record = TST_Factory.newFoobar();
 
 		System.runAs(insertAdministrator())
 		{
-			AccessLevelChangingTransaction dmlTransaction = new AccessLevelChangingTransaction(AccessLevel.USER_MODE);
+			UserModeCommitTransaction dmlTransaction = new UserModeCommitTransaction();
 			dmlTransaction.setAccessLevel(AccessLevel.SYSTEM_MODE);
+			dmlTransaction.doInsert(record);
 
 			Test.startTest();
 			dmlTransaction.commitWork();
 			Test.stopTest();
 		}
 
+		Assert.isNotNull(record.Id, 'Expected the row to be saved');
+		List<Map<String, Object>> entries = UTIL_BypassAudit_TEST.findBufferedBypassEntries(UTIL_BypassAudit.SURFACE_DML, SYSTEM_MODE_TARGET_PREFIX);
+		Assert.isTrue(entries.isEmpty(), 'Expected no system mode entry, because the override set user mode before the save, got ' + entries);
+	}
+
+	/**
+	 * @description The same override as the DML guide shows, called through commitWork(false), which ignores record
+	 * sharing. The override sets user mode over the system mode the caller set, so the row is saved and the only bypass
+	 * entry is the one for the ignored sharing.
+	 *
+	 * @see DML_Transaction.commitWork
+	 * @see DML_Transaction.setAccessLevel
+	 */
+	@IsTest
+	private static void shouldRecordOnlySharingWhenAnOverrideSetsUserModeBeforeTheSave()
+	{
+		holdAuditEntriesInMemory();
+		Foobar__c record = TST_Factory.newFoobar();
+
+		System.runAs(insertAdministrator())
+		{
+			UserModeCommitTransaction dmlTransaction = new UserModeCommitTransaction();
+			dmlTransaction.setAccessLevel(AccessLevel.SYSTEM_MODE);
+			dmlTransaction.doInsert(record);
+
+			Test.startTest();
+			dmlTransaction.commitWork(false);
+			Test.stopTest();
+		}
+
+		Assert.isNotNull(record.Id, 'Expected the row to be saved');
 		List<Map<String, Object>> entries = UTIL_BypassAudit_TEST.findBufferedBypassEntries(UTIL_BypassAudit.SURFACE_DML, UTIL_String.EMPTY);
-		Assert.isTrue(entries.isEmpty(), 'Expected no bypass entry for a save the hook set to user mode, got ' + entries);
+		Assert.areEqual(1, entries.size(), 'Expected one bypass entry, got ' + entries);
+		Assert.areEqual(SHARING_TARGET_PREFIX + String.valueOf(Foobar__c.SObjectType), entries[0].get(UTIL_BypassAudit.CONTEXT_TARGET),
+				'Expected the only entry to be the one for the ignored sharing');
 	}
 
 	/**
@@ -3644,6 +4133,26 @@ private class DML_Transaction_TEST
 		LOG_Builder.ignoreTestMode = true;
 		TST_Factory.setupLoggerForTest();
 		LOG_Builder.suspendSaving();
+	}
+
+	/**
+	 * @description Commits the transaction and checks that the commit throws the refusal of a change of access level made
+	 * while the save runs.
+	 *
+	 * @param dmlTransaction The transaction whose hook tries to change the access level.
+	 */
+	private static void commitWorkExpectingRefusal(DML_Transaction dmlTransaction)
+	{
+		try
+		{
+			dmlTransaction.commitWork();
+			Assert.fail('Expected the change of access level during the save to be refused');
+		}
+		catch(Exception error)
+		{
+			Assert.isInstanceOfType(error, UTIL_Exceptions.IllegalStateException.class, 'Expected the refusal, got ' + error);
+			Assert.areEqual(DML_Transaction.MESSAGE_ACCESS_LEVEL_CHANGE_REFUSED, error.getMessage(), 'Expected the message of the refusal');
+		}
 	}
 
 	/**
@@ -3684,33 +4193,209 @@ private class DML_Transaction_TEST
 	}
 
 	/**
-	 * @description Test subclass whose onCommitWorkStarting hook sets an access level through setAccessLevel and then
-	 * registers one new Foobar__c row, as a subscriber's own hook might.
+	 * @description Test subclass that tries to change the access level through setAccessLevel in one chosen hook, as a
+	 * subscriber's own hook might. It counts the times that hook ran, and it can be told to stop changing the level.
 	 */
 	private class AccessLevelChangingTransaction extends DML_Transaction
 	{
 		/**
-		 * @description The access level the hook sets.
+		 * @description How many times the chosen hook ran.
+		 */
+		public Integer hookRunCount = 0;
+
+		/**
+		 * @description The name of the hook that changes the level, one of the EVENT_ names of the test class.
+		 */
+		private final String hookName;
+
+		/**
+		 * @description The access level the hook asks for.
 		 */
 		private final AccessLevel levelSetByHook;
 
 		/**
-		 * @description Keeps the access level the hook will set.
-		 *
-		 * @param levelSetByHook The access level the hook sets at the start of the commit.
+		 * @description Whether the hook still asks for a change of level when it runs.
 		 */
-		public AccessLevelChangingTransaction(AccessLevel levelSetByHook)
+		private Boolean isChangingLevel = true;
+
+		/**
+		 * @description Keeps the hook that changes the level and the level it asks for.
+		 *
+		 * @param hookName The name of the hook that changes the level, one of the EVENT_ names of the test class.
+		 * @param levelSetByHook The access level the hook asks for.
+		 */
+		public AccessLevelChangingTransaction(String hookName, AccessLevel levelSetByHook)
 		{
+			this.hookName = hookName;
 			this.levelSetByHook = levelSetByHook;
 		}
 
 		/**
-		 * @description Sets the chosen access level and registers one new Foobar__c row at the very start of the commit.
+		 * @description Makes the hook stop asking for a change of level, so the next commit can save.
+		 */
+		public void stopChangingLevel()
+		{
+			isChangingLevel = false;
+		}
+
+		/**
+		 * @description Asks for the level when this is the chosen hook.
 		 */
 		public override void onCommitWorkStarting()
 		{
-			setAccessLevel(levelSetByHook);
-			doInsert(TST_Factory.newFoobar());
+			changeLevelIn(EVENT_COMMIT_STARTING);
+		}
+
+		/**
+		 * @description Asks for the level when this is the chosen hook.
+		 */
+		public override void onDMLStarting()
+		{
+			changeLevelIn(EVENT_DML_STARTING);
+		}
+
+		/**
+		 * @description Asks for the level when this is the chosen hook.
+		 */
+		public override void onDMLFinished()
+		{
+			changeLevelIn(EVENT_DML_FINISHED);
+		}
+
+		/**
+		 * @description Asks for the level when this is the chosen hook.
+		 */
+		public override void onCommitWorkFinishing()
+		{
+			changeLevelIn(EVENT_COMMIT_FINISHING);
+		}
+
+		/**
+		 * @description Asks for the level when this is the chosen hook.
+		 *
+		 * @param wasSuccessful Whether the attempt that just ended was successful.
+		 */
+		public override void onCommitWorkFinished(Boolean wasSuccessful)
+		{
+			changeLevelIn(EVENT_COMMIT_FINISHED);
+		}
+
+		/**
+		 * @description Counts the run and asks for the level when the hook that runs is the chosen one.
+		 *
+		 * @param runningHookName The name of the hook that runs now.
+		 */
+		private void changeLevelIn(String runningHookName)
+		{
+			if(runningHookName != hookName)
+			{
+				return;
+			}
+			hookRunCount++;
+			if(isChangingLevel)
+			{
+				setAccessLevel(levelSetByHook);
+			}
+		}
+	}
+
+	/**
+	 * @description Test subclass whose onCommitWorkStarting hook calls the framework's own setter, setAccessLevelInternal.
+	 * The hook runs before the bypass entries are written, so a refused commit writes none. A test can tell the hook to
+	 * stop calling the setter.
+	 */
+	private class FrameworkSetterTransaction extends DML_Transaction
+	{
+		/**
+		 * @description Whether the hook still calls the framework's own setter when it runs.
+		 */
+		private Boolean isChangingLevel = true;
+
+		/**
+		 * @description Makes the hook stop calling the framework's own setter, so the next commit can save.
+		 */
+		public void stopChangingLevel()
+		{
+			isChangingLevel = false;
+		}
+
+		/**
+		 * @description Asks for system mode through the framework's own setter at the start of the commit.
+		 */
+		public override void onCommitWorkStarting()
+		{
+			if(isChangingLevel)
+			{
+				setAccessLevelInternal(System.AccessLevel.SYSTEM_MODE);
+			}
+		}
+	}
+
+	/**
+	 * @description Test subclass whose onDMLStarting hook throws its own UTIL_Exceptions.IllegalStateException with the
+	 * same message as the refusal of a change of access level.
+	 */
+	private class RefusalCopyingTransaction extends DML_Transaction
+	{
+		/**
+		 * @description Throws an exception that looks like the refusal but was made by the hook.
+		 */
+		public override void onDMLStarting()
+		{
+			throw new UTIL_Exceptions.IllegalStateException(DML_Transaction.MESSAGE_ACCESS_LEVEL_CHANGE_REFUSED);
+		}
+	}
+
+	/**
+	 * @description Test subclass whose onCommitWorkStarting hook calls commitWork on the same transaction once, and then,
+	 * after that inner commit has returned, tries to change the access level.
+	 */
+	private class NestedCommitTransaction extends DML_Transaction
+	{
+		/**
+		 * @description True once the inner commit has returned.
+		 */
+		public Boolean hasInnerCommitReturned = false;
+
+		/**
+		 * @description True once the hook has started the inner commit, so the inner commit's own run of the hook does
+		 * not start another.
+		 */
+		private Boolean hasStartedInnerCommit = false;
+
+		/**
+		 * @description Runs the inner commit the first time, then asks for user mode.
+		 */
+		public override void onCommitWorkStarting()
+		{
+			if(hasStartedInnerCommit)
+			{
+				return;
+			}
+			hasStartedInnerCommit = true;
+			commitWork();
+			hasInnerCommitReturned = true;
+			setAccessLevel(System.AccessLevel.USER_MODE);
+		}
+	}
+
+	/**
+	 * @description Test subclass with the override the DML guide shows: every commit sets user mode and then calls the
+	 * parent commitWork(Boolean).
+	 */
+	private class UserModeCommitTransaction extends DML_Transaction
+	{
+		/**
+		 * @description Sets user mode, then saves as the parent method does.
+		 *
+		 * @param enforceSharing True enforces the running user's record sharing, null uses the calling class's sharing,
+		 * and false ignores record sharing.
+		 */
+		@SuppressWarnings('PMD.AvoidBooleanMethodParameters')
+		public override void commitWork(Boolean enforceSharing)
+		{
+			setAccessLevel(System.AccessLevel.USER_MODE);
+			super.commitWork(enforceSharing);
 		}
 	}
 }

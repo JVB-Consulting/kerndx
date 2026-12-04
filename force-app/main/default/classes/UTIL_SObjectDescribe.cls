@@ -39,7 +39,7 @@
  *
  * @group Utilities
  *
- * @date February 2026, November 2026
+ * @date February 2026, December 2026
  *
  * @since 1.0
  *
@@ -73,6 +73,13 @@ global inherited sharing class UTIL_SObjectDescribe
 	 * Schema.Location.
 	 */
 	private static final String SCHEMA_PREFIX = 'Schema.';
+
+	/**
+	 * @description The shared Name record. SOQL reads a lookup that can point to more than one kind of object, such as
+	 * What on a task, through this record and not through the objects the lookup can point to. Salesforce sets for each
+	 * user which fields of the Name record that user can read.
+	 */
+	private static final SObjectType NAME_RECORD_OBJECT = Schema.Name.SObjectType;
 
 	/**
 	 * @description Suffix for custom fields (e.g., `MyField__c`).
@@ -865,14 +872,181 @@ global inherited sharing class UTIL_SObjectDescribe
 			return null;
 		}
 
-		Map<String, SObjectField> fieldTokensByName = getDescribe(objectName).getFieldsMap();
+		return buildFieldInformation(getFieldTokens(getDescribe(objectName).getFieldsMap(), fields), allowedTypes, excludeSystemManagedFields, false);
+	}
+
+	/**
+	 * @description Builds display metadata for every field on the given SObject. Shared internally by the
+	 * package's Lightning controllers; not part of the global API surface.
+	 *
+	 * @param objectName The SObject API name.
+	 *
+	 * @return Map keyed by field API name to its display metadata. A blank or unknown object name throws a null
+	 * pointer error.
+	 */
+	public static Map<String, DTO_FieldInformation> getAllFieldInformation(String objectName)
+	{
+		return getAllFieldInformation(objectName, null, false);
+	}
+
+	/**
+	 * @description Builds display metadata for every field on the given SObject whose `DisplayType` is in
+	 * `allowedTypes` (or every field when `allowedTypes` is `null`). See the three-argument overload —
+	 * this is that overload with system-managed fields included.
+	 *
+	 * @param objectName The SObject API name.
+	 * @param allowedTypes The `DisplayType`s to include, or `null` to include every field.
+	 *
+	 * @return Map keyed by field API name to its display metadata. A blank or unknown object name throws a null
+	 * pointer error.
+	 */
+	public static Map<String, DTO_FieldInformation> getAllFieldInformation(String objectName, Set<DisplayType> allowedTypes)
+	{
+		return getAllFieldInformation(objectName, allowedTypes, false);
+	}
+
+	/**
+	 * @description Builds display metadata for every field on the given SObject whose `DisplayType` is in
+	 * `allowedTypes` (or every field when `allowedTypes` is `null`), optionally excluding system-managed
+	 * read-only fields. Lets a caller that only handles certain writable field types — for example the
+	 * masking advisor, which can only mask text-shaped fields the framework can write — avoid building
+	 * metadata for fields it would immediately discard (formula, roll-up summary, and auto-number fields
+	 * are skipped when `excludeSystemManagedFields` is true). Field-level security is not consulted.
+	 * Shared internally by the package's Lightning controllers; not part of the global API surface.
+	 *
+	 * @param objectName The SObject API name.
+	 * @param allowedTypes The `DisplayType`s to include, or `null` to include every field.
+	 * @param excludeSystemManagedFields When true, skip formula / roll-up / auto-number system-managed
+	 * read-only fields.
+	 *
+	 * @return Map keyed by field API name to its display metadata. A blank or unknown object name throws a null
+	 * pointer error.
+	 */
+	public static Map<String, DTO_FieldInformation> getAllFieldInformation(String objectName, Set<DisplayType> allowedTypes, Boolean excludeSystemManagedFields)
+	{
+		return buildFieldInformation(getDescribe(objectName).getFieldsMap().values(), allowedTypes, excludeSystemManagedFields, false);
+	}
+
+	/**
+	 * @description Builds display metadata for the named fields of an object, keeping only the fields that the user the
+	 * code runs as may read. A field the user may not read is left out. A name the object does not have is left out
+	 * too.
+	 *
+	 * Each field is checked with a fresh describe, like isFieldAccessible, because a stored describe answers for the
+	 * user who first asked for it.
+	 *
+	 * @param objectName The API name of the object, such as Account.
+	 * @param fieldNames The API names of the fields to build metadata for.
+	 *
+	 * @return Map keyed by field API name to its display metadata. An empty map when the object name finds no object,
+	 * or when the list of names is null.
+	 *
+	 * @example
+	 * ```apex
+	 * Map<String, UTIL_SObjectDescribe.DTO_FieldInformation> fields =
+	 *         UTIL_SObjectDescribe.getReadableFieldInformation('Account', new List<String> {'Name', 'Phone'});
+	 * // fields holds Name and Phone for a user who may read both fields, and only Name for a user who may not read Phone
+	 * ```
+	 */
+	public static Map<String, DTO_FieldInformation> getReadableFieldInformation(String objectName, List<String> fieldNames)
+	{
+		UTIL_SObjectDescribe objectDescribe = getDescribe(objectName);
+
+		if(objectDescribe == null || fieldNames == null)
+		{
+			return new Map<String, DTO_FieldInformation>();
+		}
+
+		return buildFieldInformation(getFieldTokens(objectDescribe.getFieldsMap(), fieldNames), null, false, true);
+	}
+
+	/**
+	 * @description Builds display metadata for every field of an object that the user the code runs as may read. A
+	 * field the user may not read is left out.
+	 *
+	 * Each field is checked with a fresh describe, like isFieldAccessible, because a stored describe answers for the
+	 * user who first asked for it.
+	 *
+	 * @param objectName The API name of the object, such as Account.
+	 *
+	 * @return Map keyed by field API name to its display metadata. An empty map when the object name finds no object.
+	 *
+	 * @example
+	 * ```apex
+	 * Map<String, UTIL_SObjectDescribe.DTO_FieldInformation> fields = UTIL_SObjectDescribe.getAllReadableFieldInformation('Account');
+	 * // fields holds every Account field the running user may read
+	 * ```
+	 */
+	public static Map<String, DTO_FieldInformation> getAllReadableFieldInformation(String objectName)
+	{
+		UTIL_SObjectDescribe objectDescribe = getDescribe(objectName);
+
+		if(objectDescribe == null)
+		{
+			return new Map<String, DTO_FieldInformation>();
+		}
+
+		return buildFieldInformation(objectDescribe.getFieldsMap().values(), null, false, true);
+	}
+
+	/**
+	 * @description Finds the field of each given name on an object. A name the object does not have is left out. The
+	 * fields keep the order of the names.
+	 *
+	 * @param fieldTokensByName The fields of the object, keyed by their API name in lower case.
+	 * @param fieldNames The API names to look up.
+	 *
+	 * @return The fields found, in the order of the names.
+	 */
+	private static List<SObjectField> getFieldTokens(Map<String, SObjectField> fieldTokensByName, List<String> fieldNames)
+	{
+		List<SObjectField> fieldTokens = new List<SObjectField>();
+
+		for(String fieldName : fieldNames)
+		{
+			SObjectField token = fieldTokensByName.get(fieldName.toLowerCase());
+
+			if(token != null)
+			{
+				fieldTokens.add(token);
+			}
+		}
+
+		return fieldTokens;
+	}
+
+	/**
+	 * @description Builds the display metadata for a list of fields in one pass over them. The public field information
+	 * methods all build their answer here.
+	 *
+	 * A field is skipped before anything is built for it when:
+	 *
+	 * - the caller asked for readable fields only, and the user the code runs as may not read the field;
+	 * - the caller gave a list of field types, and the field's type is not in it;
+	 * - the caller asked to leave out the fields Salesforce fills in itself (formula, roll-up summary and auto-number
+	 * fields), and the field is one of them.
+	 *
+	 * @param fieldTokens The fields to build metadata for.
+	 * @param allowedTypes The field types to include, or null to include every type.
+	 * @param excludeSystemManagedFields When true, leave out formula, roll-up summary and auto-number fields.
+	 * @param isReadableOnly When true, leave out each field the running user may not read. Each field is checked with a
+	 * fresh describe, because a stored describe answers for the user who first asked for it.
+	 *
+	 * @return Map keyed by field API name to its display metadata.
+	 */
+	private static Map<String, DTO_FieldInformation> buildFieldInformation
+			(
+					List<SObjectField> fieldTokens,
+					Set<DisplayType> allowedTypes,
+					Boolean excludeSystemManagedFields,
+					Boolean isReadableOnly
+			)
+	{
 		Map<String, DTO_FieldInformation> result = new Map<String, DTO_FieldInformation>();
 
-		for(String apiName : fields)
+		for(SObjectField token : fieldTokens)
 		{
-			SObjectField token = fieldTokensByName.get(apiName.toLowerCase());
-
-			if(token == null)
+			if(isReadableOnly && !isFieldAccessible(token))
 			{
 				continue;
 			}
@@ -898,55 +1072,6 @@ global inherited sharing class UTIL_SObjectDescribe
 		}
 
 		return result;
-	}
-
-	/**
-	 * @description Builds display metadata for every field on the given SObject. Shared internally by the
-	 * package's Lightning controllers; not part of the global API surface.
-	 *
-	 * @param objectName The SObject API name.
-	 *
-	 * @return Map keyed by field API name to its display metadata, or `null` when `objectName` is blank.
-	 */
-	public static Map<String, DTO_FieldInformation> getAllFieldInformation(String objectName)
-	{
-		return getAllFieldInformation(objectName, null, false);
-	}
-
-	/**
-	 * @description Builds display metadata for every field on the given SObject whose `DisplayType` is in
-	 * `allowedTypes` (or every field when `allowedTypes` is `null`). See the three-argument overload —
-	 * this is that overload with system-managed fields included.
-	 *
-	 * @param objectName The SObject API name.
-	 * @param allowedTypes The `DisplayType`s to include, or `null` to include every field.
-	 *
-	 * @return Map keyed by field API name to its display metadata, or `null` when `objectName` is blank.
-	 */
-	public static Map<String, DTO_FieldInformation> getAllFieldInformation(String objectName, Set<DisplayType> allowedTypes)
-	{
-		return getAllFieldInformation(objectName, allowedTypes, false);
-	}
-
-	/**
-	 * @description Builds display metadata for every field on the given SObject whose `DisplayType` is in
-	 * `allowedTypes` (or every field when `allowedTypes` is `null`), optionally excluding system-managed
-	 * read-only fields. Lets a caller that only handles certain writable field types — for example the
-	 * masking advisor, which can only mask text-shaped fields the framework can write — avoid building
-	 * metadata for fields it would immediately discard (formula, roll-up summary, and auto-number fields
-	 * are skipped when `excludeSystemManagedFields` is true). Field-level security is not consulted.
-	 * Shared internally by the package's Lightning controllers; not part of the global API surface.
-	 *
-	 * @param objectName The SObject API name.
-	 * @param allowedTypes The `DisplayType`s to include, or `null` to include every field.
-	 * @param excludeSystemManagedFields When true, skip formula / roll-up / auto-number system-managed
-	 * read-only fields.
-	 *
-	 * @return Map keyed by field API name to its display metadata, or `null` when `objectName` is blank.
-	 */
-	public static Map<String, DTO_FieldInformation> getAllFieldInformation(String objectName, Set<DisplayType> allowedTypes, Boolean excludeSystemManagedFields)
-	{
-		return getFieldInformation(objectName, new List<String>(getDescribe(objectName).getFieldsMap().keySet()), allowedTypes, excludeSystemManagedFields);
 	}
 
 	/**
@@ -1273,6 +1398,187 @@ global inherited sharing class UTIL_SObjectDescribe
 	public static Boolean isFieldAccessible(SObjectField field)
 	{
 		return field?.getDescribe().isAccessible() ?? false;
+	}
+
+	/**
+	 * @description Whether the user the code runs as may read every step of a field path, such as Phone__c,
+	 * Parent__r.Email__c or What.Name. It follows the path rule of QRY_Builder's check for a query that bypasses
+	 * sharing (the check that bypassSharing() turns on).
+	 *
+	 * It is stricter than the query builder in one place. When an object on the path has no relationship or field with
+	 * the next name of the path, this method answers false. The query builder skips that object.
+	 *
+	 * Each lookup on the path, such as Parent__c for Parent__r, must be readable. The objects a lookup reaches are these:
+	 *
+	 * - A lookup to one object reaches that object, which must be readable.
+	 * - A lookup that SOQL reads through the Name record (its describe says so: isNamePointing) reaches only the Name
+	 * record. The Name record is the shared record Salesforce uses to read the name of whichever object such a lookup
+	 * points to, such as What on a task. It is not checked as an object: Salesforce gives access to it by field.
+	 * - Any other lookup to several objects reaches every one of them, and each must be readable and must have a
+	 * relationship or field with the next name of the path.
+	 *
+	 * The last field must be readable on every object the path reached. A path of one part checks that field on the
+	 * given object. A name the object does not have, or a lookup that points to no object, gives false and never an
+	 * error.
+	 *
+	 * Each check asks the platform again, because a stored describe answers for the user who first asked for it.
+	 *
+	 * A relationship name is matched without letter case and without the package namespace, as isSameRelationshipName
+	 * explains.
+	 *
+	 * @param objectType The object the path starts from.
+	 * @param fieldPath The field path, with a dot between its parts.
+	 *
+	 * @return True when the running user may read every lookup, every object and the last field on the path. False for a
+	 * null object or a blank path.
+	 *
+	 * @example
+	 * ```apex
+	 * Boolean canRead = UTIL_SObjectDescribe.isFieldPathReadable(Contact.SObjectType, 'Account.Owner.Name');
+	 * // canRead is true when the user may read Contact.AccountId, the Account object, Account.OwnerId, the User object
+	 * // and User.Name
+	 * ```
+	 */
+	public static Boolean isFieldPathReadable(SObjectType objectType, String fieldPath)
+	{
+		if(objectType == null || String.isBlank(fieldPath))
+		{
+			return false;
+		}
+
+		List<String> pathParts = UTIL_String.splitByWholeSeparator(fieldPath, UTIL_String.DOT);
+		Integer lastIndex = pathParts.size() - 1;
+		Set<SObjectType> reachedObjects = new Set<SObjectType> {objectType};
+
+		for(Integer index = 0; index < lastIndex && !reachedObjects.isEmpty(); index++)
+		{
+			reachedObjects = getReadableParentObjects(reachedObjects, pathParts[index]);
+		}
+
+		return !reachedObjects.isEmpty() && isFieldReadableOnEveryObject(reachedObjects, pathParts[lastIndex]);
+	}
+
+	/**
+	 * @description Takes one step along a field path for isFieldPathReadable. From each object the path has reached so
+	 * far, it goes through the lookup of the given relationship name to the objects that lookup points to.
+	 *
+	 * The checks run in the order QRY_Builder uses: first every object the lookups point to, then every lookup.
+	 *
+	 * @param reachedObjects The objects the path has reached so far.
+	 * @param relationshipName The relationship name of this step, such as Parent__r or Owner.
+	 *
+	 * @return The objects this step reaches. It is empty when an object reached so far has no relationship of that name,
+	 * when the running user may not read an object or a lookup on this step, or when the lookup points to no object.
+	 */
+	private static Set<SObjectType> getReadableParentObjects(Set<SObjectType> reachedObjects, String relationshipName)
+	{
+		List<SObjectField> lookupFields = new List<SObjectField>();
+		Set<SObjectType> parentObjects = new Set<SObjectType>();
+
+		for(SObjectType reachedObject : reachedObjects)
+		{
+			SObjectField lookupField = findLookupField(reachedObject, relationshipName);
+
+			if(lookupField == null)
+			{
+				return new Set<SObjectType>();
+			}
+
+			lookupFields.add(lookupField);
+			DescribeFieldResult lookupDescribe = getCachedFieldDescribe(lookupField);
+			parentObjects.addAll(lookupDescribe.isNamePointing() ? new List<SObjectType> {NAME_RECORD_OBJECT} : lookupDescribe.getReferenceTo());
+		}
+
+		for(SObjectType parentObject : parentObjects)
+		{
+			if(parentObject != NAME_RECORD_OBJECT && !isObjectAccessible(parentObject))
+			{
+				return new Set<SObjectType>();
+			}
+		}
+
+		for(SObjectField lookupField : lookupFields)
+		{
+			if(!isFieldAccessible(lookupField))
+			{
+				return new Set<SObjectType>();
+			}
+		}
+
+		return parentObjects;
+	}
+
+	/**
+	 * @description Finds the lookup field behind a relationship name, such as OwnerId for Owner, among the lookups of
+	 * the object. The name is first looked up as it is written. When that finds nothing, letter case does not matter,
+	 * and a relationship of the package may be written without the package namespace.
+	 *
+	 * @param objectType The object that holds the lookup.
+	 * @param relationshipName The relationship name, as written in the path.
+	 *
+	 * @return The lookup field, or null when the object has no relationship of that name.
+	 */
+	private static SObjectField findLookupField(SObjectType objectType, String relationshipName)
+	{
+		Map<String, SObjectField> lookupFieldsByRelationshipName = getDescribe(objectType).getReferenceFieldMap();
+		SObjectField lookupField = lookupFieldsByRelationshipName.get(relationshipName);
+
+		if(lookupField != null)
+		{
+			return lookupField;
+		}
+
+		for(String lookupRelationshipName : lookupFieldsByRelationshipName.keySet())
+		{
+			if(isSameRelationshipName(lookupRelationshipName, relationshipName))
+			{
+				return lookupFieldsByRelationshipName.get(lookupRelationshipName);
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * @description Checks whether a relationship name of a lookup is the relationship name written in a path. Letter
+	 * case does not matter, and the package namespace in front of either name is not counted.
+	 *
+	 * Because the namespace is taken off both sides, a written kern__Foo__r matches a subscriber's own Foo__r. The
+	 * query builder finds a lookup differently: it tries the package's own field first and does not match a written
+	 * kern__Foo__r to a subscriber's Foo__r. This match alone does not make such a path readable. A caller that reads the path must use a
+	 * query that checks the user's access, and that query refuses it.
+	 *
+	 * @param lookupRelationshipName The relationship name of a lookup field.
+	 * @param writtenName The relationship name, as written in the path.
+	 *
+	 * @return True when both name the same relationship.
+	 */
+	private static Boolean isSameRelationshipName(String lookupRelationshipName, String writtenName)
+	{
+		String namespacePrefix = UTIL_System.getManagedPackageNamespacePrefix();
+		return lookupRelationshipName.removeStartIgnoreCase(namespacePrefix).equalsIgnoreCase(writtenName.removeStartIgnoreCase(namespacePrefix));
+	}
+
+	/**
+	 * @description Checks whether the running user may read a field of the given name on every one of the given
+	 * objects. Used by isFieldPathReadable for the last field of a path.
+	 *
+	 * @param objectTypes The objects the path reached.
+	 * @param fieldName The name of the last field of the path.
+	 *
+	 * @return True when every object has a field of that name and the running user may read each of them.
+	 */
+	private static Boolean isFieldReadableOnEveryObject(Set<SObjectType> objectTypes, String fieldName)
+	{
+		for(SObjectType objectType : objectTypes)
+		{
+			if(!isFieldAccessible(getDescribe(objectType).getField(fieldName)))
+			{
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 	/**

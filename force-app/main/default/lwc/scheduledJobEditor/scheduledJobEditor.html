@@ -7,8 +7,10 @@
 					<lightning-input data-testid="scheduler-name" label={label.schedulerName} onchange={handleSchedulerNameChange} required value={schedulerName}></lightning-input>
 				</div>
 				<div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-var-m-bottom_small">
-					<c-scheduled-job-class-picker data-testid="class-name" error-message={classNameError} label={label.className} onclasschange={handleClassNameChange}
-												  options={classOptions} placeholder={label.classPlaceholder} required value={className}></c-scheduled-job-class-picker>
+					<c-scheduled-job-class-picker checking-message={classCheckingMessage} data-testid="class-name" error-message={classNameError}
+												  is-loading={isClassFieldLoading} is-search-available={isClassSearchAvailable} label={label.className}
+												  onclasschange={handleClassNameChange} onclasssearch={handleClassSearch} options={classOptions}
+												  placeholder={label.classPlaceholder} required search-notes={classSearchNotes} value={className}></c-scheduled-job-class-picker>
 				</div>
 				<div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-var-m-bottom_small">
 					<lightning-input checked={isActive} data-testid="is-active" label={label.active} message-toggle-active={label.active} message-toggle-inactive={label.inactive}
@@ -22,8 +24,13 @@
 				<template lwc:if={showPermissionNote}>
 					<p class="slds-text-body_small slds-text-color_weak" data-testid="job-runner-permission-note">{label.jobRunnerPermissionNote}</p>
 				</template>
+				<template lwc:if={showJobRunnerCheckFailedNote}>
+					<p class="slds-text-body_small slds-text-color_weak" data-testid="job-runner-check-failed-note">{label.jobRunnerCheckFailedNote}</p>
+				</template>
 				<template lwc:if={isJobRunnerMode}>
-					<p class="slds-text-body_small slds-text-color_weak slds-var-m-top_xx-small" data-testid="job-runner-note">{jobRunnerNote}</p>
+					<template lwc:if={hasJobRunnerAnswer}>
+						<p class="slds-text-body_small slds-text-color_weak slds-var-m-top_xx-small" data-testid="job-runner-note">{jobRunnerNote}</p>
+					</template>
 					<div class="slds-grid slds-wrap slds-gutters_small slds-var-m-top_small">
 						<div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2">
 							<lightning-input data-testid="run-priority" field-level-help={label.runPriorityHelp} label={label.runPriority} min="0"

@@ -7,7 +7,7 @@
  *              these tests verify module structure, exports, and static analysis.
  *
  * @author Jason van Beukering
- * @date December 2025, October 2026
+ * @date December 2025, December 2026
  */
 
 // Custom Label mocks — values byte-equal the real CustomLabels entries so value
@@ -17,6 +17,7 @@ jest.mock('@salesforce/label/c.CreateForm_EmailPatternMismatch', () => ({default
 jest.mock('@salesforce/label/c.CreateForm_InvalidFieldWarning', () => ({default: 'Field "{0}" is not valid for SObject "{1}"'}), {virtual: true});
 jest.mock('@salesforce/label/c.CreateForm_ModeNotSelected', () => ({default: 'Save Mode or Update Mode must be selected to use this feature.'}), {virtual: true});
 jest.mock('@salesforce/label/c.CreateForm_NoFieldsConfigured', () => ({default: 'No fields or FieldSet API Name have been passed into this form.'}), {virtual: true});
+jest.mock('@salesforce/label/c.CreateForm_NoFieldsToShow', () => ({default: 'There are no fields for you to view on this form.'}), {virtual: true});
 jest.mock('@salesforce/label/c.CreateForm_PhoneFieldHelp', () => ({default: 'Telephone/Cellphone number e.g. 0129873456'}), {virtual: true});
 jest.mock('@salesforce/label/c.CreateForm_RecordCreatedSuccess', () => ({default: 'Record Created Successfully'}), {virtual: true});
 jest.mock('@salesforce/label/c.CreateForm_RecordUpdatedSuccess', () => ({default: 'Record Updated Successfully'}), {virtual: true});
@@ -26,22 +27,42 @@ jest.mock('@salesforce/label/c.CreateForm_UpdateButton', () => ({default: 'Updat
 jest.mock('@salesforce/label/c.CreateForm_UpdateRequiresRecordId', () => ({default: 'You are attempting to update a record without providing a Record Id'}), {virtual: true});
 jest.mock('@salesforce/label/c.CreateForm_ValidationFailed', () => ({default: 'Validation Failed'}), {virtual: true});
 
-// Mock dependencies
-jest.mock('@salesforce/apex/CTRL_FieldSet.getObjectNameFromId', () => ({
-	default: jest.fn()
+// The running user's Customize Application permission. The component reads it once, when its file loads. Most tests
+// run as a user who has it; one test turns it off and loads a second copy of the component. Jest keeps the first
+// answer of a mocked module, so the answer reads this variable each time a copy of the component loads.
+let mockHasCustomizeApplication = true;
+jest.mock('@salesforce/userPermission/CustomizeApplication', () => ({
+	get default()
+	{
+		return mockHasCustomizeApplication;
+	}
 }), {virtual: true});
 
-jest.mock('@salesforce/apex/CTRL_FieldSet.search', () => ({
-	default: jest.fn()
-}), {virtual: true});
+// The four Apex reads are @wire adapters of the form, so each is a test wire adapter: a test can send it an answer
+// (emit) the way the server would.
+jest.mock('@salesforce/apex/CTRL_FieldSet.getObjectNameFromId', () =>
+{
+	const {createApexTestWireAdapter} = require('@salesforce/sfdx-lwc-jest');
+	return {default: createApexTestWireAdapter(jest.fn())};
+}, {virtual: true});
 
-jest.mock('@salesforce/apex/CTRL_Search.search', () => ({
-	default: jest.fn()
-}), {virtual: true});
+jest.mock('@salesforce/apex/CTRL_FieldSet.search', () =>
+{
+	const {createApexTestWireAdapter} = require('@salesforce/sfdx-lwc-jest');
+	return {default: createApexTestWireAdapter(jest.fn())};
+}, {virtual: true});
 
-jest.mock('@salesforce/apex/CTRL_SObjectInformation.getSObjectAllFieldsInformation', () => ({
-	default: jest.fn()
-}), {virtual: true});
+jest.mock('@salesforce/apex/CTRL_Search.search', () =>
+{
+	const {createApexTestWireAdapter} = require('@salesforce/sfdx-lwc-jest');
+	return {default: createApexTestWireAdapter(jest.fn())};
+}, {virtual: true});
+
+jest.mock('@salesforce/apex/CTRL_SObjectInformation.getSObjectAllFieldsInformation', () =>
+{
+	const {createApexTestWireAdapter} = require('@salesforce/sfdx-lwc-jest');
+	return {default: createApexTestWireAdapter(jest.fn())};
+}, {virtual: true});
 
 // lightning/uiObjectInfoApi and lightning/uiRecordApi are the sfdx-lwc-jest stubs: their wire adapters are test wire
 // adapters and createRecord, updateRecord and generateRecordInputForCreate are jest.fn, which the tests program and
@@ -444,6 +465,11 @@ describe('c-create-form', () =>
 			};
 		};
 
+		const getDescriptor = (propertyName) =>
+		{
+			return Object.getOwnPropertyDescriptor(prototype, propertyName);
+		};
+
 		const createMockContext = () =>
 		{
 			return {
@@ -471,13 +497,13 @@ describe('c-create-form', () =>
 				showErrorToast: jest.fn(),
 				showWarningToast: jest.fn(),
 				reportInvalidFieldWarnings: jest.fn(),
-				dispatchEvent: jest.fn()
+				dispatchEvent: jest.fn(),
+				get fieldSetAnswerKey()
+				{
+					// The real getter, so the field set callback reads the answer by the same key as the form.
+					return getDescriptor('fieldSetAnswerKey').get.call(this);
+				}
 			};
-		};
-
-		const getDescriptor = (propertyName) =>
-		{
-			return Object.getOwnPropertyDescriptor(prototype, propertyName);
 		};
 
 		const callGetter = (context, propertyName) =>
@@ -1145,6 +1171,7 @@ describe('c-create-form', () =>
 				Object.defineProperty(context, 'configuredFieldNames', getDescriptor('configuredFieldNames'));
 				Object.defineProperty(context, 'fieldApiNameList', getDescriptor('fieldApiNameList'));
 				Object.defineProperty(context, 'objectName', {get: () => 'Account'});
+				Object.defineProperty(context, 'readableObjectName', getDescriptor('readableObjectName'));
 				return context;
 			};
 
@@ -1155,7 +1182,12 @@ describe('c-create-form', () =>
 				expect(context.showWarningToast).not.toHaveBeenCalled();
 			});
 
-			it('reports a warning only for the configured fields missing from the object information', () =>
+			/*
+			 * The form cannot tell a field the user may not read from a field that does not exist, so the toast goes
+			 * only to the people who set forms up: users with the Customize Application permission. The file's mock
+			 * gives the user that permission.
+			 */
+			it('shows the toast for a missing configured field to a user with Customize Application', () =>
 			{
 				const context = createWarningContext({
 					objectInfo: {Name: {fieldType: 'STRING'}}, fields: [
@@ -1166,6 +1198,35 @@ describe('c-create-form', () =>
 				prototype.reportInvalidFieldWarnings.call(context);
 				expect(context.showWarningToast).toHaveBeenCalledTimes(1);
 				expect(context.showWarningToast).toHaveBeenCalledWith('Field "InvalidField" is not valid for SObject "Account"');
+			});
+
+			/*
+			 * The permission is read once, when the component file loads. This test loads a second copy of the
+			 * component with the permission turned off, then turns it back on for the tests that follow.
+			 */
+			it('shows no toast for a missing configured field to a user without Customize Application', () =>
+			{
+				let prototypeWithoutPermission;
+				mockHasCustomizeApplication = false;
+				try
+				{
+					jest.isolateModules(() =>
+					{
+						prototypeWithoutPermission = require('c/createForm').default.prototype;
+					});
+				}
+				finally
+				{
+					mockHasCustomizeApplication = true;
+				}
+				const context = createWarningContext({
+					objectInfo: {Name: {fieldType: 'STRING'}}, fields: [
+						{fieldName: 'Name'},
+						{fieldName: 'InvalidField'}
+					]
+				});
+				prototypeWithoutPermission.reportInvalidFieldWarnings.call(context);
+				expect(context.showWarningToast).not.toHaveBeenCalled();
 			});
 
 			it('reports each invalid field once across repeated invocations', () =>
@@ -1236,6 +1297,8 @@ describe('c-create-form', () =>
 
 				const {createElement} = require('lwc');
 				const element = createElement('c-create-form-report-spy', {is: ReportSpyCreateForm});
+				// The object information wire sends an empty first answer when the form is created; count only the setter's call.
+				reportInvalidFieldWarningsMock.mockClear();
 				const replacementFields = [{fieldName: 'InvalidField'}];
 				element.fields = replacementFields;
 				expect(element.fields).toEqual(replacementFields);
@@ -2470,6 +2533,241 @@ describe('c-create-form', () =>
 			checkbox.dispatchEvent(new CustomEvent('change', {detail: {checked: true}}));
 
 			expect(element.generateRecord().fields[CHECKBOX_FIELD_NAME]).toBe(true);
+		});
+	});
+
+	/*
+	 * The server leaves out what the running user cannot read: an object the user cannot read gives an empty object
+	 * answer, a field the user cannot read is missing from it, and the field set answer has no entry for such an
+	 * object. These tests place the real form on the page and send it those answers through its wires.
+	 */
+	describe('what the user cannot read', () =>
+	{
+		const OBJECT_NAME = 'Account';
+		const FIELD_SET_NAME = 'TestFieldSet';
+		const RECORD_ID = '001000000000001AAA';
+		// The same record Id in its 15-character form and in the 18-character form the server uses as the answer's key.
+		// Its capital letters make the three extra characters differ from 'AAA'.
+		const SHORT_RECORD_ID = '001Dn00000AbCdE';
+		const LONG_RECORD_ID = '001Dn00000AbCdEIAV';
+		const NAME_FIELD = 'Name';
+		const INDUSTRY_FIELD = 'Industry';
+		const STRING_FIELD_TYPE = 'STRING';
+		const NAME_FIELD_LABEL = 'Account Name';
+		const INDUSTRY_FIELD_LABEL = 'Industry';
+		const NO_FIELDS_MESSAGE_SELECTOR = '.no-fields-message';
+		const NO_FIELDS_TO_SHOW_MESSAGE = 'There are no fields for you to view on this form.';
+
+		const getObjectNameFromId = require('@salesforce/apex/CTRL_FieldSet.getObjectNameFromId').default;
+		const searchFieldSets = require('@salesforce/apex/CTRL_FieldSet.search').default;
+		const getSObjectAllFieldsInformation = require('@salesforce/apex/CTRL_SObjectInformation.getSObjectAllFieldsInformation').default;
+		const {getPicklistValuesByRecordType} = require('lightning/uiObjectInfoApi');
+		const {getRecordCreateDefaults} = require('lightning/uiRecordApi');
+		const {mockShowErrorToast, mockShowWarningToast} = require('c/componentBuilder');
+
+		beforeEach(() =>
+		{
+			mockShowErrorToast.mockClear();
+			mockShowWarningToast.mockClear();
+		});
+
+		afterEach(() =>
+		{
+			while(document.body.firstChild)
+			{
+				document.body.removeChild(document.body.firstChild);
+			}
+		});
+
+		const mountForm = (properties) =>
+		{
+			const {createElement} = require('lwc');
+			const LwcCreateForm = require('c/createForm').default;
+			const element = createElement('c-create-form', {is: LwcCreateForm});
+			Object.assign(element, properties);
+			document.body.appendChild(element);
+			return element;
+		};
+
+		const waitForRender = async() =>
+		{
+			await Promise.resolve();
+			await Promise.resolve();
+		};
+
+		const NOTHING_SHOWN = {spinners: 0, fields: 0, warningToasts: 0, errorToasts: 0};
+
+		const readWhatIsShown = (element) => ({
+			spinners: element.shadowRoot.querySelectorAll('lightning-spinner').length,
+			fields: element.shadowRoot.querySelectorAll('lightning-input').length,
+			warningToasts: mockShowWarningToast.mock.calls.length,
+			errorToasts: mockShowErrorToast.mock.calls.length
+		});
+
+		it('shows no fields and no toast when the object information is empty', async() =>
+		{
+			const element = mountForm({objectApiName: OBJECT_NAME, fields: [{fieldName: NAME_FIELD}]});
+			await waitForRender();
+
+			getSObjectAllFieldsInformation.emit({});
+			await waitForRender();
+
+			expect(readWhatIsShown(element)).toEqual(NOTHING_SHOWN);
+		});
+
+		it('does not start the picklist and record-default wires for an object the user cannot read', async() =>
+		{
+			mountForm({objectApiName: OBJECT_NAME, fields: [{fieldName: NAME_FIELD}]});
+			await waitForRender();
+
+			getSObjectAllFieldsInformation.emit({});
+			await waitForRender();
+
+			expect(getPicklistValuesByRecordType.getLastConfig().objectApiName).toBeUndefined();
+			expect(getRecordCreateDefaults.getLastConfig().objectApiName).toBeUndefined();
+		});
+
+		it('stops loading when the field set answer has no entry for the object', async() =>
+		{
+			const element = mountForm({objectApiName: OBJECT_NAME, fieldSetApiName: FIELD_SET_NAME});
+			await waitForRender();
+
+			searchFieldSets.emit({});
+			await waitForRender();
+
+			expect(readWhatIsShown(element)).toEqual(NOTHING_SHOWN);
+		});
+
+		it('stops loading in edit mode when the record answer has no entry', async() =>
+		{
+			const element = mountForm({recordId: RECORD_ID, isUpdateMode: true, fieldSetApiName: FIELD_SET_NAME});
+			await waitForRender();
+
+			getObjectNameFromId.emit(OBJECT_NAME);
+			await waitForRender();
+			searchFieldSets.emit({});
+			await waitForRender();
+
+			expect(readWhatIsShown(element)).toEqual(NOTHING_SHOWN);
+		});
+
+		it('stops loading in edit mode when the record\'s object name is empty', async() =>
+		{
+			const element = mountForm({recordId: RECORD_ID, isUpdateMode: true, fieldSetApiName: FIELD_SET_NAME});
+			await waitForRender();
+
+			getObjectNameFromId.emit(null);
+			await waitForRender();
+
+			expect(readWhatIsShown(element)).toEqual(NOTHING_SHOWN);
+		});
+
+		it('keeps loading when the record\'s object name is empty but the form names its object', async() =>
+		{
+			const element = mountForm({objectApiName: OBJECT_NAME, recordId: RECORD_ID, isUpdateMode: true, fields: [{fieldName: NAME_FIELD}]});
+			await waitForRender();
+
+			getObjectNameFromId.emit(null);
+			await waitForRender();
+
+			expect(readWhatIsShown(element)).toEqual({...NOTHING_SHOWN, spinners: 1});
+		});
+
+		it('shows the field set fields of a record when the answer is keyed by its Id', async() =>
+		{
+			const element = mountForm({recordId: SHORT_RECORD_ID, isUpdateMode: true, fieldSetApiName: FIELD_SET_NAME});
+			await waitForRender();
+
+			getObjectNameFromId.emit(OBJECT_NAME);
+			await waitForRender();
+			getSObjectAllFieldsInformation.emit({[NAME_FIELD]: {fieldType: STRING_FIELD_TYPE, fieldLabel: NAME_FIELD_LABEL}});
+			searchFieldSets.emit({[LONG_RECORD_ID]: {[FIELD_SET_NAME]: [{fieldAPIName: NAME_FIELD, fieldLabel: NAME_FIELD_LABEL}]}});
+			await waitForRender();
+
+			const shownFieldNames = Array.from(element.shadowRoot.querySelectorAll('lightning-input')).map((input) => input.dataset.id);
+			expect(shownFieldNames).toEqual([NAME_FIELD]);
+			expect(element.shadowRoot.querySelector('lightning-spinner')).toBeNull();
+		});
+
+		it('shows a message when there are no fields to show', async() =>
+		{
+			const emptyObjectForm = mountForm({objectApiName: OBJECT_NAME, fields: [{fieldName: NAME_FIELD}]});
+			await waitForRender();
+			getSObjectAllFieldsInformation.emit({});
+			await waitForRender();
+
+			const noReadableMemberForm = mountForm({objectApiName: OBJECT_NAME, fieldSetApiName: FIELD_SET_NAME});
+			await waitForRender();
+			searchFieldSets.emit({[OBJECT_NAME]: {[FIELD_SET_NAME]: []}});
+			await waitForRender();
+
+			const readMessage = (element) => element.shadowRoot.querySelector(NO_FIELDS_MESSAGE_SELECTOR)?.textContent;
+			expect(readMessage(emptyObjectForm)).toBe(NO_FIELDS_TO_SHOW_MESSAGE);
+			expect(readWhatIsShown(emptyObjectForm)).toEqual(NOTHING_SHOWN);
+			expect(readMessage(noReadableMemberForm)).toBe(NO_FIELDS_TO_SHOW_MESSAGE);
+			expect(readWhatIsShown(noReadableMemberForm)).toEqual(NOTHING_SHOWN);
+		});
+
+		it('shows the message when none of the configured fields can be read', async() =>
+		{
+			const element = mountForm({objectApiName: OBJECT_NAME, fields: [{fieldName: INDUSTRY_FIELD}]});
+			await waitForRender();
+
+			getSObjectAllFieldsInformation.emit({[NAME_FIELD]: {fieldType: STRING_FIELD_TYPE, fieldLabel: NAME_FIELD_LABEL}});
+			await waitForRender();
+
+			expect(element.shadowRoot.querySelector(NO_FIELDS_MESSAGE_SELECTOR)?.textContent).toBe(NO_FIELDS_TO_SHOW_MESSAGE);
+			expect(element.shadowRoot.querySelectorAll('lightning-spinner').length).toBe(0);
+			expect(element.shadowRoot.querySelectorAll('lightning-input').length).toBe(0);
+		});
+
+		it('shows the message when the field set is not in the answer', async() =>
+		{
+			const objectForm = mountForm({objectApiName: OBJECT_NAME, fieldSetApiName: FIELD_SET_NAME});
+			await waitForRender();
+			searchFieldSets.emit({[OBJECT_NAME]: {}});
+			await waitForRender();
+
+			const recordForm = mountForm({recordId: LONG_RECORD_ID, isUpdateMode: true, fieldSetApiName: FIELD_SET_NAME});
+			await waitForRender();
+			getObjectNameFromId.emit(OBJECT_NAME);
+			await waitForRender();
+			searchFieldSets.emit({[LONG_RECORD_ID]: {}});
+			await waitForRender();
+
+			const readMessage = (element) => element.shadowRoot.querySelector(NO_FIELDS_MESSAGE_SELECTOR)?.textContent;
+			expect(readMessage(objectForm)).toBe(NO_FIELDS_TO_SHOW_MESSAGE);
+			expect(readMessage(recordForm)).toBe(NO_FIELDS_TO_SHOW_MESSAGE);
+			expect(readWhatIsShown(objectForm).spinners).toBe(0);
+			expect(readWhatIsShown(recordForm).spinners).toBe(0);
+			expect(mockShowErrorToast).not.toHaveBeenCalled();
+		});
+
+		it('shows every readable configured field as before', async() =>
+		{
+			const element = mountForm({
+				objectApiName: OBJECT_NAME, fields: [
+					{fieldName: NAME_FIELD},
+					{fieldName: INDUSTRY_FIELD}
+				]
+			});
+			await waitForRender();
+
+			getSObjectAllFieldsInformation.emit({
+				[NAME_FIELD]: {fieldType: STRING_FIELD_TYPE, fieldLabel: NAME_FIELD_LABEL}, [INDUSTRY_FIELD]: {fieldType: STRING_FIELD_TYPE, fieldLabel: INDUSTRY_FIELD_LABEL}
+			});
+			await waitForRender();
+
+			const shownFieldNames = Array.from(element.shadowRoot.querySelectorAll('lightning-input')).map((input) => input.dataset.id);
+			expect(shownFieldNames).toEqual([
+				NAME_FIELD,
+				INDUSTRY_FIELD
+			]);
+			expect(element.shadowRoot.querySelector('lightning-spinner')).toBeNull();
+			expect(element.shadowRoot.querySelector(NO_FIELDS_MESSAGE_SELECTOR)).toBeNull();
+			expect(mockShowWarningToast).not.toHaveBeenCalled();
+			expect(getPicklistValuesByRecordType.getLastConfig().objectApiName).toBe(OBJECT_NAME);
+			expect(getRecordCreateDefaults.getLastConfig().objectApiName).toBe(OBJECT_NAME);
 		});
 	});
 });

@@ -4,10 +4,31 @@
  *              picked or typed class, the keyboard, and the error under the field.
  *
  * @author Jason van Beukering
- * @date October 2026
+ * @date October 2026, November 2026
  */
 import {createElement} from 'lwc';
-import ScheduledJobClassPicker, {findListedClassName} from 'c/scheduledJobClassPicker';
+import ScheduledJobClassPicker, {compareClassNames, findListedClassName} from 'c/scheduledJobClassPicker';
+
+/* eslint-disable kerndx/no-hardcoded-user-text -- the shipped label texts, so the suite asserts what a user reads */
+const RUNNING_TEXT = 'Looking for more classes…';
+const LOADING_TEXT = 'Loading classes…';
+const NOTHING_TO_SUGGEST_TEXT = 'Nothing to suggest. Press Enter to check this name.';
+const MORE_MATCHES_TEXT = 'More classes match. Keep typing to narrow the search.';
+const CHECKING_TEXT = 'Checking class…';
+
+// The labels the picker shows resolve to their shipped text, so the notes are asserted as a user reads them. The texts
+// are written in the factories because jest moves these calls above the constants.
+jest.mock('@salesforce/label/c.ScheduledJob_ClassSearchRunningNote', () => ({default: 'Looking for more classes…'}), {virtual: true});
+jest.mock('@salesforce/label/c.ScheduledJob_ClassListLoadingNote', () => ({default: 'Loading classes…'}), {virtual: true});
+jest.mock('@salesforce/label/c.ScheduledJob_ClassSearchNothingToSuggestNote', () => ({default: 'Nothing to suggest. Press Enter to check this name.'}), {virtual: true});
+/* eslint-enable kerndx/no-hardcoded-user-text */
+
+/**
+ * @description How long the field waits after the last key before it asks for a search, in milliseconds.
+ *
+ * @type {number}
+ */
+const SEARCH_PAUSE_MILLISECONDS = 300;
 
 const LISTED_NAMES = [
 	'kern.SCHED_DeactivateUsers',
@@ -72,8 +93,51 @@ function listenForClassChange(element)
 	return handler;
 }
 
+function listenForClassSearch(element)
+{
+	const handler = jest.fn();
+	element.addEventListener('classsearch', handler);
+	return handler;
+}
+
+function notesOf(element)
+{
+	return Array.from(element.shadowRoot.querySelectorAll('[data-testid="class-search-note"]')).map((note) => note.textContent);
+}
+
+function emptyStateOf(element)
+{
+	return element.shadowRoot.querySelector('[data-testid="class-search-empty"]');
+}
+
+function spinnerOf(element)
+{
+	return element.shadowRoot.querySelector('[data-testid="class-field-spinner"]');
+}
+
+function errorLineOf(element)
+{
+	return element.shadowRoot.querySelector('[data-testid="class-name-error"]');
+}
+
+function isListOpen(element)
+{
+	return element.shadowRoot.querySelector('.slds-combobox').classList.contains('slds-is-open');
+}
+
+function notesBlockOf(element)
+{
+	return element.shadowRoot.querySelector('[data-spec-id="class-field-notes"]');
+}
+
 describe('c-scheduled-job-class-picker', () =>
 {
+	beforeEach(() =>
+	{
+		// jsdom lays nothing out, so it has no scrollIntoView; the field calls it on the highlighted row.
+		Element.prototype.scrollIntoView = jest.fn();
+	});
+
 	afterEach(() =>
 	{
 		while(document.body.firstChild)
@@ -134,6 +198,34 @@ describe('c-scheduled-job-class-picker', () =>
 		});
 	});
 
+	describe('compareClassNames', () =>
+	{
+		it('orders names by their whole text, namespace included, in any letter case', () =>
+		{
+			const names = [
+				'zeta.SCHED_Archive',
+				'SCHED_Backup',
+				'acme.SCHED_Archive',
+				'AccountJob',
+				'SCHED_Archive',
+				'acme.inner.accountJob2'
+			];
+			expect([...names].sort(compareClassNames)).toEqual([
+				'AccountJob',
+				'acme.inner.accountJob2',
+				'acme.SCHED_Archive',
+				'SCHED_Archive',
+				'SCHED_Backup',
+				'zeta.SCHED_Archive'
+			]);
+		});
+
+		it('answers zero for the same name in another letter case', () =>
+		{
+			expect(compareClassNames('ACME.sched_archive', 'acme.SCHED_Archive')).toBe(0);
+		});
+	});
+
 	describe('rendering', () =>
 	{
 		it('shows the label, the placeholder and a required marker when required', () =>
@@ -180,12 +272,14 @@ describe('c-scheduled-job-class-picker', () =>
 			expect(suggestedNames(element)).toEqual(['kern.SCHED_PurgeRecords']);
 		});
 
-		it('keeps the list closed when nothing matches', async() =>
+		it('opens the list with the empty state when something is typed, nothing matches and there is no note', async() =>
 		{
-			const element = createPicker();
+			const element = createPicker({isSearchAvailable: false});
 			await typeInto(element, 'zzz');
 			expect(suggestedNames(element)).toEqual([]);
-			expect(element.shadowRoot.querySelector('.slds-combobox').classList).not.toContain('slds-is-open');
+			expect(emptyStateOf(element).textContent).toBe(NOTHING_TO_SUGGEST_TEXT);
+			expect(element.shadowRoot.querySelector('.slds-combobox').classList).toContain('slds-is-open');
+			expect(inputOf(element).getAttribute('aria-expanded')).toBe('true');
 		});
 
 		it('shows the error under the field and marks the field invalid', () =>
@@ -250,7 +344,7 @@ describe('c-scheduled-job-class-picker', () =>
 			const element = createPicker();
 			const classChange = listenForClassChange(element);
 			await typeInto(element, 'sched');
-			const mouseDown = new CustomEvent('mousedown', {cancelable: true});
+			const mouseDown = new CustomEvent('mousedown', {cancelable: true, bubbles: true});
 			element.shadowRoot.querySelector('[role="listbox"]').dispatchEvent(mouseDown);
 			await Promise.resolve();
 			expect(mouseDown.defaultPrevented).toBe(true);
@@ -371,6 +465,375 @@ describe('c-scheduled-job-class-picker', () =>
 			const element = createPicker();
 			const event = await press(element, 'a');
 			expect(event.defaultPrevented).toBe(false);
+		});
+
+		it('keeps the highlighted name when a name arrives above it', async() =>
+		{
+			const element = createPicker();
+			const classChange = listenForClassChange(element);
+			await typeInto(element, 'sched');
+			await press(element, 'ArrowDown');
+			await press(element, 'ArrowDown');
+			const highlightedRow = suggestionsOf(element)[1];
+			expect(highlightedRow.dataset.value).toBe('kern.SCHED_PurgeRecords');
+
+			element.options = [
+				{label: 'AcmeSchedulerJob', value: 'kern.SCHED_AcmeJob'},
+				...OPTIONS
+			];
+			await Promise.resolve();
+
+			const rowAfter = suggestionsOf(element).find((row) => row.dataset.value === 'kern.SCHED_PurgeRecords');
+			expect(suggestedNames(element)[0]).toBe('kern.SCHED_AcmeJob');
+			expect(rowAfter.getAttribute('aria-selected')).toBe('true');
+			expect(inputOf(element).getAttribute('aria-activedescendant')).toBe(rowAfter.id);
+			await press(element, 'Enter');
+			expect(classChange.mock.calls[0][0].detail.value).toBe('kern.SCHED_PurgeRecords');
+		});
+
+		it('commits the highlighted row on Tab without stopping the focus from moving, and the typed text when no row is highlighted', async() =>
+		{
+			const element = createPicker();
+			const classChange = listenForClassChange(element);
+			await typeInto(element, 'sched');
+			await press(element, 'ArrowDown');
+			const tabWithRow = await press(element, 'Tab');
+			expect(tabWithRow.defaultPrevented).toBe(false);
+			expect(classChange.mock.calls[0][0].detail.value).toBe('kern.SCHED_DeactivateUsers');
+
+			await typeInto(element, UNLISTED_NAME);
+			const tabWithoutRow = await press(element, 'Tab');
+			expect(tabWithoutRow.defaultPrevented).toBe(false);
+			expect(classChange.mock.calls[1][0].detail.value).toBe(UNLISTED_NAME);
+			await leave(element);
+			expect(classChange).toHaveBeenCalledTimes(2);
+		});
+
+		it('scrolls the highlighted row into view when the highlight moves, and not when it stays at the end', async() =>
+		{
+			const element = createPicker();
+			const scrollIntoView = Element.prototype.scrollIntoView;
+			await press(element, 'ArrowDown');
+			await press(element, 'ArrowDown');
+			expect(scrollIntoView).toHaveBeenCalledTimes(2);
+			expect(scrollIntoView.mock.instances[1]).toBe(suggestionsOf(element)[1]);
+			expect(scrollIntoView).toHaveBeenLastCalledWith({block: 'nearest'});
+
+			await press(element, 'ArrowDown');
+			await press(element, 'ArrowDown');
+			expect(scrollIntoView).toHaveBeenCalledTimes(3);
+			expect(scrollIntoView.mock.instances[2]).toBe(suggestionsOf(element)[2]);
+		});
+
+		it('checks a refused name again when it is typed again after a key hid the refusal', async() =>
+		{
+			const element = createPicker({value: 'SCHED_NoSuchClass', errorMessage: REFUSAL});
+			const classChange = listenForClassChange(element);
+			await typeInto(element, 'SCHED_NoSuch');
+			await typeInto(element, 'SCHED_NoSuchClass');
+			await press(element, 'Enter');
+			expect(classChange).toHaveBeenCalledTimes(1);
+			expect(classChange.mock.calls[0][0].detail.value).toBe('SCHED_NoSuchClass');
+
+			await leave(element);
+			expect(classChange).toHaveBeenCalledTimes(1);
+		});
+
+		it('does not check the refused name again when typing never hid the refusal', async() =>
+		{
+			const element = createPicker({value: 'SCHED_NoSuchClass', errorMessage: REFUSAL});
+			const classChange = listenForClassChange(element);
+			await typeInto(element, ' SCHED_NoSuchClass ');
+			expect(errorLineOf(element).textContent).toBe(REFUSAL);
+			await press(element, 'Enter');
+			expect(classChange).not.toHaveBeenCalled();
+		});
+	});
+
+	describe('searching as the user types', () =>
+	{
+		beforeEach(() =>
+		{
+			jest.useFakeTimers();
+		});
+
+		afterEach(() =>
+		{
+			jest.useRealTimers();
+		});
+
+		const waitForThePause = async() =>
+		{
+			jest.advanceTimersByTime(SEARCH_PAUSE_MILLISECONDS);
+			await Promise.resolve();
+		};
+
+		// Lets the pause run out, and returns how many searches were sent a moment before it ended and when it ended.
+		const countSearchesAroundThePause = async(classSearch) =>
+		{
+			jest.advanceTimersByTime(SEARCH_PAUSE_MILLISECONDS - 1);
+			const countBefore = classSearch.mock.calls.length;
+			await waitForThePause();
+			return [
+				countBefore,
+				classSearch.mock.calls.length
+			];
+		};
+
+		it('sends no search and shows no running note or spinner while a search is not available, and still shows the empty state', async() =>
+		{
+			const element = createPicker({isSearchAvailable: false});
+			const classSearch = listenForClassSearch(element);
+			await typeInto(element, 'zzz');
+			expect(notesOf(element)).toEqual([]);
+			expect(spinnerOf(element)).toBeNull();
+			await waitForThePause();
+			expect(classSearch).not.toHaveBeenCalled();
+			expect(spinnerOf(element)).toBeNull();
+			expect(emptyStateOf(element).textContent).toBe(NOTHING_TO_SUGGEST_TEXT);
+		});
+
+		it('starts the pause when a search becomes available while the text already asks for one, and sends the search once it has passed', async() =>
+		{
+			const element = createPicker({isSearchAvailable: false});
+			const classSearch = listenForClassSearch(element);
+			await typeInto(element, ' Acc ');
+			element.isSearchAvailable = true;
+			await Promise.resolve();
+			expect(notesOf(element)).toEqual([RUNNING_TEXT]);
+			expect(await countSearchesAroundThePause(classSearch)).toEqual([
+				0,
+				1
+			]);
+			expect(classSearch.mock.calls[0][0].detail.term).toBe('Acc');
+		});
+
+		it('sends the trimmed text once the pause has passed after the last key, and not before', async() =>
+		{
+			const element = createPicker();
+			const classSearch = listenForClassSearch(element);
+			await typeInto(element, 'Ac');
+			jest.advanceTimersByTime(SEARCH_PAUSE_MILLISECONDS - 1);
+			await typeInto(element, ' Acc ');
+			const [countBefore, countAfter] = await countSearchesAroundThePause(classSearch);
+			expect(countBefore).toBe(0);
+			expect(countAfter).toBe(1);
+			expect(classSearch.mock.calls[0][0].detail.term).toBe('Acc');
+		});
+
+		it('shows each note under the suggestions, and nothing when there is none', async() =>
+		{
+			const element = createPicker({
+				searchNotes: [
+					RUNNING_TEXT,
+					MORE_MATCHES_TEXT
+				]
+			});
+			inputOf(element).click();
+			await Promise.resolve();
+			expect(notesOf(element)).toEqual([
+				RUNNING_TEXT,
+				MORE_MATCHES_TEXT
+			]);
+			element.searchNotes = [];
+			await Promise.resolve();
+			expect(notesOf(element)).toEqual([]);
+			element.searchNotes = null;
+			await Promise.resolve();
+			expect(notesOf(element)).toEqual([]);
+		});
+
+		it('opens the list to show the notes when no suggestion matches', async() =>
+		{
+			const element = createPicker({options: [], searchNotes: [LOADING_TEXT]});
+			inputOf(element).click();
+			await Promise.resolve();
+			expect(suggestedNames(element)).toEqual([]);
+			expect(notesOf(element)).toEqual([LOADING_TEXT]);
+			expect(isListOpen(element)).toBe(true);
+			expect(inputOf(element).getAttribute('aria-expanded')).toBe('true');
+		});
+
+		it('cancels a search still waiting for its pause when a name is chosen', async() =>
+		{
+			const element = createPicker();
+			const classSearch = listenForClassSearch(element);
+			await typeInto(element, 'purge');
+			await press(element, 'ArrowDown');
+			await press(element, 'Enter');
+			expect(notesOf(element)).toEqual([]);
+			expect(spinnerOf(element)).toBeNull();
+			await waitForThePause();
+			expect(classSearch).not.toHaveBeenCalled();
+		});
+
+		it('starts no search for the chosen name', async() =>
+		{
+			const element = createPicker();
+			const classSearch = listenForClassSearch(element);
+			inputOf(element).click();
+			await Promise.resolve();
+			const mouseDown = new CustomEvent('mousedown', {cancelable: true});
+			element.shadowRoot.querySelector('[data-value="kern.SCHED_PurgeRecords"]').dispatchEvent(mouseDown);
+			await waitForThePause();
+			await typeInto(element, 'kern.SCHED_PurgeRecords');
+			await waitForThePause();
+			expect(inputOf(element).value).toBe('kern.SCHED_PurgeRecords');
+			expect(classSearch).not.toHaveBeenCalled();
+		});
+
+		it('keeps a note out of the listbox and out of the scrolling element, in a polite live region apart from the line under the field', async() =>
+		{
+			const element = createPicker({searchNotes: [MORE_MATCHES_TEXT]});
+			inputOf(element).click();
+			await Promise.resolve();
+			const note = element.shadowRoot.querySelector('[data-testid="class-search-note"]');
+			const listbox = element.shadowRoot.querySelector('[role="listbox"]');
+			const scrollingElement = element.shadowRoot.querySelector('.slds-dropdown_length-7');
+			const notesRegion = note.closest('[aria-live]');
+			const lineRegion = errorLineOf(element).closest('[aria-live]');
+			expect(listbox.contains(note)).toBe(false);
+			expect(scrollingElement.contains(note)).toBe(false);
+			expect(notesRegion.getAttribute('aria-live')).toBe('polite');
+			expect(lineRegion.getAttribute('aria-live')).toBe('polite');
+			expect(notesRegion).not.toBe(lineRegion);
+		});
+
+		it('shows the empty state when something is typed, nothing matches and there is no note, and not while a note shows', async() =>
+		{
+			const element = createPicker({isSearchAvailable: false});
+			await typeInto(element, 'zzz');
+			expect(emptyStateOf(element).textContent).toBe(NOTHING_TO_SUGGEST_TEXT);
+			element.searchNotes = [LOADING_TEXT];
+			await Promise.resolve();
+			expect(emptyStateOf(element)).toBeNull();
+			expect(notesOf(element)).toEqual([LOADING_TEXT]);
+		});
+
+		it('stops showing the notes of the earlier search on each key, except Loading classes…, so the empty state shows again', async() =>
+		{
+			const element = createPicker({value: 'kern.SCHED_PurgeRecords'});
+			element.addEventListener('classsearch', () =>
+			{
+				element.searchNotes = [MORE_MATCHES_TEXT];
+			});
+			await typeInto(element, 'zzz');
+			await waitForThePause();
+			expect(notesOf(element)).toEqual([MORE_MATCHES_TEXT]);
+
+			await typeInto(element, 'z');
+			expect(notesOf(element)).toEqual([]);
+			expect(emptyStateOf(element).textContent).toBe(NOTHING_TO_SUGGEST_TEXT);
+
+			element.searchNotes = [
+				LOADING_TEXT,
+				MORE_MATCHES_TEXT
+			];
+			await typeInto(element, 'kern.SCHED_PurgeRecords');
+			expect(notesOf(element)).toEqual([LOADING_TEXT]);
+		});
+
+		it('shows the running note and the spinner during the pause for two characters or more, before the search is sent, and neither for one character', async() =>
+		{
+			const element = createPicker();
+			const classSearch = listenForClassSearch(element);
+			await typeInto(element, 'z');
+			expect(notesOf(element)).toEqual([]);
+			expect(spinnerOf(element)).toBeNull();
+
+			await typeInto(element, 'zz');
+			expect(classSearch).not.toHaveBeenCalled();
+			expect(notesOf(element)).toEqual([RUNNING_TEXT]);
+			expect(spinnerOf(element)).not.toBeNull();
+
+			element.addEventListener('classsearch', () =>
+			{
+				element.searchNotes = [RUNNING_TEXT];
+			});
+			await waitForThePause();
+			expect(notesOf(element)).toEqual([RUNNING_TEXT]);
+		});
+
+		it('shows the spinner while the classes load or a name is checked, and not once the read is over', async() =>
+		{
+			const element = createPicker({isLoading: true, searchNotes: [LOADING_TEXT]});
+			const inputBox = () => inputOf(element).parentElement.classList;
+			expect(spinnerOf(element)).not.toBeNull();
+			expect(inputBox()).toContain('slds-input-has-icon_group-right');
+			expect(inputBox()).not.toContain('slds-input-has-icon_right');
+			element.searchNotes = [];
+			element.checkingMessage = CHECKING_TEXT;
+			await Promise.resolve();
+			expect(spinnerOf(element)).not.toBeNull();
+			element.checkingMessage = '';
+			await Promise.resolve();
+			expect(spinnerOf(element)).toBeNull();
+			expect(inputBox()).toContain('slds-input-has-icon_right');
+			expect(inputBox()).not.toContain('slds-input-has-icon_group-right');
+			element.checkingMessage = CHECKING_TEXT;
+			element.isLoading = false;
+			await Promise.resolve();
+			expect(spinnerOf(element)).toBeNull();
+		});
+
+		it('hides the spinner of a search when the text drops under two characters or returns to the chosen name', async() =>
+		{
+			const element = createPicker({value: 'kern.SCHED_PurgeRecords'});
+			element.addEventListener('classsearch', () =>
+			{
+				element.isLoading = true;
+			});
+			await typeInto(element, 'zz');
+			await waitForThePause();
+			expect(spinnerOf(element)).not.toBeNull();
+
+			await typeInto(element, 'z');
+			expect(spinnerOf(element)).toBeNull();
+
+			await typeInto(element, 'zz');
+			await waitForThePause();
+			expect(spinnerOf(element)).not.toBeNull();
+
+			await typeInto(element, 'kern.SCHED_PurgeRecords');
+			expect(spinnerOf(element)).toBeNull();
+		});
+
+		it('draws a line between the suggestions and the notes when both show, and none over notes alone', async() =>
+		{
+			const element = createPicker({searchNotes: [MORE_MATCHES_TEXT]});
+			inputOf(element).click();
+			await Promise.resolve();
+			expect(notesBlockOf(element).classList).toContain('slds-border_top');
+
+			await typeInto(element, 'zzz');
+			element.searchNotes = [MORE_MATCHES_TEXT];
+			await waitForThePause();
+			expect(notesOf(element)).toEqual([MORE_MATCHES_TEXT]);
+			expect(notesBlockOf(element).classList).not.toContain('slds-border_top');
+		});
+
+		it('shows the checking line under the field without the error class and without aria-invalid', () =>
+		{
+			const element = createPicker({checkingMessage: CHECKING_TEXT});
+			expect(element.shadowRoot.querySelector('[data-testid="class-name-checking"]').textContent).toBe(CHECKING_TEXT);
+			expect(errorLineOf(element).textContent).toBe('');
+			expect(element.shadowRoot.querySelector('.slds-form-element').classList).not.toContain('slds-has-error');
+			expect(inputOf(element).getAttribute('aria-invalid')).toBe('false');
+		});
+
+		it('hides a shown refusal while the text differs from the chosen name, and shows it again when that name is typed back and the field is left', async() =>
+		{
+			const element = createPicker({value: 'SCHED_NoSuchClass', errorMessage: REFUSAL});
+			await typeInto(element, 'SCHED_NoSuch');
+			expect(errorLineOf(element).textContent).toBe('');
+			expect(element.shadowRoot.querySelector('.slds-form-element').classList).not.toContain('slds-has-error');
+			expect(inputOf(element).getAttribute('aria-invalid')).toBe('false');
+
+			await typeInto(element, 'SCHED_NoSuchClass');
+			await leave(element);
+			expect(errorLineOf(element).textContent).toBe(REFUSAL);
+			expect(element.shadowRoot.querySelector('.slds-form-element').classList).toContain('slds-has-error');
+			expect(inputOf(element).getAttribute('aria-invalid')).toBe('true');
 		});
 	});
 });

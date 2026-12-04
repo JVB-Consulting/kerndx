@@ -8,6 +8,9 @@
         <locationY>0</locationY>
         <actionName>emailSimple</actionName>
         <actionType>emailSimple</actionType>
+        <faultConnector>
+            <targetReference>assignFaultMessage</targetReference>
+        </faultConnector>
         <flowTransactionModel>CurrentTransaction</flowTransactionModel>
         <inputParameters>
             <name>recipientAddresses</name>
@@ -21,6 +24,12 @@
             <name>senderAddress</name>
             <value>
                 <elementReference>varOrgWideEmailAddress</elementReference>
+            </value>
+        </inputParameters>
+        <inputParameters>
+            <name>senderType</name>
+            <value>
+                <elementReference>formSenderType</elementReference>
             </value>
         </inputParameters>
         <inputParameters>
@@ -74,11 +83,20 @@
         <locationY>0</locationY>
         <actionName>emailSimple</actionName>
         <actionType>emailSimple</actionType>
+        <faultConnector>
+            <targetReference>assignFaultMessage</targetReference>
+        </faultConnector>
         <flowTransactionModel>CurrentTransaction</flowTransactionModel>
         <inputParameters>
             <name>senderAddress</name>
             <value>
                 <elementReference>varOrgWideEmailAddress</elementReference>
+            </value>
+        </inputParameters>
+        <inputParameters>
+            <name>senderType</name>
+            <value>
+                <elementReference>formSenderType</elementReference>
             </value>
         </inputParameters>
         <inputParameters>
@@ -135,6 +153,27 @@
     </actionCalls>
     <apiVersion>68.0</apiVersion>
     <areMetricsLoggedToDataCloud>false</areMetricsLoggedToDataCloud>
+    <assignments>
+        <description>Marks the send as failed and keeps the reason Salesforce gives, so the flow ends normally and the caller can read both.</description>
+        <name>assignFaultMessage</name>
+        <label>Keep Fault Message</label>
+        <locationX>0</locationX>
+        <locationY>0</locationY>
+        <assignmentItems>
+            <assignToReference>varFailed</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <booleanValue>true</booleanValue>
+            </value>
+        </assignmentItems>
+        <assignmentItems>
+            <assignToReference>varFaultMessage</assignToReference>
+            <operator>Assign</operator>
+            <value>
+                <elementReference>$Flow.FaultMessage</elementReference>
+            </value>
+        </assignmentItems>
+    </assignments>
     <decisions>
         <description>Checks if ToAddress is an email or a Salesforce ID.</description>
         <name>decCheckAddressType</name>
@@ -175,6 +214,12 @@
         <dataType>Boolean</dataType>
         <expression>NOT(ISBLANK({!varHtmlBody}))</expression>
     </formulas>
+    <formulas>
+        <description>Who sends the email: the org-wide address when one is passed, otherwise the running user.</description>
+        <name>formSenderType</name>
+        <dataType>String</dataType>
+        <expression>IF(ISBLANK({!varOrgWideEmailAddress}), &quot;CurrentUser&quot;, &quot;OrgWideEmailAddress&quot;)</expression>
+    </formulas>
     <interviewLabel>INV_SendEmail {!$Flow.CurrentDateTime}</interviewLabel>
     <label>Send Email Service</label>
     <processMetadataValues>
@@ -190,7 +235,7 @@
         </value>
     </processMetadataValues>
     <processType>AutoLaunchedFlow</processType>
-    <runInMode>DefaultMode</runInMode>
+    <runInMode>UserMode</runInMode>
     <start>
         <locationX>0</locationX>
         <locationY>0</locationY>
@@ -199,6 +244,25 @@
         </connector>
     </start>
     <status>Active</status>
+    <variables>
+        <description>True when an email action could not send. Read this, not the reason: Salesforce sometimes gives no reason.</description>
+        <name>varFailed</name>
+        <dataType>Boolean</dataType>
+        <isCollection>false</isCollection>
+        <isInput>false</isInput>
+        <isOutput>true</isOutput>
+        <value>
+            <booleanValue>false</booleanValue>
+        </value>
+    </variables>
+    <variables>
+        <description>The reason Salesforce gave when an email action could not send. Empty when the email was sent.</description>
+        <name>varFaultMessage</name>
+        <dataType>String</dataType>
+        <isCollection>false</isCollection>
+        <isInput>false</isInput>
+        <isOutput>true</isOutput>
+    </variables>
     <variables>
         <description>ContentVersion IDs to attach to the email.</description>
         <name>varFileIds</name>

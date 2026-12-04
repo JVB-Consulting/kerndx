@@ -17,7 +17,7 @@
 
 /**
  * @description Will test the behaviour of FLOW_CheckTriggerBypassed
- * adapted from:[apex-trigger-actions-framework](https://github.com/mitchspano/apex-trigger-actions-framework/blob/master/README.md#metadata-driven-trigger-actions)
+ * adapted from:[apex-trigger-actions-framework](https://github.com/mitchspano/trigger-actions-framework/blob/main/README.md#metadata-driven-trigger-actions)
  *
  * @see FLOW_CheckTriggerBypassed
  *
@@ -25,7 +25,7 @@
  *
  * @group Triggers
  *
- * @date February 2026, October 2026
+ * @date February 2026, November 2026
  */
 @SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs')
 @IsTest(seeAllData=false isParallel=true)

@@ -8,7 +8,7 @@
  *
  * @see CTRL_FieldSet
  *
- * @date January 2022, October 2026
+ * @date January 2022, December 2026
  */
 import getObjectNameFromId from '@salesforce/apex/CTRL_FieldSet.getObjectNameFromId';
 import searchFieldSets from '@salesforce/apex/CTRL_FieldSet.search';
@@ -19,6 +19,7 @@ import EMAIL_PATTERN_MISMATCH from '@salesforce/label/c.CreateForm_EmailPatternM
 import INVALID_FIELD_WARNING from '@salesforce/label/c.CreateForm_InvalidFieldWarning';
 import SAVE_MODE_OR_UPDATE_MODE_NOT_SELECTED from '@salesforce/label/c.CreateForm_ModeNotSelected';
 import NO_FIELDS_PASSED_INTO_FORM_ERROR from '@salesforce/label/c.CreateForm_NoFieldsConfigured';
+import NO_FIELDS_TO_SHOW from '@salesforce/label/c.CreateForm_NoFieldsToShow';
 import PHONE_FIELD_HELP from '@salesforce/label/c.CreateForm_PhoneFieldHelp';
 import RECORD_CREATED_SUCCESS_MESSAGE from '@salesforce/label/c.CreateForm_RecordCreatedSuccess';
 import RECORD_UPDATED_SUCCESS_MESSAGE from '@salesforce/label/c.CreateForm_RecordUpdatedSuccess';
@@ -27,6 +28,7 @@ import SAVE_LABEL from '@salesforce/label/c.CreateForm_SaveButton';
 import UPDATE_LABEL from '@salesforce/label/c.CreateForm_UpdateButton';
 import UPDATE_REQUIRES_RECORD_ID from '@salesforce/label/c.CreateForm_UpdateRequiresRecordId';
 import GENERIC_VALIDATION_FAILURE from '@salesforce/label/c.CreateForm_ValidationFailed';
+import HAS_CUSTOMIZE_APPLICATION from '@salesforce/userPermission/CustomizeApplication';
 import {ComponentBuilder} from 'c/componentBuilder';
 import {EMPTY, formatTemplateString} from 'c/utilityString';
 import {reduceErrors} from 'c/utilitySystem';
@@ -244,6 +246,57 @@ function isMemoisedDisplayFieldListCurrent(memoisedEntry, inputReferences)
  */
 const REPORTED_INVALID_FIELD_WARNINGS = new WeakMap();
 
+/**
+ * @description Length of the short form of a record Id, which tells capital and small letters apart.
+ * @type {number}
+ */
+const SHORT_RECORD_ID_LENGTH = 15;
+
+/**
+ * @description Number of characters of a short record Id that give one of the three extra characters of the long form.
+ * @type {number}
+ */
+const RECORD_ID_PART_LENGTH = 5;
+
+/**
+ * @description The characters the three extra characters of a long record Id are chosen from.
+ * @type {string}
+ */
+const RECORD_ID_EXTRA_CHARACTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ012345';
+
+// ── Record Id Helpers ────────────────────────────────────────────────────
+
+/**
+ * @description Gives the 18-character form of a record Id. The server sends record Ids in this form. A 15-character
+ * Id gets three extra characters: each one records which of five characters of the Id are capital letters. Any other
+ * value is given back unchanged.
+ * @param {string} recordId - The record Id, 15 or 18 characters long
+ * @returns {string} The 18-character record Id
+ */
+function toEighteenCharacterId(recordId)
+{
+	if(recordId?.length !== SHORT_RECORD_ID_LENGTH)
+	{
+		return recordId;
+	}
+
+	let extraCharacters = '';
+	for(let partStart = 0; partStart < SHORT_RECORD_ID_LENGTH; partStart += RECORD_ID_PART_LENGTH)
+	{
+		let extraCharacterIndex = 0;
+		for(let position = 0; position < RECORD_ID_PART_LENGTH; position++)
+		{
+			const character = recordId.charAt(partStart + position);
+			if(character >= 'A' && character <= 'Z')
+			{
+				extraCharacterIndex += 2 ** position;
+			}
+		}
+		extraCharacters += RECORD_ID_EXTRA_CHARACTERS.charAt(extraCharacterIndex);
+	}
+	return recordId + extraCharacters;
+}
+
 // ── Field Mapping Helpers ────────────────────────────────────────────────
 
 /**
@@ -453,9 +506,9 @@ export default class CreateForm extends ComponentBuilder('notification', 'contro
 	 */
 	fieldListSource = [];
 
-	/** @description Template-bound Custom Labels for the form inputs and footer. */
+	/** @description Template-bound Custom Labels for the form inputs, the form body and the footer. */
 	labels = {
-		cancelButton: CANCEL_BUTTON, emailPatternMismatch: EMAIL_PATTERN_MISMATCH, phoneFieldHelp: PHONE_FIELD_HELP
+		cancelButton: CANCEL_BUTTON, emailPatternMismatch: EMAIL_PATTERN_MISMATCH, noFieldsToShow: NO_FIELDS_TO_SHOW, phoneFieldHelp: PHONE_FIELD_HELP
 	};
 
 	constructor()
@@ -488,6 +541,17 @@ export default class CreateForm extends ComponentBuilder('notification', 'contro
 	get isFieldsLoading()
 	{
 		return (this.displayFieldList.length === 0) && this.isLoading;
+	}
+
+	/**
+	 * @description Tells whether the form has stopped loading with no field to show, for example because the user cannot
+	 * read the object or any of its fields. The form body then shows a short message instead of staying empty, so the
+	 * user does not think the form is still loading.
+	 * @type {boolean}
+	 */
+	get isNoFieldShown()
+	{
+		return !this.isLoading && this.displayFieldList.length === 0;
 	}
 
 	// ── Computed Properties ──────────────────────────────────────────────
@@ -570,8 +634,12 @@ export default class CreateForm extends ComponentBuilder('notification', 'contro
 		 * guard here was dead code — `Array > 0` coerces to NaN → false, so the
 		 * branch never fired. `isFieldsLoading` short-circuits on
 		 * `displayFieldList.length === 0`, so once the wire callbacks populate
-		 * it the spinner hides regardless of `isLoading` (which is never
-		 * cleared anywhere).
+		 * it the spinner hides regardless of `isLoading`. `isLoading` is cleared
+		 * whenever an answer shows the form has nothing it can show: the user
+		 * cannot read the object (the record's object when the form is given a
+		 * record Id, otherwise the named object), none of the configured fields
+		 * can be read, the field set is missing from the answer, or no member of
+		 * the field set can be read. The form then shows the no-fields message.
 		 */
 		const value = this.mapFieldsToDisplayFieldList(displayFieldList);
 		DISPLAY_FIELD_LIST_MEMO.set(this, {inputReferences, value});
@@ -636,6 +704,19 @@ export default class CreateForm extends ComponentBuilder('notification', 'contro
 		return this.objectApiName || this.objectNameFromRecord || '';
 	}
 
+	/**
+	 * @description The object name, given only once the object information has arrived and holds at least one field.
+	 * The server sends an empty answer for an object the user cannot read. Until then the name is undefined, and a
+	 * platform wire whose settings hold an undefined value does not start, so the form asks nothing more about an
+	 * object the user cannot read.
+	 * @returns {string|undefined}
+	 */
+	get readableObjectName()
+	{
+		const hasReadableFields = Boolean(this.objectInfo) && Object.keys(this.objectInfo).length > 0;
+		return (hasReadableFields && this.objectName) || undefined;
+	}
+
 	get fetchExistingRecordParams()
 	{
 		return {selectFields: this.fieldApiNameList, recordId: this.recordId};
@@ -644,6 +725,17 @@ export default class CreateForm extends ComponentBuilder('notification', 'contro
 	get fetchFieldsetParams()
 	{
 		return {fieldSetApiList: [this.fieldSetApiName], recordId: this.recordId, objectName: this.objectName};
+	}
+
+	/**
+	 * @description The key the field set answer uses for this form. Given a record Id, the server answers for that
+	 * record and uses its 18-character Id as the key. Without a record Id, it answers for the object and uses the
+	 * object name.
+	 * @returns {string}
+	 */
+	get fieldSetAnswerKey()
+	{
+		return this.recordId ? toEighteenCharacterId(this.recordId) : this.objectName;
 	}
 
 	/**
@@ -742,18 +834,40 @@ export default class CreateForm extends ComponentBuilder('notification', 'contro
 
 	// ── Wire Adapters ────────────────────────────────────────────────────
 
+	/**
+	 * @description Checks a form that lists its own fields, once the object information has arrived. True when the user
+	 * can read none of those fields. A form that uses a field set is never true here.
+	 * @returns {boolean}
+	 */
+	isNoConfiguredFieldReadable()
+	{
+		return !this.fieldSetApiName && this.fields.length > 0 && !this.fields.some(field => this.isFieldValid(field.fieldName));
+	}
+
+	/**
+	 * @description Receives the object's field information. An empty answer means the user cannot read the object. An
+	 * answer with none of the configured fields means the user cannot read any of them. In both cases the form stops
+	 * loading and shows no fields.
+	 * @param {{data, error}} result The wire's answer
+	 */
 	@wire(getSObjectAllFieldsInformation, {objectName: '$objectName'}) fetchObjectInfo(result)
 	{
 		this.objectInfo = this.handleWireResponse(result);
+
+		if(this.objectName && this.objectInfo && (Object.keys(this.objectInfo).length === 0 || this.isNoConfiguredFieldReadable()))
+		{
+			this.isLoading = false;
+		}
+
 		this.reportInvalidFieldWarnings();
 	}
 
-	@wire(getPicklistValuesByRecordType, {objectApiName: '$objectName', recordTypeId: '$availableRecordTypeId'}) fetchPicklistCollection(result)
+	@wire(getPicklistValuesByRecordType, {objectApiName: '$readableObjectName', recordTypeId: '$availableRecordTypeId'}) fetchPicklistCollection(result)
 	{
 		this.picklistCollection = this.handleWireResponse(result);
 	}
 
-	@wire(getRecordCreateDefaults, {objectApiName: '$objectName'}) fetchRecordDefaults(result)
+	@wire(getRecordCreateDefaults, {objectApiName: '$readableObjectName'}) fetchRecordDefaults(result)
 	{
 		this.recordDefaults = this.handleWireResponse(result);
 	}
@@ -766,19 +880,45 @@ export default class CreateForm extends ComponentBuilder('notification', 'contro
 		}
 	}
 
+	/**
+	 * @description Receives the field sets of the record, or of the object when the form has no record Id. A read that
+	 * failed, or one not answered yet, gives nothing; the form then waits with no fields instead of failing. An answer
+	 * with no entry for the record means the user cannot read the record's object. An answer with no entry for the
+	 * object means the user cannot read that object. An entry without this field set means the form has no such field set
+	 * to show. A field set with no members means the user can read none of its fields. In each case the form stops loading and shows no fields.
+	 * @param {{data, error}} result The wire's answer
+	 */
 	@wire(searchFieldSets, {searchTerm: '', searchParameters: '$fetchFieldsetParams'}) fetchFieldset(result)
 	{
 		if(this.fieldSetApiName)
 		{
-			// A read that failed, or one not answered yet, gives nothing; the form then waits with no fields instead of failing.
-			this.fieldSetResult = this.handleWireResponse(result)?.[this.objectName]?.[this.fieldSetApiName];
+			const fieldSetsByKey = this.handleWireResponse(result);
+			const answerKey = this.fieldSetAnswerKey;
+			this.fieldSetResult = fieldSetsByKey?.[answerKey]?.[this.fieldSetApiName];
+
+			if((fieldSetsByKey && answerKey && !this.fieldSetResult) || this.fieldSetResult?.length === 0)
+			{
+				this.isLoading = false;
+			}
+
 			this.reportInvalidFieldWarnings();
 		}
 	}
 
+	/**
+	 * @description Receives the name of the object the record belongs to. The server answers null for a record of an
+	 * object the user cannot read, so the form stops loading and shows nothing. A form given its object name does not
+	 * stop here: it waits for that object's own answer.
+	 * @param {{data, error}} result The wire's answer
+	 */
 	@wire(getObjectNameFromId, {recordId: '$recordId'}) fetchObjectNameFromRecord(result)
 	{
 		this.objectNameFromRecord = this.handleWireResponse(result) || '';
+
+		if(result.data !== undefined && !this.objectNameFromRecord && !this.objectApiName)
+		{
+			this.isLoading = false;
+		}
 	}
 
 	// ── Field Metadata Accessors ─────────────────────────────────────────
@@ -802,10 +942,14 @@ export default class CreateForm extends ComponentBuilder('notification', 'contro
 	 * render path: field validity first becomes decidable once the object information
 	 * arrives. Relationship fields and nameless fields are skipped, and each invalid
 	 * field/object pair is reported at most once per component instance.
+	 *
+	 * The form cannot tell a field the user may not read from a field that does not exist, so the warning is shown only
+	 * to a user with the Customize Application permission: the people who set forms up. It names only the field and
+	 * object the form's own settings name. Nothing is reported for an object the user cannot read.
 	 */
 	reportInvalidFieldWarnings()
 	{
-		if(!this.objectInfo)
+		if(!HAS_CUSTOMIZE_APPLICATION || !this.readableObjectName)
 		{
 			return;
 		}

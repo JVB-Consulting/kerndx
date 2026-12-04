@@ -1,7 +1,7 @@
 {
-  "capturedAt": "2026-11-15T18:06:59.830Z",
+  "capturedAt": "2026-12-03T11:33:14.683Z",
   "apex": {
-    "totalWallClockSeconds": 3031.734,
+    "totalWallClockSeconds": 3047.895,
     "testSetupClasses": [
       "API_Dispatcher_TEST",
       "API_GetPwndPasswords_TEST",
@@ -60,7 +60,7 @@
     "classes": {
       "API_Base": {
         "percentage": 100,
-        "coveredLines": 474,
+        "coveredLines": 497,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
@@ -72,7 +72,7 @@
       },
       "API_Dispatcher": {
         "percentage": 100,
-        "coveredLines": 213,
+        "coveredLines": 214,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
@@ -90,13 +90,13 @@
       },
       "API_Inbound": {
         "percentage": 100,
-        "coveredLines": 228,
+        "coveredLines": 242,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
       "API_InboundInvoker": {
         "percentage": 100,
-        "coveredLines": 216,
+        "coveredLines": 242,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
@@ -126,7 +126,7 @@
       },
       "API_Outbound": {
         "percentage": 100,
-        "coveredLines": 443,
+        "coveredLines": 491,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
@@ -162,7 +162,7 @@
       },
       "CTRL_ChainMonitor": {
         "percentage": 100,
-        "coveredLines": 336,
+        "coveredLines": 346,
         "uncoveredLines": 0,
         "exemptLines": 1
       },
@@ -180,7 +180,7 @@
       },
       "CTRL_ExecuteSearch": {
         "percentage": 100,
-        "coveredLines": 3,
+        "coveredLines": 21,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
@@ -192,7 +192,7 @@
       },
       "CTRL_FieldSet": {
         "percentage": 100,
-        "coveredLines": 156,
+        "coveredLines": 184,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
@@ -210,7 +210,7 @@
       },
       "CTRL_Logger": {
         "percentage": 100,
-        "coveredLines": 59,
+        "coveredLines": 89,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
@@ -222,19 +222,19 @@
       },
       "CTRL_RetryApiIssue": {
         "percentage": 100,
-        "coveredLines": 409,
+        "coveredLines": 487,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
       "CTRL_SObjectInformation": {
         "percentage": 100,
-        "coveredLines": 17,
+        "coveredLines": 29,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
       "CTRL_ScheduledJob": {
         "percentage": 100,
-        "coveredLines": 78,
+        "coveredLines": 132,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
@@ -264,7 +264,7 @@
       },
       "DML_Transaction": {
         "percentage": 100,
-        "coveredLines": 590,
+        "coveredLines": 618,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
@@ -354,7 +354,7 @@
       },
       "FLOW_CallApiAsync": {
         "percentage": 100,
-        "coveredLines": 141,
+        "coveredLines": 144,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
@@ -402,7 +402,7 @@
       },
       "FLOW_LoggerLog": {
         "percentage": 100,
-        "coveredLines": 26,
+        "coveredLines": 28,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
@@ -426,13 +426,13 @@
       },
       "FLOW_SendEmailInternal": {
         "percentage": 100,
-        "coveredLines": 186,
+        "coveredLines": 218,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
       "FLOW_WriteLog": {
         "percentage": 100,
-        "coveredLines": 14,
+        "coveredLines": 16,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
@@ -516,7 +516,7 @@
       },
       "QRY_Engine": {
         "percentage": 100,
-        "coveredLines": 572,
+        "coveredLines": 591,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
@@ -564,7 +564,7 @@
       },
       "SCHED_OutboundRetryWatchdog": {
         "percentage": 100,
-        "coveredLines": 125,
+        "coveredLines": 132,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
@@ -588,19 +588,25 @@
       },
       "SEL_ApexClass": {
         "percentage": 100,
-        "coveredLines": 26,
+        "coveredLines": 44,
+        "uncoveredLines": 0,
+        "exemptLines": 0
+      },
+      "SEL_ApexTypeImplementor": {
+        "percentage": 100,
+        "coveredLines": 21,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
       "SEL_ApiCall": {
         "percentage": 100,
-        "coveredLines": 182,
+        "coveredLines": 203,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
       "SEL_ApiIssue": {
         "percentage": 100,
-        "coveredLines": 111,
+        "coveredLines": 129,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
@@ -624,7 +630,7 @@
       },
       "SEL_AsyncChainExecution": {
         "percentage": 100,
-        "coveredLines": 125,
+        "coveredLines": 132,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
@@ -780,7 +786,7 @@
       },
       "SEL_PermissionSetAssignment": {
         "percentage": 100,
-        "coveredLines": 29,
+        "coveredLines": 49,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
@@ -862,6 +868,12 @@
         "uncoveredLines": 0,
         "exemptLines": 0
       },
+      "SVC_EncryptedValue": {
+        "percentage": 100,
+        "coveredLines": 330,
+        "uncoveredLines": 0,
+        "exemptLines": 0
+      },
       "SVC_Omnistudio": {
         "percentage": 100,
         "coveredLines": 24,
@@ -912,7 +924,7 @@
       },
       "TRG_Dispatcher": {
         "percentage": 100,
-        "coveredLines": 208,
+        "coveredLines": 213,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
@@ -996,13 +1008,13 @@
       },
       "TST_BuilderInternal": {
         "percentage": 100,
-        "coveredLines": 380,
+        "coveredLines": 382,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
       "TST_Factory": {
         "percentage": 100,
-        "coveredLines": 652,
+        "coveredLines": 661,
         "uncoveredLines": 0,
         "exemptLines": 1
       },
@@ -1020,13 +1032,13 @@
       },
       "UTIL_AdaptiveAsynchronousProcessor": {
         "percentage": 100,
-        "coveredLines": 249,
+        "coveredLines": 333,
         "uncoveredLines": 0,
-        "exemptLines": 2
+        "exemptLines": 0
       },
       "UTIL_AsyncChain": {
         "percentage": 100,
-        "coveredLines": 1692,
+        "coveredLines": 1727,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
@@ -1050,7 +1062,7 @@
       },
       "UTIL_BypassAudit": {
         "percentage": 100,
-        "coveredLines": 86,
+        "coveredLines": 92,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
@@ -1086,7 +1098,7 @@
       },
       "UTIL_Crypto": {
         "percentage": 100,
-        "coveredLines": 43,
+        "coveredLines": 47,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
@@ -1104,7 +1116,7 @@
       },
       "UTIL_Exceptions": {
         "percentage": 100,
-        "coveredLines": 6,
+        "coveredLines": 11,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
@@ -1128,13 +1140,13 @@
       },
       "UTIL_FrameworkMasker": {
         "percentage": 100,
-        "coveredLines": 694,
+        "coveredLines": 878,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
       "UTIL_HttpClient": {
         "percentage": 100,
-        "coveredLines": 523,
+        "coveredLines": 528,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
@@ -1224,7 +1236,7 @@
       },
       "UTIL_SObjectDescribe": {
         "percentage": 100,
-        "coveredLines": 599,
+        "coveredLines": 667,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
@@ -1266,7 +1278,7 @@
       },
       "UTIL_String": {
         "percentage": 100,
-        "coveredLines": 796,
+        "coveredLines": 810,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
@@ -1284,7 +1296,7 @@
       },
       "UTIL_TypeResolver": {
         "percentage": 100,
-        "coveredLines": 46,
+        "coveredLines": 48,
         "uncoveredLines": 0,
         "exemptLines": 0
       },
@@ -1397,7 +1409,7 @@
       },
       "force-app/main/default/lwc/createForm/createForm.js": {
         "statements": 100,
-        "branches": 98.4,
+        "branches": 98.8,
         "functions": 99.1,
         "lines": 100
       },
@@ -1638,13 +1650,13 @@
       "force-app/main/default/lwc/scheduledJobEditor/scheduledJobEditor.js": {
         "statements": 100,
         "branches": 100,
-        "functions": 100,
+        "functions": 96.6,
         "lines": 100
       },
       "force-app/main/default/lwc/scheduledJobEditorForm/scheduledJobEditorForm.js": {
         "statements": 100,
         "branches": 100,
-        "functions": 96.3,
+        "functions": 97.6,
         "lines": 100
       },
       "force-app/main/default/lwc/scheduledJobEditorModal/scheduledJobEditorModal.js": {

@@ -7,8 +7,12 @@
  * 3. Invocation of a decoupling Flow to handle the actual send.
  * 4. Logging of Tasks (Activities) if configured.
  *
+ * Who sends the email is told in the description of `FLOW_SendEmail` and of its field
+ * `FLOW_SendEmail.DTO_Request.orgWideEmailAddress`.
+ *
  * @see FLOW_SendEmail
  * @see FLOW_SendEmail_TEST
+ * @see FLOW_SendEmailSender_TEST
  *
  * @author Jason van Beukering
  *
@@ -74,6 +78,25 @@ public inherited sharing class FLOW_SendEmailInternal
 	private static final String FLOW_EMAIL_SENDER_API_NAME = 'SendEmailService';
 
 	/**
+	 * @description The output variable of the SendEmailService flow that holds the reason Salesforce gave when the
+	 * flow's email action could not send, for example because the running user may not use the org-wide address.
+	 * The flow leaves it empty when the email was sent.
+	 */
+	private static final String FLOW_FAULT_MESSAGE_VARIABLE_NAME = 'varFaultMessage';
+
+	/**
+	 * @description The output variable of the SendEmailService flow that is true when the flow's email action could not
+	 * send. Kern decides from this variable, not from the reason, because Salesforce sometimes gives no reason.
+	 */
+	private static final String FLOW_FAILED_VARIABLE_NAME = 'varFailed';
+
+	/**
+	 * @description The text Salesforce gives as the reason when it has no reason to give, for example when the running
+	 * user may not save the email as an activity on the related record. Kern treats it the same as an empty reason.
+	 */
+	private static final String SALESFORCE_TEXT_FOR_NO_REASON = 'null';
+
+	/**
 	 * @description The first closed Task status value in the org. Lazily queried once per transaction
 	 * to support orgs with customised Task status picklists.
 	 */
@@ -116,7 +139,7 @@ public inherited sharing class FLOW_SendEmailInternal
 		{
 			if(String.isNotBlank(emailRequest.orgWideEmailAddress))
 			{
-				orgWideEmailAddresses.add(emailRequest.orgWideEmailAddress);
+				orgWideEmailAddresses.add(emailRequest.orgWideEmailAddress.trim());
 			}
 			if(String.isNotBlank(emailRequest.templateUniqueName))
 			{
@@ -131,7 +154,7 @@ public inherited sharing class FLOW_SendEmailInternal
 
 		// Query configuration data
 		List<OrgWideEmailAddress> orgWideAddresses = new SEL_OrgWideEmailAddress().findByName(orgWideEmailAddresses);
-		Map<String, SObject> orgWideEmailMap = UTIL_SObject.indexByStringKey(orgWideAddresses, OrgWideEmailAddress.Address);
+		Map<String, OrgWideEmailAddress> orgWideAddressByLowerCase = indexOrgWideAddressByLowerCase(orgWideAddresses);
 
 		List<EmailTemplate> emailTemplates = new SEL_EmailTemplate().findByName(templateUniqueNames);
 		Map<String, SObject> templateMap = UTIL_SObject.indexByStringKey(emailTemplates, EmailTemplate.DeveloperName);
@@ -141,6 +164,7 @@ public inherited sharing class FLOW_SendEmailInternal
 
 		List<FLOW_SendEmail.DTO_Response> dtoResponses = new List<FLOW_SendEmail.DTO_Response>();
 		Map<Integer, Task> requestIndexToFlowTask = new Map<Integer, Task>();
+		Set<String> loggedFaultMessages = new Set<String>();
 
 		// Process each request
 		for(Integer requestIndex = 0; requestIndex < emailRequests.size(); requestIndex++)
@@ -153,7 +177,9 @@ public inherited sharing class FLOW_SendEmailInternal
 			Id recipientId = UTIL_SObject.validateId(dtoRequest.toAddress);
 			String recipientObjectName = recipientId != null ? UTIL_SObjectDescribe.getObjectNameFromId(recipientId) : null;
 
-			String validationErrorMessage = validateRequest(dtoRequest, templateMap, recipientId, recipientObjectName);
+			OrgWideEmailAddress senderAddress = orgWideAddressByLowerCase.get(dtoRequest.orgWideEmailAddress?.trim().toLowerCase());
+			String senderRefusal = getSenderRefusal(dtoRequest.orgWideEmailAddress, senderAddress);
+			String validationErrorMessage = validateRequest(dtoRequest, templateMap, recipientId, recipientObjectName, senderRefusal);
 			if(String.isNotBlank(validationErrorMessage))
 			{
 				dtoResponse.success = false;
@@ -178,13 +204,18 @@ public inherited sharing class FLOW_SendEmailInternal
 
 			String flowToAddress = resolveFlowRecipient(dtoRequest, recipientId, recipientEmailMap);
 
-			String flowErrorMessage = invokeFlow
+			Map<String, Object> flowVariables = buildFlowVariables
 					(
 							dtoRequest,
-							simulateFailedFlowExecution ? 'INVALID_FLOW_NAME' : FLOW_EMAIL_SENDER_API_NAME,
 							mergedEmail,
-							orgWideEmailMap,
+							senderAddress?.Address ?? UTIL_String.EMPTY,
 							flowToAddress
+					);
+			String flowErrorMessage = invokeFlow
+					(
+							simulateFailedFlowExecution ? 'INVALID_FLOW_NAME' : FLOW_EMAIL_SENDER_API_NAME,
+							flowVariables,
+							loggedFaultMessages
 					);
 
 			if(String.isNotBlank(flowErrorMessage))
@@ -242,6 +273,53 @@ public inherited sharing class FLOW_SendEmailInternal
 		}
 
 		return recipientEmailByIdMap.get(recipientId) ?? request.toAddress;
+	}
+
+	/**
+	 * @description Indexes the org's org-wide addresses by their address in lower case, without surrounding spaces, so
+	 * a caller's address is found whatever its letter case.
+	 *
+	 * @param orgWideAddresses The org-wide addresses read for the call.
+	 *
+	 * @return Each org-wide address, by its address in lower case.
+	 */
+	private static Map<String, OrgWideEmailAddress> indexOrgWideAddressByLowerCase(List<OrgWideEmailAddress> orgWideAddresses)
+	{
+		Map<String, OrgWideEmailAddress> orgWideAddressByLowerCase = new Map<String, OrgWideEmailAddress>();
+		for(OrgWideEmailAddress orgWideAddress : orgWideAddresses)
+		{
+			orgWideAddressByLowerCase.put(orgWideAddress.Address.trim().toLowerCase(), orgWideAddress);
+		}
+		return orgWideAddressByLowerCase;
+	}
+
+	/**
+	 * @description Works out why Kern refuses to send from the sender a request asks for. An empty address asks for the
+	 * running user, and is never refused. A named address must be one of the org's org-wide addresses, and verified.
+	 * A named address never falls back to the running user: Kern sends from the org's address, or refuses the request.
+	 *
+	 * @param requestedAddress The sender address of the request, as the caller passed it.
+	 * @param orgWideAddress The org-wide address found for the requested address, or null when none was found.
+	 *
+	 * @return The refusal message, or `null` when the request may send from that sender.
+	 */
+	private static String getSenderRefusal(String requestedAddress, OrgWideEmailAddress orgWideAddress)
+	{
+		if(String.isBlank(requestedAddress))
+		{
+			return null;
+		}
+
+		List<String> formatArguments = new List<String> {requestedAddress.trim()};
+		if(orgWideAddress == null)
+		{
+			return String.format(System.Label.SendEmail_OrgWideAddressNotFound, formatArguments);
+		}
+		if(!orgWideAddress.IsVerified)
+		{
+			return String.format(System.Label.SendEmail_OrgWideAddressNotVerified, formatArguments);
+		}
+		return null;
 	}
 
 	/**
@@ -347,10 +425,19 @@ public inherited sharing class FLOW_SendEmailInternal
 	 * @param templateMap Map of available EmailTemplate SObjects.
 	 * @param recipientId The resolved recipient ID, or null if the toAddress is an email string.
 	 * @param recipientObjectName The SObject API name of the recipient ID, or null.
+	 * @param senderRefusal Why the request may not send from the sender it asks for (see getSenderRefusal), or null.
 	 *
 	 * @return Error message string if validation fails; `null` if successful.
 	 */
-	private static String validateRequest(FLOW_SendEmail.DTO_Request request, Map<String, SObject> templateMap, Id recipientId, String recipientObjectName)
+	@SuppressWarnings('PMD.ExcessiveParameterList')
+	private static String validateRequest
+			(
+					FLOW_SendEmail.DTO_Request request,
+					Map<String, SObject> templateMap,
+					Id recipientId,
+					String recipientObjectName,
+					String senderRefusal
+			)
 	{
 		List<String> messages = new List<String>();
 
@@ -377,6 +464,11 @@ public inherited sharing class FLOW_SendEmailInternal
 					+ 'Send to the email address, turn off Save as Activity, or use custom activity logging.');
 		}
 
+		if(String.isNotBlank(senderRefusal))
+		{
+			messages.add(senderRefusal);
+		}
+
 		return UTIL_String.join(messages, UTIL_String.COMMA);
 	}
 
@@ -394,23 +486,21 @@ public inherited sharing class FLOW_SendEmailInternal
 	}
 
 	/**
-	 * @description Invokes the `FLOW_SendEmail` Flow to handle the actual email delivery.
+	 * @description Builds the input variables of the `SendEmailService` Flow for one request.
 	 *
 	 * @param request The email request DTO.
-	 * @param flowApiName The API name of the Flow.
 	 * @param mergedEmail The constructed `SingleEmailMessage` with merged content.
-	 * @param orgWideEmailMap Map of valid Org Wide Email Addresses.
+	 * @param senderAddress The org's own spelling of the org-wide address to send from, or an empty text to send from the running user.
 	 * @param targetAddress The resolved address to send to. If Standard Logging is OFF, this will be an Email Address string.
 	 *
-	 * @return Error message string if the Flow throws an exception; `null` if successful.
+	 * @return The flow's input variables, by name.
 	 */
 	@SuppressWarnings('PMD.ExcessiveParameterList')
-	private static String invokeFlow
+	private static Map<String, Object> buildFlowVariables
 			(
 					FLOW_SendEmail.DTO_Request request,
-					String flowApiName,
 					Messaging.SingleEmailMessage mergedEmail,
-					Map<String, SObject> orgWideEmailMap,
+					String senderAddress,
 					String targetAddress
 			)
 	{
@@ -418,19 +508,57 @@ public inherited sharing class FLOW_SendEmailInternal
 
 		flowVariables.put('varFileIds', request.fileIds ?? new List<Id>());
 		flowVariables.put('varHtmlBody', mergedEmail.getHtmlBody() ?? UTIL_String.EMPTY);
-		flowVariables.put('varOrgWideEmailAddress', orgWideEmailMap.containsKey(request.orgWideEmailAddress) ? request.orgWideEmailAddress : UserInfo.getUserEmail());
+		flowVariables.put('varOrgWideEmailAddress', senderAddress);
 		flowVariables.put('varRelatedId', request.whatId);
 		flowVariables.put('varSaveAsActivity', usesStandardActivityLogging(request));
 		flowVariables.put('varSubject', mergedEmail.getSubject());
 		flowVariables.put('varTextBody', mergedEmail.getPlainTextBody() ?? UTIL_String.EMPTY);
 		flowVariables.put('varToAddress', targetAddress ?? UTIL_String.EMPTY);
 
+		return flowVariables;
+	}
+
+	/**
+	 * @description Invokes the `SendEmailService` Flow to handle the actual email delivery.
+	 *
+	 * The flow runs as the running user, so Salesforce decides whether that user may send from the org-wide address.
+	 * When Salesforce's email action cannot send, the flow marks the send as failed, keeps Salesforce's message in an
+	 * output variable and ends normally. This method then gives that message back, so the request fails with
+	 * Salesforce's own words.
+	 *
+	 * Salesforce sometimes gives no message, or only the text "null". The request then fails with a message of Kern's
+	 * own. Each different message is logged once for each call, however many requests fail with it.
+	 *
+	 * @param flowApiName The API name of the Flow.
+	 * @param flowVariables The flow's input variables, by name (see buildFlowVariables).
+	 * @param loggedFaultMessages The messages already logged in this call. A message not in the set is logged and added.
+	 *
+	 * @return The message when the email action could not send, an error message when the Flow throws an exception, or
+	 * `null` when the email was sent.
+	 */
+	private static String invokeFlow(String flowApiName, Map<String, Object> flowVariables, Set<String> loggedFaultMessages)
+	{
 		try
 		{
 			String prefixedFlowName = UTIL_System.getManagedPackageNamespace() + UTIL_String.DOUBLE_UNDERSCORE + flowApiName;
 			Flow.Interview flowInterview = UTIL_System.createInterview(prefixedFlowName, flowVariables);
 			flowInterview.start();
-			return null;
+
+			if(!UTIL_Boolean.isTrue((Boolean)flowInterview.getVariableValue(FLOW_FAILED_VARIABLE_NAME)))
+			{
+				return null;
+			}
+
+			String faultMessage = ((String)flowInterview.getVariableValue(FLOW_FAULT_MESSAGE_VARIABLE_NAME))?.trim();
+			if(String.isBlank(faultMessage) || faultMessage == SALESFORCE_TEXT_FOR_NO_REASON)
+			{
+				faultMessage = System.Label.SendEmail_FlowFailedWithoutMessage;
+			}
+			if(loggedFaultMessages.add(faultMessage))
+			{
+				LOG_Builder.build().error('Flow ' + flowApiName + ' could not send: ' + faultMessage).at(FLOW_SendEmailInternal.class.getName() + '/invokeFlow').emit();
+			}
+			return faultMessage;
 		}
 		catch(Exception error)
 		{

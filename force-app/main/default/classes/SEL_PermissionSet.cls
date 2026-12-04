@@ -10,7 +10,7 @@
  *
  * @group Selectors
  *
- * @date February 2026, October 2026
+ * @date February 2026, December 2026
  *
  * @since 1.0
  *
@@ -27,6 +27,12 @@ global inherited sharing class SEL_PermissionSet extends SEL_Base
 	 * @description API name of the Administrator Permission Set.
 	 */
 	public static final String ADMIN_PERMISSION_SET_API_NAME = 'Administrator';
+
+	/**
+	 * @description API name of the package's Component Access permission set. It gives users access to the package's
+	 * Lightning components and to the Apex classes those components call.
+	 */
+	public static final String COMPONENT_ACCESS_PERMISSION_SET_API_NAME = 'ComponentAccess';
 
 	/**
 	 * @description The name of the package's ReadOnly permission set. It lets a user read Foobar__c records and fields but not create,

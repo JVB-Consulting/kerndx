@@ -73,7 +73,8 @@ private class FLOW_SendEmail_TEST
 
 	/**
 	 * @description Executes the email sending test with specified parameters, constructing a DTO_Request with merge fields and attachments.
-	 * The full overload: every logging dial is explicit.
+	 * The full overload: every logging dial is explicit. The request names no sender, so the email goes from the running
+	 * user. The test never reads the org's own org-wide addresses.
 	 *
 	 * @param toAddress The recipient’s email address or Contact/Lead/User Id.
 	 * @param whatId The Id of the related record (e.g., Foobar__c) for merge fields.
@@ -89,7 +90,6 @@ private class FLOW_SendEmail_TEST
 		FLOW_SendEmail.DTO_Request dtoEmail = new FLOW_SendEmail.DTO_Request();
 
 		dtoEmail.fileIds = new List<Id> {new SEL_ContentVersion().getAll().iterator().next().Id};
-		dtoEmail.orgWideEmailAddress = ((OrgWideEmailAddress)new SEL_OrgWideEmailAddress().getRandomItem())?.Address;
 		dtoEmail.saveAsActivity = saveAsActivity;
 		dtoEmail.templateUniqueName = templateName;
 		dtoEmail.toAddress = toAddress;
@@ -151,33 +151,6 @@ private class FLOW_SendEmail_TEST
 		Foobar__c newFoobar = new SEL_Foobar().getAll().iterator().next();
 
 		assertSendSuccessful(runTest(UserInfo.getUserEmail(), newFoobar.Id, SEL_EmailTemplate.TEST_EMAIL_TEMPLATE));
-	}
-
-	/**
-	 * @description Tests successful email sending where OrgWideEmailAddress is explicitly provided (covering the isNotBlank check)
-	 * and where valid construction is possible.
-	 */
-	@IsTest
-	private static void successfulUsingExplicitButInvalidOrgWideEmail()
-	{
-		buildBaseFixture();
-
-		Foobar__c newFoobar = new SEL_Foobar().getAll().iterator().next();
-
-		FLOW_SendEmail.DTO_Request dtoEmail = new FLOW_SendEmail.DTO_Request();
-
-		dtoEmail.orgWideEmailAddress = UTIL_Random.randomEmail();
-		dtoEmail.templateUniqueName = SEL_EmailTemplate.TEST_EMAIL_TEMPLATE;
-		dtoEmail.toAddress = UserInfo.getUserEmail();
-		dtoEmail.whatId = newFoobar.Id;
-
-		Test.startTest();
-
-		List<FLOW_SendEmail.DTO_Response> dtoResponses = FLOW_SendEmail.sendEmail(new List<FLOW_SendEmail.DTO_Request> {dtoEmail});
-
-		Test.stopTest();
-
-		assertSendSuccessful(dtoResponses);
 	}
 
 	/**

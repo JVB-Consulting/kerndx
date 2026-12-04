@@ -19,7 +19,7 @@
 
 /**
  * @description Class that can filter list of SObject based on Formula Information provided
- * adapted from:[apex-trigger-actions-framework](https://github.com/mitchspano/apex-trigger-actions-framework/blob/master/README.md#metadata-driven-trigger-actions)
+ * adapted from:[apex-trigger-actions-framework](https://github.com/mitchspano/trigger-actions-framework/blob/main/README.md#metadata-driven-trigger-actions)
  *
  * @see UTIL_FormulaFilter_TEST
  *
@@ -27,7 +27,7 @@
  *
  * @group Utilities
  *
- * @date April 2025, November 2026
+ * @date April 2025, December 2026
  *
  * @since 1.0
  *
@@ -125,6 +125,10 @@ global inherited sharing class UTIL_FormulaFilter
 	 * This method evaluates the entry criteria formula for each record in the `triggerNew` and `triggerOld`.
 	 * If the formula evaluates to true for a record, it is included in the filtered lists.
 	 *
+	 * A formula can also give no answer (null) instead of true or false. For example, `CONTAINS` on a blank field
+	 * answers null. A comparison of a date field that is blank also answers null. A null answer counts as not true: that
+	 * record is left out, and nothing is thrown or logged.
+	 *
 	 * When the context class also implements UTIL_ValidationRule.INT_BulkValidationContext, its preLoad method runs once per
 	 * call when there is at least one record, before any record is checked; on a delete it gets the deleted records first and null second.
 	 *
@@ -175,7 +179,7 @@ global inherited sharing class UTIL_FormulaFilter
 
 			evaluationContext.setContext(oldRecord, newRecord);
 
-			if((Boolean)formulaInstance.evaluate(evaluationContext))
+			if((Boolean)formulaInstance.evaluate(evaluationContext) == true)
 			{
 				if(oldRecord != null)
 				{

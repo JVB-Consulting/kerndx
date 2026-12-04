@@ -37,7 +37,7 @@
  *
  * @group Utilities
  *
- * @date February 2026, November 2026
+ * @date February 2026, December 2026
  */
 @SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs,PMD.CyclomaticComplexity,PMD.NcssTypeCount')
 @IsTest(seeAllData=false isParallel=true)
@@ -118,6 +118,32 @@ private class UTIL_SObjectDescribe_TEST
 	 * @description The object permission that lets a user read Foobar__c records and nothing more.
 	 */
 	private static final List<SObjectField> READ_ONLY_PERMISSIONS = new List<SObjectField> {ObjectPermissions.PermissionsRead};
+	/**
+	 * @description The relationship name of the Foobar__c lookup to another Foobar__c record, such as Lookup__r.
+	 */
+	private static final String LOOKUP_RELATIONSHIP_NAME = Foobar__c.Lookup__c.getDescribe().getRelationshipName();
+	/**
+	 * @description The relationship name of the owner of a Foobar__c record. SOQL reads the owner through the shared
+	 * Name record, because the owner can be a user or a queue.
+	 */
+	private static final String OWNER_RELATIONSHIP_NAME = Foobar__c.OwnerId.getDescribe().getRelationshipName();
+	/**
+	 * @description A field name that no object has.
+	 */
+	private static final String UNKNOWN_FIELD_NAME = UTIL_Random.randomName() + UTIL_SObjectDescribe.CUSTOM_FIELD_SUFFIX;
+	/**
+	 * @description A relationship name that no object has.
+	 */
+	private static final String UNKNOWN_RELATIONSHIP_NAME = UTIL_Random.randomName() + UTIL_SObjectDescribe.RELATIONSHIP_SUFFIX;
+	/**
+	 * @description An object name, shaped like the name of a custom object, that finds no object in the org.
+	 */
+	private static final String UNKNOWN_OBJECT_NAME = UTIL_Random.randomName() + UTIL_SObjectDescribe.CUSTOM_FIELD_SUFFIX;
+	/**
+	 * @description The name of the Alias field of a user. The Name record and User have a field of this name; Group,
+	 * the other object an owner can be, does not.
+	 */
+	private static final String ALIAS_FIELD_NAME = User.Alias.getDescribe().getName();
 	/**
 	 * @description The object permissions that let a user read, create, edit and delete Foobar__c records.
 	 */
@@ -2083,6 +2109,360 @@ private class UTIL_SObjectDescribe_TEST
 						'Expected a multi-select picklist not to take a copied value'
 				);
 		Assert.isFalse(UTIL_SObjectDescribe.canCopyValue(null, Foobar__c.Text__c), 'Expected false for a null source field');
+	}
+
+	/**
+	 * @description A user who can read the Foobar__c phone field asks for the information of the fields they may read
+	 * among the named ones. The phone field is kept.
+	 *
+	 * @see UTIL_SObjectDescribe.getReadableFieldInformation
+	 */
+	@IsTest
+	private static void shouldKeepAFieldTheUserCanRead()
+	{
+		Map<String, UTIL_SObjectDescribe.DTO_FieldInformation> fields;
+
+		System.runAs(insertFoobarUserWhoCannotRead(Foobar__c.Email__c))
+		{
+			Test.startTest();
+			fields = UTIL_SObjectDescribe.getReadableFieldInformation(SEL_Foobar.OBJECT_NAME, new List<String> {SEL_Foobar.FIELD_PHONE});
+			Test.stopTest();
+		}
+
+		Assert.areEqual(new Set<String> {SEL_Foobar.FIELD_PHONE}, fields.keySet(), 'Expected the field the user can read to be kept');
+	}
+
+	/**
+	 * @description A user who cannot read the Foobar__c email field asks for the information of the fields they may read
+	 * among the named ones. The email field is left out.
+	 *
+	 * @see UTIL_SObjectDescribe.getReadableFieldInformation
+	 */
+	@IsTest
+	private static void shouldLeaveOutAFieldTheUserCannotRead()
+	{
+		Map<String, UTIL_SObjectDescribe.DTO_FieldInformation> fields;
+
+		System.runAs(insertFoobarUserWhoCannotRead(Foobar__c.Email__c))
+		{
+			Test.startTest();
+			fields = UTIL_SObjectDescribe.getReadableFieldInformation(SEL_Foobar.OBJECT_NAME, new List<String> {SEL_Foobar.FIELD_EMAIL});
+			Test.stopTest();
+		}
+
+		Assert.isTrue(fields.isEmpty(), 'Expected the field the user cannot read to be left out, got ' + fields.keySet());
+	}
+
+	/**
+	 * @description A user asks for the information of the fields they may read among the named ones, and one name is not
+	 * a field of Foobar__c. That name is left out, and no error is thrown.
+	 *
+	 * @see UTIL_SObjectDescribe.getReadableFieldInformation
+	 */
+	@IsTest
+	private static void shouldLeaveOutAFieldNameTheObjectDoesNotHave()
+	{
+		Map<String, UTIL_SObjectDescribe.DTO_FieldInformation> fields;
+
+		System.runAs(insertFoobarUserWhoCannotRead(Foobar__c.Email__c))
+		{
+			Test.startTest();
+			fields = UTIL_SObjectDescribe.getReadableFieldInformation(SEL_Foobar.OBJECT_NAME, new List<String> {UNKNOWN_FIELD_NAME});
+			Test.stopTest();
+		}
+
+		Assert.isTrue(fields.isEmpty(), 'Expected a name the object does not have to be left out, got ' + fields.keySet());
+	}
+
+	/**
+	 * @description A user asks for the information of the fields they may read on an object name that finds no object.
+	 * Both methods that keep only readable fields give an empty map, and no error is thrown. A null list of names gives
+	 * an empty map too.
+	 *
+	 * @see UTIL_SObjectDescribe.getReadableFieldInformation
+	 * @see UTIL_SObjectDescribe.getAllReadableFieldInformation
+	 */
+	@IsTest
+	private static void shouldReturnNoFieldInformationForAnUnknownObjectOrANullList()
+	{
+		Map<String, UTIL_SObjectDescribe.DTO_FieldInformation> unknownObjectAnswer;
+		Map<String, UTIL_SObjectDescribe.DTO_FieldInformation> unknownObjectAllFieldsAnswer;
+		Map<String, UTIL_SObjectDescribe.DTO_FieldInformation> nullListAnswer;
+
+		System.runAs(insertFoobarUserWhoCannotRead(Foobar__c.Email__c))
+		{
+			Test.startTest();
+			unknownObjectAnswer = UTIL_SObjectDescribe.getReadableFieldInformation(UNKNOWN_OBJECT_NAME, new List<String> {SEL_Foobar.FIELD_NAME});
+			unknownObjectAllFieldsAnswer = UTIL_SObjectDescribe.getAllReadableFieldInformation(UNKNOWN_OBJECT_NAME);
+			nullListAnswer = UTIL_SObjectDescribe.getReadableFieldInformation(SEL_Foobar.OBJECT_NAME, null);
+			Test.stopTest();
+		}
+
+		Assert.isTrue(unknownObjectAnswer.isEmpty(), 'Expected no fields for an object name that finds no object, got ' + unknownObjectAnswer.keySet());
+		Assert.isTrue
+				(
+						unknownObjectAllFieldsAnswer.isEmpty(),
+						'Expected no fields from the all-fields method for an object name that finds no object, got ' + unknownObjectAllFieldsAnswer.keySet()
+				);
+		Assert.isTrue(nullListAnswer.isEmpty(), 'Expected no fields for a null list of names, got ' + nullListAnswer.keySet());
+	}
+
+	/**
+	 * @description A user who cannot read the Foobar__c email field asks for the information of every field they may
+	 * read. The email field is left out, and the phone and name fields, which the user may read, are kept.
+	 *
+	 * @see UTIL_SObjectDescribe.getAllReadableFieldInformation
+	 */
+	@IsTest
+	private static void shouldLeaveOutAFieldTheUserCannotReadFromAllFields()
+	{
+		Map<String, UTIL_SObjectDescribe.DTO_FieldInformation> fields;
+
+		System.runAs(insertFoobarUserWhoCannotRead(Foobar__c.Email__c))
+		{
+			Test.startTest();
+			fields = UTIL_SObjectDescribe.getAllReadableFieldInformation(SEL_Foobar.OBJECT_NAME);
+			Test.stopTest();
+		}
+
+		Assert.isFalse(fields.containsKey(SEL_Foobar.FIELD_EMAIL), 'Expected the email field the user cannot read to be left out');
+		Assert.isTrue(fields.containsKey(SEL_Foobar.FIELD_PHONE), 'Expected the phone field the user can read to be kept');
+		Assert.isTrue(fields.containsKey(SEL_Foobar.FIELD_NAME), 'Expected the name field the user can read to be kept');
+	}
+
+	/**
+	 * @description A path of one part is a field of the object itself. A user who can read the Foobar__c phone field,
+	 * but not its email field, gets true for the phone field and false for the email field.
+	 *
+	 * @see UTIL_SObjectDescribe.isFieldPathReadable
+	 */
+	@IsTest
+	private static void shouldCheckAOnePartPathOnTheObjectItself()
+	{
+		Boolean isPhoneReadable;
+		Boolean isEmailReadable;
+
+		System.runAs(insertFoobarUserWhoCannotRead(Foobar__c.Email__c))
+		{
+			Test.startTest();
+			isPhoneReadable = UTIL_SObjectDescribe.isFieldPathReadable(Foobar__c.SObjectType, SEL_Foobar.FIELD_PHONE);
+			isEmailReadable = UTIL_SObjectDescribe.isFieldPathReadable(Foobar__c.SObjectType, SEL_Foobar.FIELD_EMAIL);
+			Test.stopTest();
+		}
+
+		Assert.isTrue(isPhoneReadable, 'Expected true for a field the user can read');
+		Assert.isFalse(isEmailReadable, 'Expected false for a field the user cannot read');
+	}
+
+	/**
+	 * @description A user who cannot read the Foobar__c lookup to another Foobar__c record asks about the phone field
+	 * of the related record. The answer is false, because the lookup on the way is not readable. The same user can read
+	 * the phone field on the record itself, so it is the lookup that gives false.
+	 *
+	 * @see UTIL_SObjectDescribe.isFieldPathReadable
+	 */
+	@IsTest
+	private static void shouldRefuseAPathWhoseLookupTheUserCannotRead()
+	{
+		Boolean isPathReadable;
+		Boolean isPhoneReadable;
+
+		System.runAs(insertFoobarUserWhoCannotRead(Foobar__c.Lookup__c))
+		{
+			Test.startTest();
+			isPathReadable = UTIL_SObjectDescribe.isFieldPathReadable(Foobar__c.SObjectType, LOOKUP_RELATIONSHIP_NAME + UTIL_String.DOT + SEL_Foobar.FIELD_PHONE);
+			isPhoneReadable = UTIL_SObjectDescribe.isFieldPathReadable(Foobar__c.SObjectType, SEL_Foobar.FIELD_PHONE);
+			Test.stopTest();
+		}
+
+		Assert.isFalse(isPathReadable, 'Expected false for a path through a lookup the user cannot read');
+		Assert.isTrue(isPhoneReadable, 'Expected true for the phone field on the record itself');
+	}
+
+	/**
+	 * @description A user who can read the Foobar__c lookup, but not the email field, asks about the email field of the
+	 * related record. The answer is false, because the last field of the path is not readable.
+	 *
+	 * @see UTIL_SObjectDescribe.isFieldPathReadable
+	 */
+	@IsTest
+	private static void shouldRefuseAPathWhoseLastFieldTheUserCannotRead()
+	{
+		Boolean isPathReadable;
+
+		System.runAs(insertFoobarUserWhoCannotRead(Foobar__c.Email__c))
+		{
+			Test.startTest();
+			isPathReadable = UTIL_SObjectDescribe.isFieldPathReadable(Foobar__c.SObjectType, LOOKUP_RELATIONSHIP_NAME + UTIL_String.DOT + SEL_Foobar.FIELD_EMAIL);
+			Test.stopTest();
+		}
+
+		Assert.isFalse(isPathReadable, 'Expected false for a path whose last field the user cannot read');
+	}
+
+	/**
+	 * @description A user who can read the Foobar__c lookup, the Foobar__c object and the phone field asks about the
+	 * phone field of the related record. The answer is true.
+	 *
+	 * Letter case does not matter, so the same path written in lower case is readable too. The package namespace does
+	 * not matter either, so the same path written without the namespace in front of the relationship name is readable
+	 * too.
+	 *
+	 * @see UTIL_SObjectDescribe.isFieldPathReadable
+	 */
+	@IsTest
+	private static void shouldAllowAPathThroughAReadableLookupToAReadableObject()
+	{
+		String phonePath = LOOKUP_RELATIONSHIP_NAME + UTIL_String.DOT + SEL_Foobar.FIELD_PHONE;
+		String pathWithoutNamespace = LOOKUP_RELATIONSHIP_NAME.removeStart(UTIL_System.getManagedPackageNamespacePrefix()) + UTIL_String.DOT + SEL_Foobar.FIELD_PHONE;
+		Boolean isPathReadable;
+		Boolean isLowerCasePathReadable;
+		Boolean isPathWithoutNamespaceReadable;
+
+		System.runAs(insertFoobarUserWhoCannotRead(Foobar__c.Email__c))
+		{
+			Test.startTest();
+			isPathReadable = UTIL_SObjectDescribe.isFieldPathReadable(Foobar__c.SObjectType, phonePath);
+			isLowerCasePathReadable = UTIL_SObjectDescribe.isFieldPathReadable(Foobar__c.SObjectType, phonePath.toLowerCase());
+			isPathWithoutNamespaceReadable = UTIL_SObjectDescribe.isFieldPathReadable(Foobar__c.SObjectType, pathWithoutNamespace);
+			Test.stopTest();
+		}
+
+		Assert.isTrue(isPathReadable, 'Expected true for a path through a readable lookup to a readable object and field');
+		Assert.isTrue(isLowerCasePathReadable, 'Expected true for the same path written in lower case');
+		Assert.isTrue(isPathWithoutNamespaceReadable, 'Expected true for the same path written without the package namespace');
+	}
+
+	/**
+	 * @description This is the test of the parent-object check. A user who can read the ApiIssue__c object, but not the
+	 * ApiCall__c object, asks about the name of the ApiCall__c record that an ApiIssue__c record points to. The answer
+	 * is false, because the object the lookup points to is checked first, and the user cannot read it.
+	 *
+	 * The platform also reports the lookup from ApiIssue__c to ApiCall__c as not readable when the user cannot read
+	 * ApiCall__c, so the lookup check after it would give false as well.
+	 *
+	 * @see UTIL_SObjectDescribe.isFieldPathReadable
+	 */
+	@IsTest
+	private static void shouldRefuseAPathToAnObjectTheUserCannotRead()
+	{
+		User userWhoCannotReadCalls = TST_Factory.insertUserWithOneHiddenField
+				(
+						SEL_Profile.PROFILE_MINIMUM_ACCESS,
+						new List<SObjectType> {ApiIssue__c.SObjectType},
+						READ_ONLY_PERMISSIONS,
+						ApiIssue__c.ErrorMessages__c
+				);
+		UTIL_SObjectDescribe.flushCache();
+		Boolean isLookupReadable;
+		Boolean isCallObjectReadable;
+		Boolean isPathReadable;
+
+		System.runAs(userWhoCannotReadCalls)
+		{
+			Test.startTest();
+			isLookupReadable = UTIL_SObjectDescribe.isFieldAccessible(ApiIssue__c.ApiCall__c);
+			isCallObjectReadable = UTIL_SObjectDescribe.isObjectAccessible(ApiCall__c.SObjectType);
+			isPathReadable = UTIL_SObjectDescribe.isFieldPathReadable
+					(
+							ApiIssue__c.SObjectType,
+							ApiIssue__c.ApiCall__c.getDescribe().getRelationshipName() + UTIL_String.DOT + ApiCall__c.Name.getDescribe().getName()
+					);
+			Test.stopTest();
+		}
+
+		Assert.isFalse(isCallObjectReadable, 'Expected the user not to read the call object');
+		Assert.isFalse(isLookupReadable, 'Expected the platform to report the lookup to an object the user cannot read as not readable');
+		Assert.isFalse(isPathReadable, 'Expected false for a path to an object the user cannot read');
+	}
+
+	/**
+	 * @description The owner of a Foobar__c record can be a user or a queue (a Group), so SOQL reads the owner through
+	 * the shared Name record. A user who can read the owner field asks about the owner's Alias. The answer is true: the
+	 * path goes on through the Name record only, which is not checked as an object.
+	 *
+	 * Alias is chosen because only the walk through the Name record can give true: the Name record and User have an
+	 * Alias field, and Group has none. A walk through User and Group would give false. The test first checks these
+	 * facts by describe.
+	 *
+	 * @see UTIL_SObjectDescribe.isFieldPathReadable
+	 */
+	@IsTest
+	private static void shouldAllowANamePathThroughALookupToSeveralObjects()
+	{
+		Boolean isPathReadable;
+		DescribeFieldResult ownerDescribe = Foobar__c.OwnerId.getDescribe();
+
+		Assert.isTrue(ownerDescribe.isNamePointing(), 'Expected the owner of a Foobar__c record to be read through the Name record');
+		Assert.isTrue(ownerDescribe.getReferenceTo().contains(User.SObjectType), 'Expected the owner of a Foobar__c record to point to User');
+		Assert.isTrue(ownerDescribe.getReferenceTo().contains(Group.SObjectType), 'Expected the owner of a Foobar__c record to point to Group');
+		Assert.isNotNull(UTIL_SObjectDescribe.getDescribe(Schema.Name.SObjectType).getField(ALIAS_FIELD_NAME), 'Expected the Name record to have an Alias field');
+		Assert.isNull(UTIL_SObjectDescribe.getDescribe(Group.SObjectType).getField(ALIAS_FIELD_NAME), 'Expected Group to have no Alias field');
+
+		System.runAs(insertFoobarUserWhoCannotRead(Foobar__c.Email__c))
+		{
+			Test.startTest();
+			isPathReadable = UTIL_SObjectDescribe.isFieldPathReadable(Foobar__c.SObjectType, OWNER_RELATIONSHIP_NAME + UTIL_String.DOT + ALIAS_FIELD_NAME);
+			Test.stopTest();
+		}
+
+		Assert.isTrue(isPathReadable, 'Expected true for the Alias of the owner, read through the Name record');
+	}
+
+	/**
+	 * @description A path through a relationship Foobar__c does not have, or a field it does not have, gives false and
+	 * no error. A null object or a blank path gives false too.
+	 *
+	 * @see UTIL_SObjectDescribe.isFieldPathReadable
+	 */
+	@IsTest
+	private static void shouldRefuseAnUnknownRelationship()
+	{
+		Boolean isUnknownRelationshipReadable;
+		Boolean isUnknownFieldReadable;
+		Boolean isNullObjectReadable;
+		Boolean isBlankPathReadable;
+
+		System.runAs(insertFoobarUserWhoCannotRead(Foobar__c.Email__c))
+		{
+			Test.startTest();
+			isUnknownRelationshipReadable = UTIL_SObjectDescribe.isFieldPathReadable
+					(
+							Foobar__c.SObjectType,
+							UNKNOWN_RELATIONSHIP_NAME + UTIL_String.DOT + SEL_Foobar.FIELD_NAME
+					);
+			isUnknownFieldReadable = UTIL_SObjectDescribe.isFieldPathReadable(Foobar__c.SObjectType, UNKNOWN_FIELD_NAME);
+			isNullObjectReadable = UTIL_SObjectDescribe.isFieldPathReadable(null, SEL_Foobar.FIELD_NAME);
+			isBlankPathReadable = UTIL_SObjectDescribe.isFieldPathReadable(Foobar__c.SObjectType, UTIL_String.EMPTY);
+			Test.stopTest();
+		}
+
+		Assert.isFalse(isUnknownRelationshipReadable, 'Expected false for a relationship the object does not have');
+		Assert.isFalse(isUnknownFieldReadable, 'Expected false for a field the object does not have');
+		Assert.isFalse(isNullObjectReadable, 'Expected false for a null object');
+		Assert.isFalse(isBlankPathReadable, 'Expected false for a blank path');
+	}
+
+	/**
+	 * @description Saves a Standard User who can read Foobar__c records and every field of it except one. It then
+	 * clears the stored describes, so that no describe made as the administrator is still in memory when the test
+	 * switches to the new user.
+	 *
+	 * @param hiddenField The one Foobar__c field the user cannot read.
+	 *
+	 * @return The saved user.
+	 */
+	private static User insertFoobarUserWhoCannotRead(SObjectField hiddenField)
+	{
+		User user = TST_Factory.insertUserWithOneHiddenField
+				(
+						SEL_Profile.PROFILE_STANDARD_USER,
+						new List<SObjectType> {Foobar__c.SObjectType},
+						READ_ONLY_PERMISSIONS,
+						hiddenField
+				);
+		UTIL_SObjectDescribe.flushCache();
+		return user;
 	}
 
 	/**

@@ -31,6 +31,7 @@ import EXECUTION_MODE_JOB_RUNNER from '@salesforce/label/c.ScheduledJob_Executio
 import JOB_RUNNER_INACTIVE_NOTE from '@salesforce/label/c.ScheduledJob_JobRunnerInactiveNote';
 import JOB_RUNNER_ACTIVE_NOTE from '@salesforce/label/c.ScheduledJob_JobRunnerActiveNote';
 import JOB_RUNNER_PERMISSION_NOTE from '@salesforce/label/c.ScheduledJob_JobRunnerPermissionNote';
+import JOB_RUNNER_CHECK_FAILED_NOTE from '@salesforce/label/c.ScheduledJob_JobRunnerCheckFailedNote';
 import RUN_PRIORITY_LABEL from '@salesforce/label/c.ScheduledJob_RunPriority';
 import RUN_PRIORITY_HELP from '@salesforce/label/c.ScheduledJob_RunPriorityHelp';
 import OVERLAP_POLICY_LABEL from '@salesforce/label/c.ScheduledJob_OverlapPolicy';
@@ -61,6 +62,14 @@ const OVERLAP_POLICY_SKIP_VALUE = 'Skip';
  */
 const OVERLAP_POLICY_ALLOW_VALUE = 'Allow';
 
+/**
+ * @description Where the read of the job runner state stands: the editor is still waiting for the server, the server
+ *              answered, or the read failed. An empty answer counts as a failed read.
+ */
+const JOB_RUNNER_READ_STATUS = Object.freeze({
+	WAITING: 'Waiting', ANSWERED: 'Answered', FAILED: 'Failed'
+});
+
 export default class ScheduledJobEditor extends ScheduledJobEditorForm(ComponentBuilder('notification', 'navigation'))
 {
 	/**
@@ -86,7 +95,8 @@ export default class ScheduledJobEditor extends ScheduledJobEditorForm(Component
 		runPriority: RUN_PRIORITY_LABEL,
 		runPriorityHelp: RUN_PRIORITY_HELP,
 		overlapPolicy: OVERLAP_POLICY_LABEL,
-		jobRunnerPermissionNote: JOB_RUNNER_PERMISSION_NOTE
+		jobRunnerPermissionNote: JOB_RUNNER_PERMISSION_NOTE,
+		jobRunnerCheckFailedNote: JOB_RUNNER_CHECK_FAILED_NOTE
 	};
 
 	/**
@@ -113,11 +123,20 @@ export default class ScheduledJobEditor extends ScheduledJobEditorForm(Component
 
 	/**
 	 * @description Whether a job runner is active, how often it checks for due jobs, and whether the
-	 *              running user may put a job on it.
+	 *              running user may put a job on it, as the server answered. The starting values say that no runner
+	 *              is active and that the user may not manage it; no note is built from them before the answer.
 	 *
 	 * @type {{isActive: boolean, checkIntervalMinutes: (number|null), canManage: boolean}}
 	 */
 	jobRunnerState = {isActive: false, checkIntervalMinutes: null, canManage: false};
+
+	/**
+	 * @description Where the read of the job runner state stands: waiting, answered or failed. Until the server
+	 *              answers, the editor says nothing about the job runner.
+	 *
+	 * @type {string}
+	 */
+	jobRunnerReadStatus = JOB_RUNNER_READ_STATUS.WAITING;
 
 	/**
 	 * @description The instant the current expression next fires, as the controller reported it.
@@ -133,6 +152,14 @@ export default class ScheduledJobEditor extends ScheduledJobEditorForm(Component
 	 * @type {number}
 	 */
 	nextRunPreviewRequest = 0;
+
+	/**
+	 * @description The id of the timer that starts the job runner read in a later browser task, so the read can be
+	 *              stopped when the editor closes before it starts.
+	 *
+	 * @type {number}
+	 */
+	jobRunnerStateTimer;
 
 	/**
 	 * @description Whether the job being edited is set to run on the job runner.
@@ -158,25 +185,46 @@ export default class ScheduledJobEditor extends ScheduledJobEditorForm(Component
 	}
 
 	/**
-	 * @description Whether the choice of where the job runs is closed to this user. It is closed only when the
-	 *              user may not manage the runner and the job is not already on it, so a job already on the
-	 *              runner stays editable.
+	 * @description Whether the server has answered the read of the job runner state.
+	 *
+	 * @return {boolean} True once the server has sent the state.
+	 */
+	get hasJobRunnerAnswer()
+	{
+		return this.jobRunnerReadStatus === JOB_RUNNER_READ_STATUS.ANSWERED;
+	}
+
+	/**
+	 * @description Whether the choice of where the job runs is closed to this user. A job already on the runner
+	 *              always stays editable. Any other job can be put on the runner only once the server has said
+	 *              that this user may manage the runner.
 	 *
 	 * @return {boolean} True when the radio is disabled.
 	 */
 	get isExecutionModeDisabled()
 	{
-		return !this.jobRunnerState.canManage && !this.isJobRunnerMode;
+		return !this.isJobRunnerMode && !(this.hasJobRunnerAnswer && this.jobRunnerState.canManage);
 	}
 
 	/**
-	 * @description Whether to say which permission puts a job on the runner.
+	 * @description Whether to say which permission puts a job on the runner. The note shows only once the server
+	 *              has said that this user may not manage the runner.
 	 *
-	 * @return {boolean} True when the running user may not manage the runner.
+	 * @return {boolean} True when the server answered and the running user may not manage the runner.
 	 */
 	get showPermissionNote()
 	{
-		return !this.jobRunnerState.canManage;
+		return this.hasJobRunnerAnswer && !this.jobRunnerState.canManage;
+	}
+
+	/**
+	 * @description Whether to say that the job runner state could not be read.
+	 *
+	 * @return {boolean} True when the read failed or the server answered with nothing.
+	 */
+	get showJobRunnerCheckFailedNote()
+	{
+		return this.jobRunnerReadStatus === JOB_RUNNER_READ_STATUS.FAILED;
 	}
 
 	/**
@@ -226,29 +274,57 @@ export default class ScheduledJobEditor extends ScheduledJobEditorForm(Component
 	}
 
 	/**
-	 * @description Reads what the shared form reads, and the job runner's state.
+	 * @description Reads what the shared form reads, and the job runner's state. The job runner state is asked for
+	 *              in a later browser task, so it travels to the server in a request of its own.
 	 */
 	connectedCallback()
 	{
 		super.connectedCallback();
-		this.loadJobRunnerState();
+
+		// Lightning sends the server calls made in the same browser task together, in one request, and gives back
+		// no answer before the slowest call is done. Asked for in a later task, the job runner state travels alone,
+		// so a slow class list does not keep the choice of where the job runs closed.
+		// eslint-disable-next-line @lwc/lwc/no-async-operation -- a later task keeps the job runner read out of the class list's request
+		this.jobRunnerStateTimer = setTimeout(() => this.loadJobRunnerState(), 0);
+	}
+
+	/**
+	 * @description Stops the job runner read that is still waiting for its later browser task, so an editor closed at
+	 *              once sends no server call.
+	 */
+	disconnectedCallback()
+	{
+		clearTimeout(this.jobRunnerStateTimer);
 	}
 
 	/**
 	 * @description Reads whether a runner is active, how often it checks and whether this user may manage it.
-	 *              A failure leaves the editor offering the own-scheduled-job mode only.
+	 *              A failed read, or an empty answer, marks the read as failed: the editor then says so and offers
+	 *              the own-scheduled-job mode only, unless the job is already on the runner.
 	 *
 	 * @return {Promise<void>} Resolves once the state has been read.
 	 */
 	async loadJobRunnerState()
 	{
+		let state;
+
 		try
 		{
-			this.jobRunnerState = await getJobRunnerState({}) || this.jobRunnerState;
+			state = await getJobRunnerState({});
 		}
 		catch
 		{
-			this.jobRunnerState = {isActive: false, checkIntervalMinutes: null, canManage: false};
+			state = null;
+		}
+
+		if(state)
+		{
+			this.jobRunnerState = state;
+			this.jobRunnerReadStatus = JOB_RUNNER_READ_STATUS.ANSWERED;
+		}
+		else
+		{
+			this.jobRunnerReadStatus = JOB_RUNNER_READ_STATUS.FAILED;
 		}
 	}
 
@@ -265,21 +341,18 @@ export default class ScheduledJobEditor extends ScheduledJobEditorForm(Component
 		const request = this.nextRunPreviewRequest + 1;
 		this.nextRunPreviewRequest = request;
 
-		if(!this.isJobRunnerMode || !this.cronIsValid || !this.cronExpression)
-		{
-			this.nextRunPreview = '';
-			return;
-		}
+		let nextRun = '';
 
-		let nextRun;
-
-		try
+		if(this.isJobRunnerMode && this.cronIsValid && this.cronExpression)
 		{
-			nextRun = await previewNextRun({cronExpression: this.cronExpression, timezone: this.scheduleTimezone}) || '';
-		}
-		catch
-		{
-			nextRun = '';
+			try
+			{
+				nextRun = await previewNextRun({cronExpression: this.cronExpression, timezone: this.scheduleTimezone}) || '';
+			}
+			catch
+			{
+				nextRun = '';
+			}
 		}
 
 		if(request === this.nextRunPreviewRequest)
@@ -311,6 +384,7 @@ export default class ScheduledJobEditor extends ScheduledJobEditorForm(Component
 			this.executionMode = getFieldValue(data, EXECUTION_MODE_FIELD) || EXECUTION_MODE_OWN_VALUE;
 			this.runPriority = getFieldValue(data, RUN_PRIORITY_FIELD) ?? '';
 			this.overlapPolicy = getFieldValue(data, OVERLAP_POLICY_FIELD) || OVERLAP_POLICY_SKIP_VALUE;
+			// noinspection JSIgnoredPromiseFromCall - the preview sets its own line when it answers and never rejects; the wire does not wait for it
 			this.refreshNextRunPreview();
 		}
 

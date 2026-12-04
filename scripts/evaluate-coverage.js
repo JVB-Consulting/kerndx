@@ -71,7 +71,9 @@ const COMPANION_TEST_SUITES = {
 	UTIL_ScheduledJobRunner: ['CTRL_HealthCheck_TEST'],
 	UTIL_String: ['UTIL_FrameworkMasker_TEST'],
 	QRY_Builder: ['QRY_BuilderBypassSharing_TEST'],
-	CTRL_RetryApiIssue: ['CTRL_RetryApiIssueBulkRetry_TEST']
+	QRY_Engine: ['QRY_Builder_TEST', 'TST_Mock_TEST'],
+	CTRL_RetryApiIssue: ['CTRL_RetryApiIssueBulkRetry_TEST'],
+	FLOW_SendEmailInternal: ['FLOW_SendEmailSender_TEST']
 };
 
 /**

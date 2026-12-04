@@ -10,7 +10,7 @@
  *
  * @group Utilities
  *
- * @date February 2026, October 2026
+ * @date February 2026, November 2026
  *
  * @since 1.0
  *
@@ -469,12 +469,19 @@ global inherited sharing class UTIL_System
 	}
 
 	/**
-	 * @description Resolves a class name to a Type via the UTIL_TypeResolver chain without throwing
-	 * an exception. Returns null when the class cannot be found or has compilation errors.
+	 * @description Finds the Type of a class from its name. The search goes through the package's type resolver and then
+	 * through any custom type resolver your org has set up (see UTIL_TypeResolver). Returns null when no class of that
+	 * name is found.
+	 *
+	 * A class that is found but does not compile is not answered with null: Salesforce throws a System.TypeException
+	 * when the class is loaded, and this method passes that error on to you.
 	 *
 	 * @param className The class name to resolve.
 	 *
-	 * @return The resolved Type, or null if not found.
+	 * @return The resolved Type, or null when no class of that name is found.
+	 *
+	 * @throws System.TypeException When a class of that name is found but does not compile. An error thrown by a custom
+	 * type resolver that your org has set up also reaches the caller.
 	 *
 	 * @since 1.0
 	 *
@@ -490,14 +497,23 @@ global inherited sharing class UTIL_System
 	}
 
 	/**
-	 * @description Resolves a class name to a Type via the UTIL_TypeResolver chain and verifies it
-	 * is assignable to the expected type. Returns null when the class cannot be found or does not
-	 * implement the expected type.
+	 * @description Finds the Type of a class from its name, and checks that the class is of the expected type: it extends
+	 * that class or implements that interface. Returns null when no class of that name is found, or when the class found
+	 * is not of the expected type.
+	 *
+	 * The search goes through the package's type resolver and then through any custom type resolver your org has set up
+	 * (see UTIL_TypeResolver).
+	 *
+	 * A class that is found but does not compile is not answered with null: Salesforce throws a System.TypeException
+	 * when the class is loaded, and this method passes that error on to you.
 	 *
 	 * @param className The class name to resolve.
-	 * @param expectedType The type the resolved class must be assignable to.
+	 * @param expectedType The type the class must extend or implement.
 	 *
-	 * @return The resolved Type, or null if not found or not assignable.
+	 * @return The resolved Type, or null when no class of that name is found or it is not of the expected type.
+	 *
+	 * @throws System.TypeException When a class of that name is found but does not compile. An error thrown by a custom
+	 * type resolver that your org has set up also reaches the caller.
 	 *
 	 * @since 1.0
 	 *

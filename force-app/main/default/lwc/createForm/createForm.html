@@ -9,6 +9,7 @@
 	<template if:false={isFieldsLoading}>
 		<div class='slds-box slds-color__background_gray-1'>
 			<h1 class='slds-text-heading_medium' if:true={formHeading}>{formHeading}</h1>
+			<p class='slds-text-body_regular slds-p-around_small no-fields-message' if:true={isNoFieldShown}>{labels.noFieldsToShow}</p>
 			<lightning-layout multiple-rows="true">
 				<template for:each={displayFieldList} for:item='field'>
 					<lightning-layout-item key={field.fieldName} padding="around-small" size='6'>

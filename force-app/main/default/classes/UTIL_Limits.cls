@@ -20,7 +20,7 @@
  * UTIL_Limits.cpuTime().remaining();
  * ```
  */
-@SuppressWarnings('PMD.AvoidGlobalModifier')
+@SuppressWarnings('PMD.AvoidGlobalModifier,PMD.CyclomaticComplexity')
 global inherited sharing class UTIL_Limits
 {
 	/**

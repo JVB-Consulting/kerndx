@@ -8,7 +8,7 @@
  *
  * @group Utilities
  *
- * @date March 2025, October 2026
+ * @date March 2025, November 2026
  *
  * @since 1.0
  *
@@ -198,6 +198,29 @@ global inherited sharing class UTIL_TypeResolver
 		INT_ClassTypeResolver packageResolver = new PackageClassResolver();
 		packageResolver.setNext(customResolver);
 		return packageResolver;
+	}
+
+	/**
+	 * @description Says whether a custom type resolver is set up in this org. A custom type resolver is a class, named in
+	 * a ClassTypeResolver__mdt record, that tells the package how to find your own Apex classes.
+	 *
+	 * The answer is true when at least one such record names a class that exists and implements INT_ClassTypeResolver.
+	 * The package's own resolver is always there and does not count.
+	 *
+	 * The chain of custom resolvers is built by the first read of it in a transaction. That read may be an earlier class
+	 * lookup. The build reads the records, then loads and creates each resolver class.
+	 *
+	 * Creating a resolver class can throw, for example when the class does not compile or its constructor fails. This
+	 * method does not catch that error: the caller decides what it means. After a build that throws, each later call
+	 * builds the chain again.
+	 *
+	 * @return True when the chain of custom resolvers holds at least one resolver.
+	 *
+	 * @since 1.13
+	 */
+	public static Boolean hasCustomResolver()
+	{
+		return customResolver != null;
 	}
 
 	/**

@@ -23,8 +23,11 @@
 						<lightning-input data-testid="class-name" label={labels.className} read-only required value={className}></lightning-input>
 					</template>
 					<template lwc:else>
-						<c-scheduled-job-class-picker data-testid="class-name" error-message={classNameError} label={labels.className} onclasschange={handleClassNameChange}
-													  options={classOptions} placeholder={labels.classPlaceholder} required value={className}></c-scheduled-job-class-picker>
+						<c-scheduled-job-class-picker checking-message={classCheckingMessage} data-testid="class-name" error-message={classNameError}
+													  is-loading={isClassFieldLoading} is-search-available={isClassSearchAvailable} label={labels.className}
+													  onclasschange={handleClassNameChange} onclasssearch={handleClassSearch} options={classOptions}
+													  placeholder={labels.classPlaceholder} required search-notes={classSearchNotes}
+													  value={className}></c-scheduled-job-class-picker>
 					</template>
 				</div>
 				<div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-var-p-horizontal_x-small">

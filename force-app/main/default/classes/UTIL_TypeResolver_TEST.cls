@@ -8,7 +8,7 @@
  *
  * @group Utilities
  *
- * @date March 2025, October 2026
+ * @date March 2025, November 2026
  */
 @SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs')
 @IsTest(seeAllData=false isParallel=true)
@@ -35,6 +35,10 @@ private class UTIL_TypeResolver_TEST
 	 * static fields on inner classes.
 	 */
 	private static final String THROWING_RESOLVER_ERROR = 'Custom resolver does not implement exception-safety';
+	/**
+	 * @description A class name that no class in any org has, used in a mocked resolver record.
+	 */
+	private static final String MISSING_RESOLVER_CLASS_NAME = 'ZzNoSuchTypeResolverClass';
 
 	/**
 	 * @description Tests type resolution using a custom resolver for a private class.
@@ -170,6 +174,88 @@ private class UTIL_TypeResolver_TEST
 		Test.stopTest();
 
 		Assert.isNull(chain, 'Empty resolver list should return null');
+	}
+
+	/**
+	 * @description When a custom resolver is set up, hasCustomResolver answers true.
+	 *
+	 * @see UTIL_TypeResolver.hasCustomResolver
+	 */
+	@IsTest
+	private static void shouldAnswerThatACustomResolverIsRegistered()
+	{
+		UTIL_TypeResolver.customResolver = (UTIL_TypeResolver.INT_ClassTypeResolver)new CustomResolver();
+
+		Test.startTest();
+
+		Boolean hasCustomResolver = UTIL_TypeResolver.hasCustomResolver();
+
+		Test.stopTest();
+
+		Assert.isTrue(hasCustomResolver, 'Expected true when a custom resolver is set up');
+	}
+
+	/**
+	 * @description When no ClassTypeResolver__mdt record exists, hasCustomResolver answers false. The package's own
+	 * resolver, which is always there, does not count.
+	 *
+	 * @see UTIL_TypeResolver.hasCustomResolver
+	 */
+	@IsTest
+	private static void shouldAnswerThatNoCustomResolverIsRegisteredWithNoResolverRows()
+	{
+		TST_Mock.register(ClassTypeResolver__mdt.SObjectType, new List<SObject>());
+
+		Test.startTest();
+
+		Boolean hasCustomResolver = UTIL_TypeResolver.hasCustomResolver();
+
+		Test.stopTest();
+
+		Assert.isFalse(hasCustomResolver, 'Expected false when no resolver record exists');
+	}
+
+	/**
+	 * @description A ClassTypeResolver__mdt record that names a class which does not exist adds no resolver, so
+	 * hasCustomResolver answers false.
+	 *
+	 * @see UTIL_TypeResolver.hasCustomResolver
+	 */
+	@IsTest
+	private static void shouldNotCountAResolverRowWhoseClassDoesNotResolve()
+	{
+		TST_Mock.of(ClassTypeResolver__mdt.SObjectType).withOverride(ClassTypeResolver__mdt.ClassName__c, MISSING_RESOLVER_CLASS_NAME).build();
+
+		Test.startTest();
+
+		Boolean hasCustomResolver = UTIL_TypeResolver.hasCustomResolver();
+
+		Test.stopTest();
+
+		Assert.isFalse(hasCustomResolver, 'Expected false when the only resolver record names a class that does not exist');
+	}
+
+	/**
+	 * @description A ClassTypeResolver__mdt record that names a real resolver class adds that resolver to the chain, so
+	 * hasCustomResolver answers true. This is the path an org takes when it sets up its resolver with a record. The record
+	 * names the package's own resolver class, because the resolver code cannot see a private class of this test.
+	 *
+	 * @see UTIL_TypeResolver.hasCustomResolver
+	 */
+	@IsTest
+	private static void shouldAnswerThatACustomResolverIsRegisteredByARecord()
+	{
+		TST_Mock.of(ClassTypeResolver__mdt.SObjectType)
+				.withOverride(ClassTypeResolver__mdt.ClassName__c, UTIL_TypeResolver.PackageClassResolver.class.getName())
+				.build();
+
+		Test.startTest();
+
+		Boolean hasCustomResolver = UTIL_TypeResolver.hasCustomResolver();
+
+		Test.stopTest();
+
+		Assert.isTrue(hasCustomResolver, 'Expected true when a resolver record names a class that implements the resolver interface');
 	}
 
 	/**

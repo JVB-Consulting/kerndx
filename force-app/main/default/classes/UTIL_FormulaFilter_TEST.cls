@@ -8,7 +8,7 @@
  *
  * @group Utilities
  *
- * @date April 2025, November 2026
+ * @date April 2025, December 2026
  */
 @IsTest(seeAllData=false isParallel=true)
 @SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs,PMD.CyclomaticComplexity')
@@ -110,6 +110,17 @@ private class UTIL_FormulaFilter_TEST
 	 * the test factory makes, but not all of them.
 	 */
 	private static final String VALID_FORMULA_SOME = 'newRecord.' + SEL_Foobar.FIELD_CHECK_BOX + ' = TRUE && oldRecord.' + SEL_Foobar.FIELD_INTEGER + ' > 0';
+
+	/**
+	 * @description The text the formula FORMULA_CONTAINS_TEXT looks for in the text field.
+	 */
+	private static final String SEARCHED_TEXT = 'x';
+
+	/**
+	 * @description A formula that is true when the text field of the new record holds SEARCHED_TEXT. When the text field
+	 * is blank, CONTAINS gives no answer at all: the formula answers null, not true or false.
+	 */
+	private static final String FORMULA_CONTAINS_TEXT = 'CONTAINS(newRecord.' + SEL_Foobar.FIELD_TEXT + ', \'' + SEARCHED_TEXT + '\')';
 
 	/**
 	 * @description Name of the test context class that also loads data for the whole batch in its preLoad method. Only
@@ -320,6 +331,32 @@ private class UTIL_FormulaFilter_TEST
 				'Expected exactly the records with the checkbox ticked to match'
 		);
 		Assert.areEqual(results.oldRecords.size(), results.newRecords.size(), ERROR_RECORD_COUNT_MISMATCH);
+	}
+
+	/**
+	 * @description Tests that the filter leaves out a record for which the formula answers null, and throws nothing. The
+	 * formula looks for a text in a field. It answers null for the record whose field is blank, and true for the record
+	 * whose field holds the text. A null answer counts as not true, so only the second record comes back.
+	 *
+	 * @see UTIL_FormulaFilter.filter
+	 */
+	@IsTest
+	private static void shouldLeaveOutARecordWhoseFormulaAnswersNull()
+	{
+		Foobar__c blankRecord = (Foobar__c)TST_Builder.of(Foobar__c.SObjectType).withoutInsertion().build();
+		blankRecord.Text__c = null;
+		Foobar__c matchingRecord = (Foobar__c)TST_Builder.of(Foobar__c.SObjectType).withoutInsertion().build();
+		matchingRecord.Text__c = SEARCHED_TEXT + UTIL_Random.randomUUID();
+		UTIL_FormulaFilter filter = new UTIL_FormulaFilter(null, CONTEXT_CLASS_NAME, FORMULA_CONTAINS_TEXT);
+
+		Test.startTest();
+
+		UTIL_FormulaFilter.DTO_FilterResults results = filter.filter(null, new List<Foobar__c> {blankRecord, matchingRecord});
+
+		Test.stopTest();
+
+		Assert.areEqual(new List<SObject> {matchingRecord}, results.newRecords, 'Expected only the record whose text field holds the searched text');
+		Assert.isTrue(results.oldRecords.isEmpty(), ERROR_WRONG_OLD_RECORDS);
 	}
 
 	/**

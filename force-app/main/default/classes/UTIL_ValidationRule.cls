@@ -54,7 +54,7 @@
  *
  * @group Validation
  *
- * @date January 2026, November 2026
+ * @date January 2026, December 2026
  *
  * @since 1.0
  *
@@ -1099,7 +1099,9 @@ global inherited sharing class UTIL_ValidationRule
 	}
 
 	/**
-	 * @description Evaluates a single validation rule formula against a record.
+	 * @description Evaluates a single validation rule formula against a record. The rule fires only when the formula
+	 * answers true. A formula that gives no answer (null), for example `CONTAINS` on a blank field, counts as not true:
+	 * the rule does not fire, and nothing is logged.
 	 *
 	 * @param ruleWrapper The rule wrapper
 	 * @param context The populated context instance
@@ -1124,8 +1126,8 @@ global inherited sharing class UTIL_ValidationRule
 			FormulaEval.FormulaInstance formulaInstance = getOrCreateFormula(rule, context);
 			Boolean formulaResult = (Boolean)formulaInstance.evaluate(context);
 
-			// Formula returning TRUE means validation FAILED
-			if(formulaResult)
+			// Formula returning TRUE means validation FAILED; FALSE or no answer (null) means the record passes
+			if(formulaResult == true)
 			{
 				// Process error message with merge fields
 				String errorMessage = processMergeFields(rule.ErrorMessage__c, context);

@@ -93,7 +93,7 @@ credit, not because their licensing diverges from the framework default.
 
 ### apex-trigger-actions-framework
 
-- **Upstream URL:** [github.com/mitchspano/apex-trigger-actions-framework](https://github.com/mitchspano/apex-trigger-actions-framework)
+- **Upstream URL:** [github.com/mitchspano/trigger-actions-framework](https://github.com/mitchspano/trigger-actions-framework)
 - **License:** Apache License, Version 2.0 — full text at
   `LICENSES/Apache-2.0.txt` (also available at
   [apache.org/licenses/LICENSE-2.0](https://www.apache.org/licenses/LICENSE-2.0)).
@@ -102,7 +102,7 @@ credit, not because their licensing diverges from the framework default.
   header per Apache 2.0 §4(b).
 - **Upstream NOTICE file:** None — verified 2026-05-21 that the upstream repo
   does not ship a `NOTICE` file at either `master` or `main` branch (HTTP
-  404 on both `https://raw.githubusercontent.com/mitchspano/apex-trigger-actions-framework/master/NOTICE`
+  404 on both `https://raw.githubusercontent.com/mitchspano/trigger-actions-framework/master/NOTICE`
   and `.../main/NOTICE`). Per Apache 2.0 §4(d), if upstream ships no NOTICE,
   no NOTICE preservation is required of derivative works.
 - **Derived KernDX files (8, all under `force-app/main/default/classes/`):**

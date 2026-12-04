@@ -21,7 +21,7 @@
  * handler classes must implement. Handlers extend TRG_Base and declare the interfaces
  * matching the events they handle; the TRG_Dispatcher invokes the correct callback
  * at runtime based on TriggerAction__mdt configuration.
- * Adapted from: [apex-trigger-actions-framework](https://github.com/mitchspano/apex-trigger-actions-framework/blob/master/README.md#metadata-driven-trigger-actions)
+ * Adapted from: [apex-trigger-actions-framework](https://github.com/mitchspano/trigger-actions-framework/blob/main/README.md#metadata-driven-trigger-actions)
  *
  * @see TRG_Base
  *
@@ -29,7 +29,7 @@
  *
  * @group Triggers
  *
- * @date February 2026, October 2026
+ * @date February 2026, November 2026
  *
  * @since 1.0
  *

@@ -10,31 +10,52 @@
 		<div class="slds-form-element__control">
 			<div class="slds-combobox_container">
 				<div class={comboboxClass}>
-					<div class="slds-combobox__form-element slds-input-has-icon slds-input-has-icon_right" role="none">
+					<div class={inputBoxClass} role="none">
 						<!--suppress HtmlWrongAttributeValue -->
 						<input aria-activedescendant={activeDescendantId} aria-autocomplete="list" aria-controls="class-picker-listbox" aria-describedby="class-picker-error"
 							   aria-expanded={ariaExpanded} aria-haspopup="listbox" aria-invalid={ariaInvalid} aria-required={ariaRequired} autocomplete="off"
 							   class="slds-input slds-combobox__input" data-spec-id="class-field-input" id="class-picker-input" onclick={handleOpen} oninput={handleInput}
 							   onkeydown={handleKeyDown} placeholder={placeholder} role="combobox" type="text" value={typedName}/>
-						<lightning-icon class="slds-input__icon slds-input__icon_right" icon-name="utility:search" size="x-small"></lightning-icon>
+						<template lwc:if={isSpinnerShown}>
+							<div class="slds-input__icon-group slds-input__icon-group_right">
+								<div aria-hidden="true" class="slds-spinner slds-spinner_brand slds-spinner_x-small slds-input__spinner" data-testid="class-field-spinner">
+									<div class="slds-spinner__dot-a"></div>
+									<div class="slds-spinner__dot-b"></div>
+								</div>
+							</div>
+						</template>
+						<template lwc:else>
+							<lightning-icon class="slds-input__icon slds-input__icon_right" icon-name="utility:search" size="x-small"></lightning-icon>
+						</template>
 					</div>
-					<div class="slds-dropdown slds-dropdown_length-7 slds-dropdown_fluid" data-spec-id="class-field-suggestions" id="class-picker-listbox"
-						 onmousedown={handleListMouseDown} role="listbox">
-						<ul class="slds-listbox slds-listbox_vertical" role="presentation">
-							<template for:each={suggestions} for:item="suggestion">
-								<li class="slds-listbox__item" key={suggestion.value} role="presentation">
-									<!--suppress HtmlWrongAttributeValue -->
-									<div aria-selected={suggestion.ariaSelected} class={suggestion.optionClass} data-value={suggestion.value} id={suggestion.id}
-										 onmousedown={handleSuggestionMouseDown} role="option">
-										<span class="slds-media__body"><span class="slds-truncate">{suggestion.value}</span></span>
-									</div>
-								</li>
+					<div class="slds-dropdown slds-dropdown_fluid" data-spec-id="class-field-suggestions" onmousedown={handleListMouseDown}>
+						<div class="slds-dropdown_length-7" id="class-picker-listbox" role="listbox">
+							<ul class="slds-listbox slds-listbox_vertical" role="presentation">
+								<template for:each={suggestions} for:item="suggestion">
+									<li class="slds-listbox__item" key={suggestion.value} role="presentation">
+										<!--suppress HtmlWrongAttributeValue -->
+										<div aria-selected={suggestion.ariaSelected} class={suggestion.optionClass} data-value={suggestion.value} id={suggestion.id}
+											 onmousedown={handleSuggestionMouseDown} role="option">
+											<span class="slds-media__body"><span class="slds-truncate">{suggestion.value}</span></span>
+										</div>
+									</li>
+								</template>
+							</ul>
+						</div>
+						<div aria-live="polite" class={notesClass} data-spec-id="class-field-notes">
+							<template for:each={shownNotes} for:item="note">
+								<p class={noteClass} data-testid="class-search-note" key={note}>{note}</p>
 							</template>
-						</ul>
+							<template lwc:if={isEmptyStateShown}>
+								<p class={noteClass} data-testid="class-search-empty">{nothingToSuggestNote}</p>
+							</template>
+						</div>
 					</div>
 				</div>
 			</div>
 		</div>
-		<div class="slds-form-element__help" data-spec-id="class-field-error" data-testid="class-name-error" id="class-picker-error">{errorMessage}</div>
+		<div aria-live="polite" class={fieldMessageClass} data-spec-id="class-field-error" id="class-picker-error">
+			<span data-testid="class-name-checking">{checkingMessage}</span><span data-testid="class-name-error">{shownErrorMessage}</span>
+		</div>
 	</div>
 </template>

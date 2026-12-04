@@ -134,8 +134,8 @@ function checkSfcaPluginPresent()
 //     Apex AST shifted under the XPath rules. Advisory only — it never blocks.
 
 const PMD_APEX_MODULE_MINIMUM_VERSION = '7.19.0';
-const PMD_APEX_MODULE_VALIDATED_VERSION = '7.27.0';
-const PMD_APEX_MODULE_CEILING_VERSION = '7.28.0';
+const PMD_APEX_MODULE_VALIDATED_VERSION = '7.30.0';
+const PMD_APEX_MODULE_CEILING_VERSION = '7.31.0';
 
 const PMD_APEX_JAR_PATTERN = /^pmd-apex-(\d+(?:\.\d+)*)\.jar$/;
 const PMD_ENGINE_LIB_SEGMENTS = [

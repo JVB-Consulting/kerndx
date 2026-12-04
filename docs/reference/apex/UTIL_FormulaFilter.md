@@ -5,7 +5,7 @@ pageClass: reference
 description: "Class that can filter list of SObject based on Formula Information provided adapted from:apex-trigger-actions-framework"
 author: "Jason Van Beukering"
 group: "Utilities"
-date: "April 2025, November 2026"
+date: "April 2025, December 2026"
 since: "1.0"
 category: apex
 ---
@@ -53,6 +53,10 @@ Filters the given lists of new and old SObjects based on the entry criteria form
 
 This method evaluates the entry criteria formula for each record in the `triggerNew` and `triggerOld`.
 If the formula evaluates to true for a record, it is included in the filtered lists.
+
+A formula can also give no answer (null) instead of true or false. For example, `CONTAINS` on a blank field
+answers null. A comparison of a date field that is blank also answers null. A null answer counts as not true: that
+record is left out, and nothing is thrown or logged.
 
 When the context class also implements UTIL_ValidationRule.INT_BulkValidationContext, its preLoad method runs once per
 call when there is at least one record, before any record is checked; on a delete it gets the deleted records first and null second.
