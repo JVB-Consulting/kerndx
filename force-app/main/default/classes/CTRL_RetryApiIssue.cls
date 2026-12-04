@@ -3,15 +3,27 @@
  * @description Controller Class used by the retry component(s). Supports both outbound
  * retry (re-executes the API call) and inbound replay (runs the request the call kept again), and the dismiss action,
  * which closes an issue without running anything. Before any request is run again, the same checks are made (see
- * RunAgainCheck.findRefusal): Retry Issues is on, the service accepts requests, the call did not fail permanently, and,
- * for an inbound request, the call still holds an exact copy of the request. The bulk retry of issues an operator
- * selects starts at scheduleBulkRetryOfIssues, which the Retry API Issues Flow action (FLOW_RetryApiIssues) calls.
+ * RunAgainCheck.findRefusal):
+ * - Retry Issues is on, and the service accepts requests;
+ * - the call did not fail permanently;
+ * - for an inbound request, the call still holds an exact copy of the request;
+ * - for an outbound request in which a masking rule hid a value, the real value was kept and can still be used.
+ *
+ * The bulk retry of issues an operator selects starts at scheduleBulkRetryOfIssues, which the Retry API Issues Flow
+ * action (FLOW_RetryApiIssues) calls.
+ *
+ * The bulk retry's background job (FailureReplayProcessor) stops before it runs out of DML statements, queries or CPU
+ * time, and hands the issues it did not reach back to the job engine, which runs them in a new job.
+ *
+ * When the jobs are built, every outbound request comes before every inbound one, because a job that sends calls hands
+ * its inbound requests back (see launchFailureReplay).
+ *
  * A resolver sees every issue through the View All Records access of the Kern API Issue Resolver permission set, but
  * holds no edit access to issues. So the one save that marks issues Resolved (markIssuesResolved) ignores record sharing
  * and object access. It runs only after the entry point has checked the Retry API Issue custom permission, and only for
  * issues whose call or replay has just succeeded, or that the user dismissed. A call or replay answered with mock data
  * did not reach the other system or the handler, so it does not count as a success, and its issue stays open.
- * The class length warning is turned off on purpose: every way of running an issue again, and the checks they share,
+ * The class length and size warnings are turned off on purpose: every way of running an issue again, and the checks they share,
  * belong to this controller, so the code stays here instead of moving to a new class.
  *
  * @see CTRL_RetryApiIssueBulkRetry_TEST
@@ -21,9 +33,9 @@
  *
  * @group Controllers
  *
- * @date February 2026, November 2026
+ * @date February 2026, December 2026
  */
-@SuppressWarnings('PMD.CognitiveComplexity, PMD.CyclomaticComplexity, PMD.ExcessiveClassLength')
+@SuppressWarnings('PMD.CognitiveComplexity, PMD.CyclomaticComplexity, PMD.ExcessiveClassLength, PMD.NcssTypeCount')
 public inherited sharing class CTRL_RetryApiIssue
 {
 	/**
@@ -44,6 +56,70 @@ public inherited sharing class CTRL_RetryApiIssue
 	 */
 	private static final String MISSING_PERMISSION_REASON =
 			'the running user does not hold the Retry API Issue custom permission (' + RETRY_API_ISSUE_CUSTOM_PERMISSION_NAME + ')';
+
+	/**
+	 * @description How many DML statements a bulk retry job keeps back for the work it does after its last replay. After
+	 * its replays the job only writes its log entries.
+	 *
+	 * Measured, that work used no DML statement: a log entry is published at once and counts against a limit of its own.
+	 * Twice the measured amount is 0, and the job never keeps back fewer than 10, so it keeps back 10.
+	 */
+	private static final Integer DML_STATEMENT_RESERVE = 10;
+
+	/**
+	 * @description How many queries a bulk retry job keeps back for the work it does after its last replay, which is
+	 * writing its log entries.
+	 *
+	 * Measured, that work used no query; the first log entry of a transaction reads its settings with one query. Twice
+	 * that is 2, and the job never keeps back fewer than 5, so it keeps back 5.
+	 */
+	private static final Integer QUERY_RESERVE = 5;
+
+	/**
+	 * @description How much CPU time, in milliseconds, a bulk retry job keeps back for the work it does after its last
+	 * replay, which is writing its log entries.
+	 *
+	 * Measured, that work used at most 59 ms, and five log entries used at most 117 ms. Twice that is at most 234 ms, and
+	 * the job never keeps back less than 2,000 ms, so it keeps back 2,000 ms.
+	 */
+	private static final Integer CPU_TIME_RESERVE_MILLISECONDS = 2000;
+
+	/**
+	 * @description The words that follow the count of issues a bulk retry job hands back to the job engine, which runs
+	 * them in a new job. The reason follows them.
+	 */
+	private static final String CONTINUE_IN_A_NEW_JOB = ' API issue(s) continue in a new job: ';
+
+	/**
+	 * @description Why a bulk retry job that sent outbound calls hands back its inbound issues. A replay saves data and can
+	 * fail the job, and a failed job would undo the record of a call that already left the org.
+	 */
+	private static final String SENT_CALLS_REASON = 'this job sent outbound calls, and a job that sent calls replays no inbound request';
+
+	/**
+	 * @description Why a bulk retry job stops before a replay when too few DML statements are left.
+	 */
+	private static final String DML_STATEMENTS_REASON = 'too few DML statements are left in this job for another replay';
+
+	/**
+	 * @description Why a bulk retry job stops before a replay when too few queries are left.
+	 */
+	private static final String QUERIES_REASON = 'too few queries are left in this job for another replay';
+
+	/**
+	 * @description Why a bulk retry job stops before a replay when too little CPU time is left.
+	 */
+	private static final String CPU_TIME_REASON = 'too little CPU time is left in this job for another replay';
+
+	/**
+	 * @description Why a bulk retry job stops before a replay when it can make no more callouts.
+	 */
+	private static final String CALLOUTS_REASON = 'this job can make no more callouts';
+
+	/**
+	 * @description The words that follow the count of inbound issues of a failed bulk retry job that run again.
+	 */
+	private static final String RUN_AGAIN_MESSAGE = ' inbound API issue(s) of a failed job run again, each in a new job of its own';
 
 	/**
 	 * @description Checks whether the running user holds the Retry API Issue custom permission, through a permission set or
@@ -131,12 +207,13 @@ public inherited sharing class CTRL_RetryApiIssue
 			return refuseWithoutPermission();
 		}
 
-		ApiIssue__c apiIssue = (ApiIssue__c)new SEL_ApiIssue().findById(issueId);
-		if(apiIssue == null)
+		List<ApiIssue__c> foundIssues = new SEL_ApiIssue().findByIdForRunAgain(new Set<Id> {issueId});
+		if(foundIssues.isEmpty())
 		{
 			return refuseIssueNotVisible();
 		}
 
+		ApiIssue__c apiIssue = foundIssues.get(0);
 		RunAgainCheck check = new RunAgainCheck(new List<ApiIssue__c> {apiIssue});
 		String refusal = check.findRefusal(apiIssue);
 		if(refusal != null)
@@ -236,7 +313,16 @@ public inherited sharing class CTRL_RetryApiIssue
 	 * parameters and idempotency key so the remote system can recognise a repeat. The new call links to the issue's call
 	 * through PreviousAttempt__c, so the calls of one request can be followed from one to the next.
 	 *
-	 * @param apiIssue The outbound issue to send again
+	 * The call gets the issue's three fields as they are, through SVC_EncryptedValue.copyHiddenValueFields: the request
+	 * parameters, the Reusable Data Protection field and the encrypted parameters. Nothing is decrypted here.
+	 *
+	 * When the issue says Encrypted, its parameters are a mask and the real parameters are kept encrypted on it. The new
+	 * call then says Encrypted too, and its handler reads the real parameters when it sends the call. The checks made
+	 * before every run (see RunAgainCheck.findRefusal) have already refused an issue that says Masked, and an Encrypted
+	 * issue whose kept value can no longer be used.
+	 *
+	 * @param apiIssue The outbound issue to send again, read with its Reusable Data Protection field and with its
+	 * encrypted parameters loaded (see RunAgainCheck)
 	 *
 	 * @return The new call record, not yet saved
 	 */
@@ -244,7 +330,7 @@ public inherited sharing class CTRL_RetryApiIssue
 	{
 		ApiCall__c apiCall = TST_Factory.newOutboundApiCall(apiIssue.ServiceName__c);
 		apiCall.TriggeringRecordId__c = apiIssue.TriggeringRecordId__c;
-		apiCall.RequestParameters__c = apiIssue.RequestParameters__c;
+		SVC_EncryptedValue.copyHiddenValueFields(apiIssue, apiCall);
 		apiCall.IdempotencyKey__c = apiIssue.IdempotencyKey__c;
 		apiCall.PreviousAttempt__c = apiIssue.ApiCall__c;
 		return apiCall;
@@ -361,10 +447,10 @@ public inherited sharing class CTRL_RetryApiIssue
 	}
 
 	/**
-	 * @description Schedules one background job that sends again the selected issues it can retry, at once. Of the issues
-	 * the ids name, only those still open count as selected. These are grouped by the request each was logged for. The
-	 * other open issues of the same requests are read too, whoever owns them, even though the operator did not select
-	 * them.
+	 * @description Schedules a background job that sends again the selected issues it can retry, at once. A job that does
+	 * not run all its items passes the rest to a new job. Of the issues the ids name, only those still open count as
+	 * selected. These are grouped by the request each was logged for. The other open issues of the same requests are read
+	 * too, whoever owns them, even though the operator did not select them.
 	 *
 	 * A request is skipped as a whole when the checks made before every run refuse any of its open issues, selected or
 	 * not (see RunAgainCheck.findRefusal: Retry Issues off, the service paused or switched off, the call failed
@@ -385,7 +471,7 @@ public inherited sharing class CTRL_RetryApiIssue
 	 *
 	 * @param issueIds The ids of the selected issues
 	 *
-	 * @return The job id (null when no issue was handed over), how many issues were queued and how many were selected
+	 * @return The id of the first job (null when no issue was handed over), how many issues were queued and how many were selected
 	 */
 	public static DTO_ScheduledBulkRetry scheduleBulkRetryOfIssues(Set<Id> issueIds)
 	{
@@ -400,7 +486,7 @@ public inherited sharing class CTRL_RetryApiIssue
 		}
 
 		List<ApiIssue__c> openIssues = new List<ApiIssue__c>();
-		for(ApiIssue__c issue : (List<ApiIssue__c>)new SEL_ApiIssue().findById(issueIds))
+		for(ApiIssue__c issue : new SEL_ApiIssue().findByIdForRunAgain(issueIds))
 		{
 			if(issue.Status__c == SEL_ApiIssue.STATUS_OPEN)
 			{
@@ -467,6 +553,8 @@ public inherited sharing class CTRL_RetryApiIssue
 	 *
 	 * The open issues of a request that were not selected are checked too, but they are never handed to the job.
 	 *
+	 * Log saving is held while the requests are checked, so the warnings of many refused issues are published together.
+	 *
 	 * @param issues The issues to group: the issues a kept request hands to the job
 	 * @param unselectedIssues Other open issues of the same requests, checked but never handed to the job
 	 * @param check The checks made before every run, built for both lists
@@ -478,18 +566,26 @@ public inherited sharing class CTRL_RetryApiIssue
 		Map<String, List<ApiIssue__c>> issuesByRequestKey = groupByRequestKey(issues);
 		Map<String, List<ApiIssue__c>> unselectedIssuesByRequestKey = groupByRequestKey(unselectedIssues);
 		List<List<ApiIssue__c>> requestGroups = new List<List<ApiIssue__c>>();
-		for(String requestKey : issuesByRequestKey.keySet())
+		LOG_Builder.suspendSaving();
+		try
 		{
-			List<ApiIssue__c> requestIssues = issuesByRequestKey.get(requestKey);
-			List<ApiIssue__c> issuesToCheck = new List<ApiIssue__c>(requestIssues);
-			if(unselectedIssuesByRequestKey.containsKey(requestKey))
+			for(String requestKey : issuesByRequestKey.keySet())
 			{
-				issuesToCheck.addAll(unselectedIssuesByRequestKey.get(requestKey));
+				List<ApiIssue__c> requestIssues = issuesByRequestKey.get(requestKey);
+				List<ApiIssue__c> issuesToCheck = new List<ApiIssue__c>(requestIssues);
+				if(unselectedIssuesByRequestKey.containsKey(requestKey))
+				{
+					issuesToCheck.addAll(unselectedIssuesByRequestKey.get(requestKey));
+				}
+				if(!hasAFlaggedIssue(issuesToCheck) && check.selectAccepted(issuesToCheck).size() == issuesToCheck.size())
+				{
+					requestGroups.add(requestIssues);
+				}
 			}
-			if(!hasAFlaggedIssue(issuesToCheck) && check.selectAccepted(issuesToCheck).size() == issuesToCheck.size())
-			{
-				requestGroups.add(requestIssues);
-			}
+		}
+		finally
+		{
+			LOG_Builder.resumeSaving();
 		}
 		return requestGroups;
 	}
@@ -566,10 +662,12 @@ public inherited sharing class CTRL_RetryApiIssue
 	 * API or every outbound API) is off, the setting is active, its required feature flag is absent or on, and its bypass
 	 * feature flag is absent or off. These mirror API_Base.performValidation, API_Inbound.isDisabled and
 	 * API_Outbound.isDisabled, so a request they would abort is never run only to log a new open issue; a condition added
-	 * there that decides whether a service may be called is added here in the same change. A service class's own
-	 * isDisabled() override and the validation errors it adds are not mirrored: they belong to a handler instance, which
-	 * this check does not build, and the run's own validation still refuses the request. Retry Issues is checked before
-	 * this, by RunAgainCheck.findRefusal.
+	 * there that decides whether a service may be called is added here in the same change.
+	 *
+	 * A service class cannot override isDisabled(): API_Outbound and API_Inbound override it without virtual. The
+	 * validation errors a service class adds in getValidationErrors() are not mirrored: they belong to a handler
+	 * instance, which this check does not build, and the run's own validation still refuses the request. Retry Issues is
+	 * checked before this, by RunAgainCheck.findRefusal.
 	 *
 	 * @param setting The service's setting
 	 * @param direction The direction of the issue's call: Inbound or Outbound
@@ -604,15 +702,22 @@ public inherited sharing class CTRL_RetryApiIssue
 	}
 
 	/**
-	 * @description Hands the issues to one background job that sends each request again. Every way of scheduling a bulk
+	 * @description Hands the issues to a first background job that sends each request again. Later jobs take the items
+	 * an earlier job passes on. Every way of scheduling a bulk
 	 * retry goes through here, after checking the Retry API Issue custom permission. Each item the job holds is one
 	 * request's group of issue ids, so a batch of the job counts requests and every duplicate of a request is sent, or
 	 * skipped, together.
 	 *
+	 * Every outbound request comes before every inbound one, and each kind keeps its order.
+	 *
+	 * A job that sends calls hands its inbound requests back to run in a new job, and in a chain of jobs those go to the
+	 * front of the requests still waiting. With the outbound requests first, only the one job where the two kinds meet
+	 * hands inbound requests back.
+	 *
 	 * @param requestGroups The issues to send again, one group per request
 	 * @param delayMinutes Minutes to wait before the job starts
 	 *
-	 * @return The job id, or null when there is nothing to send
+	 * @return The id of the first job, or null when there is nothing to send
 	 */
 	private static Id launchFailureReplay(List<List<ApiIssue__c>> requestGroups, Integer delayMinutes)
 	{
@@ -622,21 +727,28 @@ public inherited sharing class CTRL_RetryApiIssue
 		}
 
 		List<Object> items = new List<Object>();
+		List<Object> inboundItems = new List<Object>();
 		for(List<ApiIssue__c> requestIssues : requestGroups)
 		{
-			items.add(new List<Id>(UTIL_SObject.extractIds(requestIssues)));
+			List<Id> item = new List<Id>(UTIL_SObject.extractIds(requestIssues));
+			if(requestIssues.get(0).Direction__c == SEL_ApiCall.TYPE_INBOUND)
+			{
+				inboundItems.add(item);
+			}
+			else
+			{
+				items.add(item);
+			}
 		}
+		items.addAll(inboundItems);
 
-		Integer calloutSafeJobSize = Math.min(
-				SEL_AsynchronousJobSetting.getBatchSize(FLOW_CallApiAsync.class.getName(), FLOW_CallApiAsync.DEFAULT_JOB_SIZE),
-				FLOW_CallApiAsync.MAXIMUM_CALLOUT_JOB_SIZE
-		);
+		Integer jobSize = FLOW_CallApiAsync.resolveJobSize();
 
 		UTIL_AsynchronousJobLauncher.DTO_AsynchronousJobRequest request =
 				new UTIL_AsynchronousJobLauncher.DTO_AsynchronousJobRequest(items)
 						.withDelayMinutes(delayMinutes)
-						.withBatchSize(calloutSafeJobSize)
-						.withQueueableJobSize(calloutSafeJobSize);
+						.withBatchSize(jobSize)
+						.withQueueableJobSize(jobSize);
 
 		return UTIL_AsynchronousJobLauncher.process(request, new FailureReplayProcessor());
 	}
@@ -683,7 +795,8 @@ public inherited sharing class CTRL_RetryApiIssue
 	public class DTO_ScheduledBulkRetry extends DTO_JsonBase
 	{
 		/**
-		 * @description The id of the background job, or null when no issue was handed to a job.
+		 * @description The id of the first background job, or null when no issue was handed to a job. Later jobs take the
+		 * items an earlier job passes on and have their own ids.
 		 */
 		public Id jobId;
 		/**
@@ -699,15 +812,23 @@ public inherited sharing class CTRL_RetryApiIssue
 	}
 
 	/**
-	 * @description Processor for bulk failure retry with staggered execution.
-	 * Implements IF_Async.Processable for use with UTIL_AsynchronousJobLauncher.
+	 * @description The background job of a bulk retry, run by UTIL_AsynchronousJobLauncher. Each item is one request's
+	 * group of issue ids. The job tells the job engine which items it did not run (getItemsNotRun), and the engine runs
+	 * them in a new job. After a job failed on an error nothing caught, it names the items that may run again
+	 * (getItemsToRunAgain).
 	 */
-	public class FailureReplayProcessor implements IF_Async.Processable
+	public class FailureReplayProcessor implements IF_Async.Processable, IF_Async.Recoverable
 	{
 		/**
 		 * @description Where this processor's warnings are logged.
 		 */
 		private final String logLocation = CTRL_RetryApiIssue.class.getName() + '/FailureReplayProcessor';
+
+		/**
+		 * @description The items the current job did not run, in the order it was given them. Each job starts with an
+		 * empty list.
+		 */
+		private List<Object> itemsNotRun = new List<Object>();
 
 		/**
 		 * @description The warning that follows the count of issues the job skipped because the remote system may already
@@ -766,21 +887,26 @@ public inherited sharing class CTRL_RetryApiIssue
 		 * because the setting, the switches or the call may have changed since the job was scheduled: a request with an
 		 * issue the checks refuse is not run, its issues stay open and are counted at warn. Outbound requests are sent
 		 * together, so no call is refused for work an earlier one left unsaved, and calls past the callout budget are
-		 * deferred. Inbound requests are replayed afterwards, because a replay saves data and a callout cannot follow
-		 * unsaved work. The job runs as the user who scheduled it: when that user no longer holds the Retry API Issue custom
-		 * permission, nothing is sent or replayed and the count of issues refused is logged at warn.
+		 * deferred by the dispatcher. Log saving is held while the requests are checked, so the warnings of many refused
+		 * issues are published together.
+		 *
+		 * A job that sent outbound calls replays no inbound request: a replay saves data and can fail the job, and a failed
+		 * job would undo the record of a call that already left the org. Its inbound requests are handed back to run in a
+		 * new job (see getItemsNotRun).
+		 *
+		 * In a job that sent no call, the inbound requests are replayed one at a time, and the job may stop early (see
+		 * replayInboundIssues).
+		 *
+		 * The job runs as the user who scheduled it: when that user no longer holds the Retry API Issue custom permission,
+		 * nothing is sent, replayed or handed back, and the count of issues refused is logged at warn.
 		 *
 		 * @param items The groups of ApiIssue__c ids to process, one group per request
 		 */
 		public void execute(List<Object> items)
 		{
-			List<List<Id>> requestGroups = new List<List<Id>>();
-			Set<Id> issueIds = new Set<Id>();
-			for(Object item : items)
-			{
-				requestGroups.add((List<Id>)item);
-				issueIds.addAll((List<Id>)item);
-			}
+			itemsNotRun = new List<Object>();
+			Map<Id, Object> itemByIssueId = mapItemByIssueId(items);
+			Set<Id> issueIds = itemByIssueId.keySet();
 
 			if(!hasRetryPermission())
 			{
@@ -794,12 +920,12 @@ public inherited sharing class CTRL_RetryApiIssue
 			noLongerOpenCount = 0;
 			skippedCount = 0;
 			refusedCount = 0;
-			Map<Id, ApiIssue__c> currentIssueById = new Map<Id, ApiIssue__c>((List<ApiIssue__c>)new SEL_ApiIssue().findById(issueIds));
+			Map<Id, ApiIssue__c> currentIssueById = new Map<Id, ApiIssue__c>(new SEL_ApiIssue().findByIdForRunAgain(issueIds));
 			List<List<ApiIssue__c>> eligibleGroups = new List<List<ApiIssue__c>>();
 			List<ApiIssue__c> eligibleIssues = new List<ApiIssue__c>();
-			for(List<Id> requestGroup : requestGroups)
+			for(Object item : items)
 			{
-				List<ApiIssue__c> requestIssues = readEligibleIssues(requestGroup, currentIssueById);
+				List<ApiIssue__c> requestIssues = readEligibleIssues((List<Id>)item, currentIssueById);
 				if(!requestIssues.isEmpty())
 				{
 					eligibleGroups.add(requestIssues);
@@ -810,24 +936,131 @@ public inherited sharing class CTRL_RetryApiIssue
 			RunAgainCheck check = new RunAgainCheck(eligibleIssues);
 			List<List<ApiIssue__c>> outboundGroups = new List<List<ApiIssue__c>>();
 			List<ApiIssue__c> inboundIssues = new List<ApiIssue__c>();
-			for(List<ApiIssue__c> requestIssues : eligibleGroups)
+			LOG_Builder.suspendSaving();
+			try
 			{
-				if(check.selectAccepted(requestIssues).size() < requestIssues.size())
+				for(List<ApiIssue__c> requestIssues : eligibleGroups)
 				{
-					refusedCount += requestIssues.size();
-				}
-				else if(requestIssues.get(0).Direction__c == SEL_ApiCall.TYPE_INBOUND)
-				{
-					inboundIssues.addAll(requestIssues);
-				}
-				else
-				{
-					outboundGroups.add(requestIssues);
+					if(check.selectAccepted(requestIssues).size() < requestIssues.size())
+					{
+						refusedCount += requestIssues.size();
+					}
+					else if(requestIssues.get(0).Direction__c == SEL_ApiCall.TYPE_INBOUND)
+					{
+						inboundIssues.addAll(requestIssues);
+					}
+					else
+					{
+						outboundGroups.add(requestIssues);
+					}
 				}
 			}
-			retryOutboundIssues(outboundGroups);
-			replayInboundIssues(inboundIssues, check, !outboundGroups.isEmpty());
+			finally
+			{
+				LOG_Builder.resumeSaving();
+			}
+			if(retryOutboundIssues(outboundGroups))
+			{
+				handBack(inboundIssues, SENT_CALLS_REASON, itemByIssueId);
+			}
+			else
+			{
+				replayInboundIssues(inboundIssues, check, itemByIssueId);
+			}
 			logSkippedIssueCounts();
+		}
+
+		/**
+		 * @description Gives the job engine the items the current job did not run, so that it runs them in a new job. They
+		 * are the inbound requests of a job that sent outbound calls, or the inbound requests the job did not reach after it
+		 * stopped early (see replayInboundIssues). The engine asks after the job ran, in the same transaction.
+		 *
+		 * @param items The items the job was given
+		 *
+		 * @return The items the job did not run, taken from items, or an empty list
+		 */
+		public List<Object> getItemsNotRun(List<Object> items)
+		{
+			return itemsNotRun;
+		}
+
+		/**
+		 * @description Names the items of a failed job that may run again, each in a new job of its own. Everything the
+		 * failed job saved was undone, so an inbound request can be replayed again.
+		 *
+		 * The issues are read again from the database, with the same rules the job uses (see readEligibleIssues). An item
+		 * is named only when its request is inbound, its issue is still Open, and it is not marked as possibly processed by
+		 * the remote system. An outbound request is never named, because its call may already have left the org.
+		 *
+		 * When any item is named, the count is logged at warn.
+		 *
+		 * @param items The items the failed job was given
+		 *
+		 * @return The items that may run again, taken from items in their order, or an empty list
+		 */
+		public List<Object> getItemsToRunAgain(List<Object> items)
+		{
+			Set<Id> issueIds = mapItemByIssueId(items).keySet();
+			Map<Id, ApiIssue__c> currentIssueById = new Map<Id, ApiIssue__c>((List<ApiIssue__c>)new SEL_ApiIssue().findById(issueIds));
+			List<Object> itemsToRunAgain = new List<Object>();
+			Integer issueCount = 0;
+			for(Object item : items)
+			{
+				List<ApiIssue__c> requestIssues = readEligibleIssues((List<Id>)item, currentIssueById);
+				if(!requestIssues.isEmpty() && requestIssues.get(0).Direction__c == SEL_ApiCall.TYPE_INBOUND)
+				{
+					itemsToRunAgain.add(item);
+					issueCount += requestIssues.size();
+				}
+			}
+			if(!itemsToRunAgain.isEmpty())
+			{
+				LOG_Builder.build().warn(issueCount + RUN_AGAIN_MESSAGE).emitAt(logLocation);
+			}
+			return itemsToRunAgain;
+		}
+
+		/**
+		 * @description Maps each issue id the items hold to the item that holds it. Each item is one request's group of
+		 * issue ids.
+		 *
+		 * @param items The items the job was given
+		 *
+		 * @return The item that holds each issue id
+		 */
+		private Map<Id, Object> mapItemByIssueId(List<Object> items)
+		{
+			Map<Id, Object> itemByIssueId = new Map<Id, Object>();
+			for(Object item : items)
+			{
+				for(Id issueId : (List<Id>)item)
+				{
+					itemByIssueId.put(issueId, item);
+				}
+			}
+			return itemByIssueId;
+		}
+
+		/**
+		 * @description Hands issues back to the job engine, which runs them in a new job, and logs at warn how many and why.
+		 * Each issue's item is handed back in the order the issues are given; an inbound issue is alone in its item (see
+		 * buildRequestKey). Nothing is logged when there is no issue.
+		 *
+		 * @param issues The issues the job did not run
+		 * @param reason Why the job did not run them
+		 * @param itemByIssueId The item the job was given for each issue id
+		 */
+		private void handBack(List<ApiIssue__c> issues, String reason, Map<Id, Object> itemByIssueId)
+		{
+			if(issues.isEmpty())
+			{
+				return;
+			}
+			for(ApiIssue__c issue : issues)
+			{
+				itemsNotRun.add(itemByIssueId.get(issue.Id));
+			}
+			LOG_Builder.build().warn(issues.size() + CONTINUE_IN_A_NEW_JOB + reason).emitAt(logLocation);
 		}
 
 		/**
@@ -904,13 +1137,15 @@ public inherited sharing class CTRL_RetryApiIssue
 		 * sends a request that is already on its way.
 		 *
 		 * @param requestGroups The outbound issues to send again, one group per request
+		 *
+		 * @return True when the job sent at least one call, false when it sent none
 		 */
-		private void retryOutboundIssues(List<List<ApiIssue__c>> requestGroups)
+		private Boolean retryOutboundIssues(List<List<ApiIssue__c>> requestGroups)
 		{
 			List<List<ApiIssue__c>> groupsToSend = selectRequestsToSend(requestGroups);
 			if(groupsToSend.isEmpty())
 			{
-				return;
+				return false;
 			}
 			List<ApiCall__c> retryCalls = new List<ApiCall__c>();
 			for(List<ApiIssue__c> requestIssues : groupsToSend)
@@ -939,6 +1174,7 @@ public inherited sharing class CTRL_RetryApiIssue
 			{
 				markIssuesResolved(resolvedIssues);
 			}
+			return true;
 		}
 
 		/**
@@ -1084,31 +1320,85 @@ public inherited sharing class CTRL_RetryApiIssue
 		}
 
 		/**
-		 * @description Replays the inbound issues one at a time, deferring the rest when the callout budget is spent. Each
-		 * request was read and checked when the batch started (see RunAgainCheck). A replay answered with mock data resolves
-		 * nothing: the issue stays open and the replay is counted for the warning at the end of the run.
+		 * @description Replays the inbound issues one at a time. Each request was read and checked when the batch started
+		 * (see RunAgainCheck). A replay answered with mock data resolves nothing: the issue stays open and the replay is
+		 * counted for the warning at the end of the run.
+		 *
+		 * The first replay always runs, so every job makes progress. Before each later replay the job may stop (see
+		 * findReasonToStop). For each limit the check uses the largest amount that one replay of this job has used so far.
+		 *
+		 * When the job stops, it hands the issues it did not reach back to the job engine, which runs them in a new job, and
+		 * logs at warn how many and why (see handBack).
 		 *
 		 * @param issues The inbound issues to replay, each accepted by the checks made before every run
 		 * @param check The checks made for this batch, which hold each issue's request
-		 * @param hasOutboundWork Whether outbound calls were handled earlier in this run
+		 * @param itemByIssueId The item the job was given for each issue id
 		 */
-		private void replayInboundIssues(List<ApiIssue__c> issues, RunAgainCheck check, Boolean hasOutboundWork)
+		private void replayInboundIssues(List<ApiIssue__c> issues, RunAgainCheck check, Map<Id, Object> itemByIssueId)
 		{
+			Integer largestDmlStatements = 0;
+			Integer largestQueries = 0;
+			Integer largestCpuTime = 0;
 			for(Integer index = 0; index < issues.size(); index++)
 			{
-				if((hasOutboundWork || index > 0) && API_Dispatcher.isCalloutBudgetExhausted())
+				String reasonToStop = index > 0 ? findReasonToStop(largestDmlStatements, largestQueries, largestCpuTime) : null;
+				if(reasonToStop != null)
 				{
-					LOG_Builder.build()
-							.warn((issues.size() - index) + ' API issue(s) deferred: callout budget exhausted')
-							.emitAt(logLocation);
+					List<ApiIssue__c> issuesNotReached = new List<ApiIssue__c>();
+					for(Integer remainingIndex = index; remainingIndex < issues.size(); remainingIndex++)
+					{
+						issuesNotReached.add(issues.get(remainingIndex));
+					}
+					handBack(issuesNotReached, reasonToStop, itemByIssueId);
 					break;
 				}
+				Integer dmlStatementsBefore = UTIL_Limits.dmlStatements().used();
+				Integer queriesBefore = UTIL_Limits.soqlQueries().used();
+				Integer cpuTimeBefore = UTIL_Limits.cpuTime().used();
 				DTO_InvocationResult invocationResult = replayInboundRequest(issues.get(index), check.getStoredRequest(issues.get(index)));
 				if(invocationResult.success && invocationResult.isMockedResponse == true)
 				{
 					mockAnsweredCount++;
 				}
+				largestDmlStatements = Math.max(largestDmlStatements, UTIL_Limits.dmlStatements().used() - dmlStatementsBefore);
+				largestQueries = Math.max(largestQueries, UTIL_Limits.soqlQueries().used() - queriesBefore);
+				largestCpuTime = Math.max(largestCpuTime, UTIL_Limits.cpuTime().used() - cpuTimeBefore);
 			}
+		}
+
+		/**
+		 * @description Decides whether the job must stop before its next replay, and why. It stops when it can make no more
+		 * callouts.
+		 *
+		 * It also stops when the DML statements, the queries or the CPU time left are fewer than the largest amount one
+		 * replay of this job used, plus what the job keeps back for its work after the last replay (DML_STATEMENT_RESERVE,
+		 * QUERY_RESERVE and CPU_TIME_RESERVE_MILLISECONDS).
+		 *
+		 * @param largestDmlStatements The most DML statements one replay of this job used
+		 * @param largestQueries The most queries one replay of this job used
+		 * @param largestCpuTime The most CPU time, in milliseconds, one replay of this job used
+		 *
+		 * @return The reason to stop, for the log entry, or null when the next replay may run
+		 */
+		private String findReasonToStop(Integer largestDmlStatements, Integer largestQueries, Integer largestCpuTime)
+		{
+			if(API_Dispatcher.isCalloutBudgetExhausted())
+			{
+				return CALLOUTS_REASON;
+			}
+			if(UTIL_Limits.dmlStatements().remaining() < largestDmlStatements + DML_STATEMENT_RESERVE)
+			{
+				return DML_STATEMENTS_REASON;
+			}
+			if(UTIL_Limits.soqlQueries().remaining() < largestQueries + QUERY_RESERVE)
+			{
+				return QUERIES_REASON;
+			}
+			if(UTIL_Limits.cpuTime().remaining() < largestCpuTime + CPU_TIME_RESERVE_MILLISECONDS)
+			{
+				return CPU_TIME_REASON;
+			}
+			return null;
 		}
 	}
 
@@ -1181,6 +1471,10 @@ public inherited sharing class CTRL_RetryApiIssue
 		 * sends, and an outbound call's request and response could fill the memory a run may use. A read runs only when
 		 * there is something to read.
 		 *
+		 * The outbound issues that say Encrypted get their encrypted parameters with one query for the whole list
+		 * (SVC_EncryptedValue.loadEncryptedFields), so the check of each one and the call built from it (newRetryCall) do
+		 * not read them again one issue at a time.
+		 *
 		 * @param issues The issues that may be run again
 		 * @param amountToRead How much of each inbound issue's request to read
 		 */
@@ -1201,6 +1495,7 @@ public inherited sharing class CTRL_RetryApiIssue
 				}
 			}
 			readOutboundCalls(outboundIssues);
+			SVC_EncryptedValue.loadEncryptedFields(outboundIssues);
 			if(isRequestReadWhole)
 			{
 				readInboundRequests(inboundIssues);
@@ -1268,10 +1563,12 @@ public inherited sharing class CTRL_RetryApiIssue
 		 * 2. The service does not accept requests now (see isServiceAcceptingRetries): it is inactive, a feature flag holds
 		 *    it back, or every API, or every API of the issue's direction, is switched off.
 		 * 3. The issue's call failed permanently (IsPermanentFailure__c): running it again cannot help.
-		 * 4. For an inbound issue only: the issue has no request to run (its call is gone and it holds no copy of the
-		 *    request), or its call no longer holds an exact copy of the request that came in (see
+		 * 4. For an inbound issue only: the issue has no request to run, a masking rule hid a value in the issue or in its
+		 *    call, or its call no longer holds an exact copy of the request that came in (see
 		 *    API_InboundInvoker.findRequestRefusal). When only the call without its body was read, only what is known
 		 *    without the body is checked (see API_InboundInvoker.findRefusalWithoutTheBody).
+		 * 5. For an outbound issue only: a masking rule hid a value in the issue's saved parameters, and the real value
+		 *    was not kept or can no longer be used (see findOutboundRequestRefusal).
 		 *
 		 * An inbound issue gets the messages that speak of a request received; an outbound issue gets those that speak of a
 		 * call sent.
@@ -1296,7 +1593,47 @@ public inherited sharing class CTRL_RetryApiIssue
 			{
 				return System.Label.RetryApiIssue_PermanentFailure;
 			}
-			return isInbound ? findInboundRequestRefusal(issue) : null;
+			return isInbound ? findInboundRequestRefusal(issue) : findOutboundRequestRefusal(issue);
+		}
+
+		/**
+		 * @description Finds why an outbound issue's request must not be sent again, from the issue's Reusable Data
+		 * Protection field, which says whether a masking rule hid a value in the issue's saved parameters:
+		 * - blank: nothing was hidden, and the request may be sent;
+		 * - Encrypted: the real parameters were kept encrypted on the issue. The check reads them through
+		 *   UTIL_FrameworkMasker.readWorkingFieldValue and keeps none of the text. When they can no longer be used (the
+		 *   days they can be used for have passed, they do not belong to this issue, the key is missing, or masking is
+		 *   off), the answer says the value can no longer be used, and the user is told to send the work again from its
+		 *   source. No call is made;
+		 * - Masked, or any other value: the real value was not kept, and the answer says so.
+		 *
+		 * The issue must be read with that field, and with its parameters, its service name and its triggering record
+		 * (SEL_ApiIssue.findByIdForRunAgain and the other finders the controller uses). The encrypted parameters are put on
+		 * the issues once for the whole list when the check is built.
+		 *
+		 * @param issue The outbound issue, one of those the check was built for
+		 *
+		 * @return The Custom Label RetryApiIssue_HiddenValueNotRetried filled with the reason, or null when the request may
+		 * be sent
+		 */
+		private String findOutboundRequestRefusal(ApiIssue__c issue)
+		{
+			if(String.isBlank(issue.ReusableDataProtection__c))
+			{
+				return null;
+			}
+			try
+			{
+				UTIL_FrameworkMasker.readWorkingFieldValue(issue, ApiIssue__c.RequestParameters__c);
+				return null;
+			}
+			catch(UTIL_Exceptions.HiddenValueException refusal)
+			{
+				String reason = refusal.reason == UTIL_Exceptions.HiddenValueReason.NO_LONGER_USABLE
+						? System.Label.HiddenValue_NoLongerUsableReason
+						: System.Label.HiddenValue_Reason;
+				return String.format(System.Label.RetryApiIssue_HiddenValueNotRetried, new List<Object> {reason});
+			}
 		}
 
 		/**

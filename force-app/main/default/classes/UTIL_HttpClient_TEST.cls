@@ -8,7 +8,7 @@
  *
  * @group Web Services
  *
- * @date February 2026, October 2026
+ * @date February 2026, December 2026
  */
 @IsTest(seeAllData=false isParallel=false)
 @SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs,PMD.ApexUnitTestClassShouldHaveAsserts,PMD.CyclomaticComplexity')
@@ -44,6 +44,41 @@ private class UTIL_HttpClient_TEST
 	 * @description The length of a random circuit breaker name, so no breaker state left by another test is shared.
 	 */
 	private static final Integer RANDOM_BREAKER_NAME_LENGTH = 16;
+
+	/**
+	 * @description The maximum number of retries of a client call that is saved at Retry by its first run.
+	 */
+	private static final Integer CLIENT_RETRY_BUDGET = 3;
+
+	/**
+	 * @description The wait, in seconds, before the scheduled retry of a call that is saved at Retry by its first run.
+	 */
+	private static final Integer RETRY_BACKOFF_SECONDS = 30;
+
+	/**
+	 * @description The status text of a mock answer that asks the caller to slow down (HTTP 429).
+	 */
+	private static final String TOO_MANY_REQUESTS_STATUS = 'Too Many Requests';
+
+	/**
+	 * @description The maximum number of retries in the service setting of the handler DelegateWithItsOwnSetting.
+	 */
+	private static final Integer DELEGATE_RETRY_BUDGET = 5;
+
+	/**
+	 * @description The name of the caller's own parameter on a call made through useHandler(...).
+	 */
+	private static final String DELEGATE_PARAMETER_NAME = 'orderNumber';
+
+	/**
+	 * @description How many calls were handed to the counting handler (CountingDelegate) in the running test.
+	 */
+	private static Integer delegateProcessCount = 0;
+
+	/**
+	 * @description Whether the service setting of the handler DelegateWithItsOwnSetting logs issues in the running test.
+	 */
+	private static Boolean delegateSettingLogsIssues = false;
 
 	/**
 	 * @description Registers a mock response for the DefaultOutboundHandler with the given parameters.
@@ -706,6 +741,323 @@ private class UTIL_HttpClient_TEST
 	private static String buildOpenBreakerLine(String breakerName)
 	{
 		return String.format(System.Label.OutboundCall_CircuitOpen, new List<Object> {breakerName});
+	}
+
+	/**
+	 * @description A saved call row built by hand that names a handler to hand the call to, and whose saved parameters
+	 * hold a hidden value, is not handed over and not sent. Only a row built by hand carries the handler's name: a real
+	 * call made through useHandler(...) saves its row under the handler's own name (see the test
+	 * shouldRefuseTheRetryOfARealDelegatedCallAndLogAnIssueWhenTheHandlersSettingDoes).
+	 *
+	 * The row starts as the client's own builder saves a call at Retry; the handler's name is then added to its
+	 * parameters.
+	 *
+	 * The handler's process() is never called. The call ends Aborted with no retry time and the reason as
+	 * its error. Its stored parameters, its HTTP method and its maximum number of retries stay as they were. The refusal
+	 * writes no issue: the call's own choice to log an issue sits inside the parameters that were refused.
+	 */
+	@IsTest
+	private static void shouldNotDelegateAHandBuiltCallRowWhoseParametersHoldAHiddenValue()
+	{
+		ApiCall__c savedCall = saveClientCallAtRetry();
+		DTO_NameValues savedInputs = (DTO_NameValues)new DTO_NameValues().deserialize(savedCall.RequestParameters__c);
+		savedInputs.add(UTIL_HttpClient.KEY_API_HANDLER_NAME, CountingDelegate.class.getName());
+		savedCall.RequestParameters__c = savedInputs.serialize();
+		ApiCall__c beforeTheRun = markAsHoldingAHiddenValue(savedCall);
+		Integer requestsBefore = API_MockFactory.getInvocationCount(HANDLER_SERVICE);
+		Integer issuesBefore = new SEL_ApiIssue().count();
+
+		Test.startTest();
+		API_Dispatcher.execute(new List<ApiCall__c> {beforeTheRun});
+		Integer calloutsMade = UTIL_Limits.callouts().used();
+		Test.stopTest();
+
+		Assert.areEqual(0, delegateProcessCount, 'Expected the call never to be handed to the handler');
+		Assert.areEqual(requestsBefore, API_MockFactory.getInvocationCount(HANDLER_SERVICE), 'Expected no request to reach the service');
+		assertRefusedWithoutAnIssue(beforeTheRun, calloutsMade, issuesBefore);
+	}
+
+	/**
+	 * @description A call of the client with no handler to hand it to is saved at Retry by its first run, through the
+	 * client's own builder: a GET with a maximum of three retries that asks for an issue when it fails. Its saved
+	 * parameters are then marked as holding a hidden value.
+	 *
+	 * When the dispatcher runs it again, it is not sent. It ends
+	 * Aborted with no retry time and the reason as its error. Its parameters stay as they were, it stays a GET and it
+	 * keeps its maximum of three retries. The refusal writes no issue, because the call's choice to log one sits inside
+	 * the refused parameters.
+	 */
+	@IsTest
+	private static void shouldNotSendAStoredClientCallWhoseParametersHoldAHiddenValue()
+	{
+		ApiCall__c beforeTheRun = markAsHoldingAHiddenValue(saveClientCallAtRetry());
+		Integer requestsBefore = API_MockFactory.getInvocationCount(HANDLER_SERVICE);
+		Integer issuesBefore = new SEL_ApiIssue().count();
+
+		Test.startTest();
+		API_Dispatcher.execute(new List<ApiCall__c> {beforeTheRun});
+		Integer calloutsMade = UTIL_Limits.callouts().used();
+		Test.stopTest();
+
+		Assert.areEqual(requestsBefore, API_MockFactory.getInvocationCount(HANDLER_SERVICE), 'Expected no request to reach the service');
+		assertRefusedWithoutAnIssue(beforeTheRun, calloutsMade, issuesBefore);
+		Assert.areEqual(API_Base.toHttpString(API_Base.HttpMethod.GET), beforeTheRun.HttpMethod__c, 'Expected the first run to save the call as a GET, got '
+				+ beforeTheRun.HttpMethod__c);
+		Assert.areEqual(CLIENT_RETRY_BUDGET, beforeTheRun.MaxRetries__c.intValue(), 'Expected the first run to save a maximum of ' + CLIENT_RETRY_BUDGET + ' retries, got '
+				+ beforeTheRun.MaxRetries__c);
+	}
+
+	/**
+	 * @description A real call made through useHandler(...) fails into Retry, and its handler's service setting logs
+	 * issues. The saved row is then marked as holding a hidden value and run again from the row. It is not sent, it ends
+	 * Aborted, and the refusal writes one issue that says why, because the handler's own setting logs issues. The
+	 * first run has already written its own issue.
+	 *
+	 * The test also shows how the client saves such a call: under the handler's name, with only the caller's own
+	 * parameters. The row keeps no handler name and no choice to log an issue, so its retry goes straight to the handler,
+	 * which refuses it.
+	 */
+	@IsTest
+	private static void shouldRefuseTheRetryOfARealDelegatedCallAndLogAnIssueWhenTheHandlersSettingDoes()
+	{
+		assertTheRetryOfARealDelegatedCallIsRefused(true, 1);
+	}
+
+	/**
+	 * @description The same real call made through useHandler(...), when its handler's service setting does not log
+	 * issues: the retry run from the saved row is not sent, it ends Aborted, and no issue is written.
+	 */
+	@IsTest
+	private static void shouldRefuseTheRetryOfARealDelegatedCallWithoutAnIssueWhenTheHandlersSettingLogsNone()
+	{
+		assertTheRetryOfARealDelegatedCallIsRefused(false, 0);
+	}
+
+	/**
+	 * @description Makes a real call through useHandler(...) that is answered with a 429, so it is saved at Retry. Checks
+	 * how the row was saved, marks it as holding a hidden value, and runs it again from the row, loaded as the
+	 * framework's own selector loads it. Then checks that it was refused for a hidden value, with an issue only when the
+	 * handler's setting logs issues.
+	 *
+	 * @param handlerLogsIssues Whether the service setting of the handler logs issues.
+	 * @param issuesTheRefusalWrites How many issues the refusal is expected to write.
+	 */
+	private static void assertTheRetryOfARealDelegatedCallIsRefused(Boolean handlerLogsIssues, Integer issuesTheRefusalWrites)
+	{
+		delegateSettingLogsIssues = handlerLogsIssues;
+		String handlerName = DelegateWithItsOwnSetting.class.getName();
+		API_MockFactory.forService(handlerName).body(RESPONSE_BODY).statusCode(API_Base.HTTP_TOO_MANY_REQUESTS).status(TOO_MANY_REQUESTS_STATUS).register();
+
+		UTIL_HttpClient.useHandler(DelegateWithItsOwnSetting.class).withParameter(DELEGATE_PARAMETER_NAME, UTIL_Random.randomName()).send();
+
+		List<ApiCall__c> savedCalls = SEL_ApiCall.assertServiceRetrying(handlerName);
+		Assert.areEqual(1, savedCalls.size(), 'Expected one row saved at Retry under the handler\'s name, got ' + savedCalls.size());
+		DTO_NameValues savedInputs = (DTO_NameValues)new DTO_NameValues().deserialize(savedCalls[0].RequestParameters__c);
+		Assert.isTrue(savedInputs.exists(DELEGATE_PARAMETER_NAME), 'Expected the row to keep the caller\'s own parameter, got ' + savedCalls[0].RequestParameters__c);
+		Assert.isFalse(savedInputs.exists(UTIL_HttpClient.KEY_API_HANDLER_NAME), 'Expected the row to keep no handler name, got ' + savedCalls[0].RequestParameters__c);
+		Assert.isFalse(savedInputs.exists(UTIL_HttpClient.KEY_LOG_FAILURES), 'Expected the row to keep no choice to log an issue, got ' + savedCalls[0].RequestParameters__c);
+		Integer issuesBefore = new SEL_ApiIssue().count();
+		Assert.areEqual(handlerLogsIssues ? 1 : 0, issuesBefore,
+				'Expected the first run to write its own issue exactly when the handler\'s setting logs issues, got ' + issuesBefore);
+
+		markAsHoldingAHiddenValue(savedCalls[0]);
+		ApiCall__c beforeTheRun = readEveryField(savedCalls[0].Id);
+		Integer requestsBefore = API_MockFactory.getInvocationCount(handlerName);
+
+		Test.startTest();
+		API_Dispatcher.execute(new List<ApiCall__c> {(ApiCall__c)new SEL_ApiCall().findById(savedCalls[0].Id)});
+		Integer calloutsMade = UTIL_Limits.callouts().used();
+		Test.stopTest();
+
+		Assert.areEqual(0, calloutsMade, 'Expected no callout');
+		Assert.areEqual(requestsBefore, API_MockFactory.getInvocationCount(handlerName), 'Expected no request to reach the service');
+		ApiCall__c refusedCall = readEveryField(beforeTheRun.Id);
+		Assert.areEqual(SEL_ApiCall.STATUS_ABORTED, refusedCall.Status__c, 'Expected the call to end Aborted, got ' + refusedCall.Status__c + ': ' + refusedCall.ErrorMessages__c);
+		Assert.isNull(refusedCall.NextRetry__c, 'Expected no retry time, got ' + refusedCall.NextRetry__c);
+		Assert.areEqual(beforeTheRun.Retries__c, refusedCall.Retries__c, 'Expected the retry count to stay as it was, got ' + refusedCall.Retries__c);
+		Assert.areEqual(buildHiddenValueNotSentText(), refusedCall.ErrorMessages__c.split(UTIL_String.LF)[0], 'Expected the first error line to say why');
+		Assert.areEqual(beforeTheRun.RequestParameters__c, refusedCall.RequestParameters__c, 'Expected the stored parameters to stay as they were');
+
+		List<ApiIssue__c> issues = new SEL_ApiIssue().findUnresolvedByService(handlerName);
+		Integer issuesSayingWhy = countIssuesSayingWhy(issues);
+		Assert.areEqual(issuesTheRefusalWrites, issuesSayingWhy, 'Expected an issue that says why only when the handler\'s setting logs issues, got ' + issuesSayingWhy
+				+ ' of ' + issues.size() + ' issues, after ' + issuesBefore + ' before the run');
+		Assert.areEqual(issuesBefore + issuesSayingWhy, issues.size(), 'Expected the refusal to add only the issue that says why, got ' + issues.size()
+				+ ' issues after ' + issuesBefore);
+	}
+
+	/**
+	 * @description Saves a call of the client at Retry through the client's own builder, so its parameters are written
+	 * as the client writes them: a GET with a maximum of three retries and a wait of 30 seconds, which asks for an issue
+	 * when it fails.
+	 *
+	 * The external system answers 429, so the call is not sent again at once and a retry is scheduled. This first run
+	 * already writes an issue, because the call asks for one.
+	 *
+	 * @return The saved call, read back with every field.
+	 */
+	private static ApiCall__c saveClientCallAtRetry()
+	{
+		registerMock(RESPONSE_BODY, API_Base.HTTP_TOO_MANY_REQUESTS, TOO_MANY_REQUESTS_STATUS);
+		UTIL_HttpClient.RequestBuilder builder = UTIL_HttpClient.get(TEST_CREDENTIAL, TEST_PATH)
+				.withRetry(CLIENT_RETRY_BUDGET, RETRY_BACKOFF_SECONDS)
+				.onFailure(UTIL_HttpClient.FailureAction.RETRY_THEN_LOG);
+		builder.send();
+
+		ApiCall__c savedCall = readEveryField(builder.handlerInstance.apiCall.Id);
+		Assert.areEqual(SEL_ApiCall.STATUS_RETRY, savedCall.Status__c, 'Expected the first run to save the call at Retry, got ' + savedCall.Status__c + ': '
+				+ savedCall.ErrorMessages__c);
+		return savedCall;
+	}
+
+	/**
+	 * @description Marks a saved call as one whose parameters a masking rule hid: its Reusable Data Protection field says
+	 * `Masked`. It is saved in system mode, because the field is read-only for users. The call's other values in memory
+	 * are saved with it.
+	 *
+	 * @param savedCall The saved call to mark.
+	 *
+	 * @return The call read back with every field.
+	 */
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	private static ApiCall__c markAsHoldingAHiddenValue(ApiCall__c savedCall)
+	{
+		savedCall.ReusableDataProtection__c = UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED;
+		DML_Builder.newTransaction().withSystemMode().doUpdate(savedCall).execute();
+		ApiCall__c markedCall = readEveryField(savedCall.Id);
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, markedCall.ReusableDataProtection__c, 'Expected the call to read Masked, got '
+				+ markedCall.ReusableDataProtection__c);
+		return markedCall;
+	}
+
+	/**
+	 * @description Reads a call back with every field, as a record-triggered flow holds it.
+	 *
+	 * The fields are named one by one, from the object's full field list. A query that selects all fields leaves out each
+	 * field the running user cannot read. A package build runs its tests as a user who cannot read the package's own
+	 * fields. The selector reads in system mode, so every named field is returned.
+	 *
+	 * @param callId The call to read.
+	 *
+	 * @return The call with every field.
+	 */
+	private static ApiCall__c readEveryField(Id callId)
+	{
+		return (ApiCall__c)new SEL_ApiCall().query
+				.fields(UTIL_SObjectDescribe.getObjectFieldMap(ApiCall__c.SObjectType).values())
+				.condition(ApiCall__c.Id).equals(callId)
+				.getFirst();
+	}
+
+	/**
+	 * @description The text a call refused for a hidden value carries as its first error line: the label for a call not
+	 * sent, filled with the label that says why.
+	 *
+	 * @return The labelled text.
+	 */
+	private static String buildHiddenValueNotSentText()
+	{
+		return String.format(System.Label.OutboundCall_HiddenValueNotSent, new List<Object> {System.Label.HiddenValue_Reason});
+	}
+
+	/**
+	 * @description Checks that a stored call of the client was refused for a hidden value: no callout, the stored call
+	 * Aborted with no retry time, the reason as its error, and its parameters, HTTP method and maximum number of retries
+	 * as they were. The refusal writes no issue: the issues are the ones the first run wrote, and none says why the call
+	 * was refused.
+	 *
+	 * @param beforeTheRun The call as it was saved.
+	 * @param calloutsMade The number of callouts the run made.
+	 * @param issuesBefore The number of issues before the run.
+	 */
+	private static void assertRefusedWithoutAnIssue(ApiCall__c beforeTheRun, Integer calloutsMade, Integer issuesBefore)
+	{
+		Assert.areEqual(0, calloutsMade, 'Expected no callout');
+		ApiCall__c refusedCall = readEveryField(beforeTheRun.Id);
+		Assert.areEqual(SEL_ApiCall.STATUS_ABORTED, refusedCall.Status__c, 'Expected the call to end Aborted, got ' + refusedCall.Status__c + ': ' + refusedCall.ErrorMessages__c);
+		Assert.isNull(refusedCall.NextRetry__c, 'Expected no retry time, got ' + refusedCall.NextRetry__c);
+		Assert.areEqual(beforeTheRun.Retries__c, refusedCall.Retries__c, 'Expected the retry count to stay as it was, got ' + refusedCall.Retries__c);
+		Assert.areEqual(buildHiddenValueNotSentText(), refusedCall.ErrorMessages__c.split(UTIL_String.LF)[0], 'Expected the first error line to say why');
+		Assert.areEqual(beforeTheRun.RequestParameters__c, refusedCall.RequestParameters__c, 'Expected the stored parameters to stay as they were');
+		Assert.areEqual(beforeTheRun.HttpMethod__c, refusedCall.HttpMethod__c, 'Expected the HTTP method to stay as it was, got ' + refusedCall.HttpMethod__c);
+		Assert.areEqual(beforeTheRun.MaxRetries__c, refusedCall.MaxRetries__c, 'Expected the maximum number of retries to stay as it was, got ' + refusedCall.MaxRetries__c);
+		List<ApiIssue__c> issues = new SEL_ApiIssue().getAll();
+		Assert.areEqual(issuesBefore, issues.size(), 'Expected the refusal to write no issue, got ' + issues.size() + ' issues after ' + issuesBefore);
+		Assert.areEqual(0, countIssuesSayingWhy(issues), 'Expected no issue to say why the call was refused');
+	}
+
+	/**
+	 * @description Counts how often the issues' error text says a call was refused for a hidden value. An issue says it
+	 * once at most, so this is the number of issues that say it.
+	 *
+	 * @param issues The issues to look at.
+	 *
+	 * @return How many times their error text says so.
+	 */
+	private static Integer countIssuesSayingWhy(List<ApiIssue__c> issues)
+	{
+		List<String> errorTexts = new List<String>();
+		for(ApiIssue__c issue : issues)
+		{
+			errorTexts.add(issue.ErrorMessages__c ?? UTIL_String.EMPTY);
+		}
+		return String.join(errorTexts, UTIL_String.LF).countMatches(buildHiddenValueNotSentText());
+	}
+
+	/**
+	 * @description A handler a stored call can name, which counts the calls handed to it.
+	 */
+	public class CountingDelegate extends API_Outbound
+	{
+		/**
+		 * @description Configures the handler with no triggering record requirement and a default mock body.
+		 */
+		public override void configure()
+		{
+			super.configure();
+			requiresTriggeringRecord = false;
+			defaultMockBody = RESPONSE_BODY;
+		}
+
+		/**
+		 * @description Counts the call, then runs it as usual.
+		 *
+		 * @param apiCall The call handed to the handler.
+		 */
+		public override void process(ApiCall__c apiCall)
+		{
+			delegateProcessCount++;
+			super.process(apiCall);
+		}
+	}
+
+	/**
+	 * @description A handler with its own service setting, as a handler in your org has one, so the dispatcher can run
+	 * its saved call again. The setting allows five retries with a wait of 30 seconds, and logs issues when the running
+	 * test says so (delegateSettingLogsIssues).
+	 */
+	public class DelegateWithItsOwnSetting extends API_Outbound
+	{
+		/**
+		 * @description Sets the mock answer and the service setting.
+		 */
+		public override void configure()
+		{
+			super.configure();
+			requiresTriggeringRecord = false;
+			defaultMockBody = RESPONSE_BODY;
+
+			ApiSetting__mdt handlerSetting = (ApiSetting__mdt)TST_Builder.of(ApiSetting__mdt.SObjectType)
+					.withOverride(ApiSetting__mdt.IsActive__c, true)
+					.withOverride(ApiSetting__mdt.ClassName__c, getServiceName())
+					.withOverride(ApiSetting__mdt.DeveloperName, getServiceName())
+					.withOverride(ApiSetting__mdt.MaxRetryCount__c, DELEGATE_RETRY_BUDGET)
+					.withOverride(ApiSetting__mdt.RetryBackoffSeconds__c, RETRY_BACKOFF_SECONDS)
+					.withOverride(ApiSetting__mdt.LogIssues__c, delegateSettingLogsIssues)
+					.withoutInsertion()
+					.build();
+			applySettings(handlerSetting);
+		}
 	}
 
 	/**

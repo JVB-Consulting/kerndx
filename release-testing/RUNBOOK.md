@@ -84,7 +84,7 @@ release-testing/
     classes/                          # Apex: deliberate violations + compliant class
     lwc/                              # LWC: violation, compliant, suppressed components
   scripts/                            # Anonymous Apex test scripts + Node probes (167 files, 153 of them .apex, and 3 folders)
-  e2e/                                # Playwright visual tests (132 journeys)
+  e2e/                                # Playwright visual tests (133 journeys)
     specs/                            # 12 part specs (part1 through part12) + 2 capture specs + 1 gap-finder spec
     pages/                            # Page objects for Salesforce UI
     helpers/                          # Auth, CLI, navigation, and wait helpers
@@ -263,39 +263,79 @@ production build, both legs run again from the default definition.
 Chain Monitor Read Only permission set, created and assigned while the org is still on the released version. Make it
 now, before the second install, or that check cannot be run without repeating the leg.
 
-**Sections 84i and 84j run only on a leg that starts on 1.8.0-11.** A leg that starts on 1.9 or later (the 1.10 leg
-starts on 1.9.0-4) skips both, and the results file records them as skipped for that reason. They test how a call that
-1.8 saved is handled after the upgrade, and only a 1.8 org saves such a call: from 1.9 on, a request without an
-Idempotency-Key is saved with a hash of its body and writes an issue, so 84i fails on a 1.9 org, as it should.
-
-On a leg that starts on 1.8.0-11, also between the two installs, run section 84i. It saves one inbound call while the
-org is still on 1.8.0-11, for a request sent without an Idempotency-Key: 1.8 saves such a call with no key and no hash
-of its body. Section 84j runs it again after the upgrade. Assign the Kern Administrator set to the administrator,
-deploy only the one test service, its setting, and the org's class resolver with its record (the released version finds a class of
-the org only through that resolver; the 1.4 deploy later replaces all of them with the same files), and run the script:
-
-```bash
-sf org assign permset -o KernUpgradeSubscriber -n kern__Administrator
-cd /tmp/kern-subscriber && mkdir -p force-app/main/default/classes force-app/main/default/customMetadata
-cp <repo-root>/release-testing/subscriber/classes/*RetryLiveOnHold.cls* force-app/main/default/classes/
-cp <repo-root>/release-testing/subscriber/classes/CustomTypeResolver.cls* force-app/main/default/classes/
-cp <repo-root>/release-testing/subscriber/customMetadata/kern__ApiSetting.RetryLiveOnHold.md-meta.xml force-app/main/default/customMetadata/
-cp <repo-root>/release-testing/subscriber/customMetadata/kern__ClassTypeResolver.CurrentOrgResolver.md-meta.xml force-app/main/default/customMetadata/
-sf project deploy start -o KernUpgradeSubscriber -m ApexClass:API_RetryLiveOnHold -m ApexClass:REST_RetryLiveOnHold \
-  -m ApexClass:CustomTypeResolver -m CustomMetadata:kern__ApiSetting.RetryLiveOnHold \
-  -m CustomMetadata:kern__ClassTypeResolver.CurrentOrgResolver
-cd <repo-root> && SF_SUBSCRIBER_ORG_ALIAS=KernUpgradeSubscriber node release-testing/scripts/section-84i-keyless-inbound-call-before-upgrade.js
-```
-
-It must print `SECTION84 PASS` for 84i-1 and 84i-2, then a `SECTION84 PENDING 84j` line with the command for 84j.
-Keep that line: 84j needs its time and call id. When 84i fails,
-it deletes its own rows; fix the cause and run it again before installing the candidate. Skip 84j only if 84i cannot pass.
-
 Before you upgrade, do the before-the-upgrade step of item 3 in "Owed at 1.10 release testing" (section 2.1): Mock Selected APIs on the upgrade leg.
+
+After the upgrade and before 1.4, do item 1 in "Owed at 1.13 release testing" (section 2.1): the Send Email flow sets the sender type and runs as the running user, one email sent from an org-wide address, one Flow Builder flow that leaves the sender empty, and one record save by a user without Run Flows that sends through the action.
+
+**Card rule and a time in milliseconds (every upgrade leg).** This proves that the 1.13 card check reaches an upgraded
+org with no admin step, also when the org changed the card rule's pattern: a time in milliseconds is kept, and a
+13-digit card number is still hidden. Each run of the script saves one API call and rolls it back. Run the commands
+from `<repo-root>`; each run writes its output to a log file under `tmp/` (no pipe), and you read the log for its
+`PASS:` and `FAIL:` lines.
+
+1. Before the candidate install, re-save `kern__MaskingRule.kern__MaskPaymentCard` with an equivalent pattern, the two
+   separators in the other order, so the rule runs a pattern the org changed. Retrieve the installed record, change
+   its pattern from `\b\d(?:[ -]?\d){12,18}\b` to `\b\d(?:[- ]?\d){12,18}\b`, and deploy it back:
+
+   ```bash
+   export SF_SUBSCRIBER_ORG_ALIAS=KernUpgradeSubscriber
+   rm -rf tmp/card-rule-pattern && mkdir -p tmp/card-rule-pattern/retrieved
+   printf '{"packageDirectories":[{"path":"retrieved","default":true}],"sourceApiVersion":"68.0"}\n' > tmp/card-rule-pattern/sfdx-project.json
+   (cd tmp/card-rule-pattern && sf project retrieve start -o "$SF_SUBSCRIBER_ORG_ALIAS" -m "CustomMetadata:kern__MaskingRule.kern__MaskPaymentCard" --ignore-conflicts)
+   node -e "const fs=require('fs');const f='tmp/card-rule-pattern/retrieved/main/default/customMetadata/kern__MaskingRule.kern__MaskPaymentCard.md-meta.xml';fs.writeFileSync(f,fs.readFileSync(f,'utf8').replace('[ -]?','[- ]?'))"
+   (cd tmp/card-rule-pattern && sf project deploy start -o "$SF_SUBSCRIBER_ORG_ALIAS" -m "CustomMetadata:kern__MaskingRule.kern__MaskPaymentCard" --ignore-conflicts)
+   sf data query -o "$SF_SUBSCRIBER_ORG_ALIAS" -q "SELECT kern__Pattern__c FROM kern__MaskingRule__mdt WHERE DeveloperName = 'MaskPaymentCard' AND NamespacePrefix = 'kern'" --json > tmp/card-rule-pattern/pattern-after-change.json
+   node -e "const fs=require('fs');const shipped=fs.readFileSync('force-app/main/default/customMetadata/MaskingRule.MaskPaymentCard.md-meta.xml','utf8').match(/<field>Pattern__c<\/field>\s*<value[^>]*>([^<]*)</)[1];const changed=shipped.replace('[ -]?','[- ]?');const read=require('./tmp/card-rule-pattern/pattern-after-change.json').result.records[0].kern__Pattern__c;console.log(read===changed?'PASS: the changed pattern is in place':'FAIL: the pattern reads '+read)"
+   ```
+
+   **Expected before the script runs:** `PASS: the changed pattern is in place`. Stop and fix the deploy if it
+   prints `FAIL:`.
+
+   Then run the script:
+
+   ```bash
+   export SF_SUBSCRIBER_ORG_ALIAS=KernUpgradeSubscriber
+   sf apex run -o "$SF_SUBSCRIBER_ORG_ALIAS" --file release-testing/scripts/masking-card-rule-timestamp.apex > tmp/card-rule-timestamp-before-upgrade.log 2>&1
+   ```
+
+   **Expected on a leg that starts on 1.12 or earlier (the released code):** `FAIL: a time in milliseconds was hidden`
+   and `PASS: the 13-digit Visa test number is hidden`. A leg that starts on 1.13 or later already has the check, so
+   this run prints the two `PASS:` lines.
+2. Straight after the candidate install, before the 1.4 deploy and the §2.2b run, run the script again:
+
+   ```bash
+   export SF_SUBSCRIBER_ORG_ALIAS=KernUpgradeSubscriber
+   sf apex run -o "$SF_SUBSCRIBER_ORG_ALIAS" --file release-testing/scripts/masking-card-rule-timestamp.apex > tmp/card-rule-timestamp-after-upgrade.log 2>&1
+   ```
+
+   **Expected:** `PASS: a time in milliseconds stays`, `PASS: the 13-digit Visa test number is hidden`, and no `FAIL:`
+   line.
+3. Then retrieve the record again (so the restore carries the values the install wrote), put the shipped pattern
+   `\b\d(?:[ -]?\d){12,18}\b` back, read the record's `kern__Pattern__c` back, and confirm it equals the shipped text
+   exactly:
+
+   ```bash
+   export SF_SUBSCRIBER_ORG_ALIAS=KernUpgradeSubscriber
+   (cd tmp/card-rule-pattern && sf project retrieve start -o "$SF_SUBSCRIBER_ORG_ALIAS" -m "CustomMetadata:kern__MaskingRule.kern__MaskPaymentCard" --ignore-conflicts)
+   node -e "const fs=require('fs');const f='tmp/card-rule-pattern/retrieved/main/default/customMetadata/kern__MaskingRule.kern__MaskPaymentCard.md-meta.xml';fs.writeFileSync(f,fs.readFileSync(f,'utf8').replace('[- ]?','[ -]?'))"
+   (cd tmp/card-rule-pattern && sf project deploy start -o "$SF_SUBSCRIBER_ORG_ALIAS" -m "CustomMetadata:kern__MaskingRule.kern__MaskPaymentCard" --ignore-conflicts)
+   sf data query -o "$SF_SUBSCRIBER_ORG_ALIAS" -q "SELECT kern__Pattern__c FROM kern__MaskingRule__mdt WHERE DeveloperName = 'MaskPaymentCard' AND NamespacePrefix = 'kern'" --json > tmp/card-rule-pattern/pattern-after-restore.json
+   node -e "const fs=require('fs');const shipped=fs.readFileSync('force-app/main/default/customMetadata/MaskingRule.MaskPaymentCard.md-meta.xml','utf8').match(/<field>Pattern__c<\/field>\s*<value[^>]*>([^<]*)</)[1];const read=require('./tmp/card-rule-pattern/pattern-after-restore.json').result.records[0].kern__Pattern__c;console.log(read===shipped?'PASS: the shipped pattern is back':'FAIL: the pattern reads '+read)"
+   ```
+
+   **Expected:** `PASS: the shipped pattern is back`. The restore is needed because the pattern is part of the rule's
+   fingerprint: until it is put back, `MaskPaymentCard` reads as changed to the masker, the advisor and every later
+   step of the leg (the advisor spot-check, section 37, and the tuned masking rules step of §2.2c, which must stay the
+   only run against changed records).
+
+The results file records the two runs and both pattern read-backs, after the change and after the restore (§2.2c,
+the step **Card rule and a time in milliseconds**).
 
 ```bash
 sf package install -o KernUpgradeSubscriber --package <candidate 04t> --wait 15 --no-prompt
 ```
+
+Straight after the install, do steps 2 and 3 of **Card rule and a time in milliseconds** above.
 
 Before 1.4, send the after-the-upgrade request of item 3 in "Owed at 1.10 release testing": the 1.4 deploy unticks the
 box that request depends on. Then deploy the test artifacts (1.4), and run at minimum on the upgraded org:
@@ -303,14 +343,6 @@ box that request depends on. Then deploy the test artifacts (1.4), and run at mi
 new surface (they double as proof the upgrade delivered the new CMDT records, permission sets, and labels). Record the
 outcome as the upgrade-leg block in the versioned results file. Mind the DevHub's active-scratch-org limit — free a
 superseded org first if creation fails with `LIMIT_EXCEEDED`.
-
-On a leg that started on 1.8.0-11 and ran 84i, on the upgraded org, run section 84j with the command 84i printed
-(a leg that started on 1.9 or later skips 84j, as it skipped 84i), after the 1.4 deploy (it needs the
-upgraded package and the 1.4 test service) and before sections 84g and 84h, or after 84h has deleted its rows: 84j
-counts every row of the same test service since 84i started, so it must not run while 84g's rows are there. It saves an
-Open issue by hand on the call 1.8 saved, runs it again through Retry Selected's Flow action, and waits up to three
-minutes for the job. It must print `SECTION84 PASS` for 84j-1 to 84j-4 and for 84j-cleanup. When it prints
-`SECTION84 PENDING`, run the command it prints 30 seconds later.
 
 From 1.8 on, on the upgraded org, the upgrade delivers the Retry Selected action and its flow but never the list view's
 own action list: search layouts belong to the org once the object is installed, so the API Issues list on an upgraded
@@ -477,14 +509,14 @@ Filter output with: `sf apex run -o $SF_SUBSCRIBER_ORG_ALIAS -f <script> 2>&1 | 
 The **Runner** column says who runs each row. `runner` rows are run by `npm run release:phase2`
 (`release-testing/runner/run-phase2.js`), which scores each section against the count in the Expected column. A
 `by hand` row is never run by the runner: a person runs it with the commands in its note. The by-hand rows are 32, 33,
-40, the load tests 44 to 51, 80 to 84d, 84g to 84j, 86, 87, 89, the section 83 load and the 83b watchdog probe, plus the lock-retry, integration callout and
+40, the load tests 44 to 51, 54e to 54g, 80 to 84d, 84g and 84h, 86, 87, 89, the section 83 load and the 83b watchdog probe, plus the lock-retry, integration callout and
 nested chain launch probes below the table. When a row has two or more counts (`1/1 + 3/3`), they are its scripts'
 counts in the order they run: the launch script first, then its verify script (76c runs twice, so it has two).
 
 | #   | Script                                                                        | Description                                                                                                                                                                                                                                                                                                                               | Runner | Expected |
 |-----|-------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|----------|
 | 1   | `release-testing/scripts/section-1-trigger-lifecycle.apex`                    | Trigger handler lifecycle                                                                                                                                                                                                                                                                                                                 | runner | 6/6 |
-| 2   | `release-testing/scripts/section-2-trigger-bypass.apex`                       | Trigger bypass mechanisms                                                                                                                                                                                                                                                                                                                 | runner | 7/7 |
+| 2   | `release-testing/scripts/section-2-trigger-bypass.apex`                       | Trigger bypass mechanisms; 2h: an API call saved while its trigger is bypassed is stored masked, read back by query, and the bypass is cleared (a bypass skips the trigger actions, never masking). Last verified 2026-11-28 on the no-namespace development org: 2h PASS from a copy with the namespace taken out; 2a to 2g need the subscriber's Account trigger actions, not run there | runner | 8/8 |
 | 3   | `release-testing/scripts/section-3-trigger-feature-flags.apex`                | Trigger + feature flags (requires CMDT state changes)                                                                                                                                                                                                                                                                                     | runner | 8/8      |
 | 4   | `release-testing/scripts/section-4-validation-lifecycle.apex`                 | Validation rule lifecycle                                                                                                                                                                                                                                                                                                                 | runner | 7/7 |
 | 5   | `release-testing/scripts/section-5-validation-bypass.apex`                    | Validation bypass                                                                                                                                                                                                                                                                                                                         | runner | 8/8      |
@@ -542,6 +574,9 @@ counts in the order they run: the launch script first, then its verify script (7
 | 52  | `release-testing/scripts/section-52-edge-dml-builder.apex`                    | Edge cases — `DML_Builder`: partial-save flag, parent-child chain, mixed DML types, error aggregation                                                                                                                                                                                                                                     | runner | 8/8 |
 | 53  | `release-testing/scripts/section-53-edge-qry-builder.apex`                    | Edge cases — `QRY_Builder`: semi-join subqueries, NOT IN, pagination, field set, scope, all rows, for update                                                                                                                                                                                                                              | runner | 10/10 |
 | 54  | `release-testing/scripts/section-54-edge-inbound-api.apex`                    | Edge cases — inbound API: duplicate headers, malformed JSON body, validation-phase abort, missing required fields                                                                                                                                                                                                                         | runner | 4/4 |
+| 54e | `release-testing/scripts/section-54e-switched-off-inbound-launch.apex` | A switched-off inbound API answers nothing, step 1 of 3 (see "Section 54e to 54g note"): with the inbound APIs on, as shipped, a request to the framework's echo service with a new Idempotency-Key completes, and its call stores the answer, proved by query. Last verified 2026-11-28 on the no-namespace development org: 1/1 | by hand | 1/1 |
+| 54f | `release-testing/scripts/section-54f-switched-off-inbound-refused.apex` | Step 2 of 3, after fixture `section54-inbound-apis-disabled`: the same request again gets HTTP 400 with "API has been disabled" and not the stored answer (54f-1); the refused call is Aborted, keeps the key, is marked as a repeat and writes no issue, and the completed call is unchanged (54f-2). Last verified 2026-11-28 on the no-namespace development org: 2/2 | by hand | 2/2 |
+| 54g | `release-testing/scripts/section-54g-switched-off-inbound-restored.apex` | Step 3 of 3, after fixture `section54-inbound-apis-enabled`: the switch is off again, as 54e found it, and the same request gets HTTP 200 with the stored answer (54g-1); the request did not run again, so the completed call is still the only call of the key that is not a repeat (54g-2); the calls of the three steps are deleted, proved by query (54g-3). Last verified 2026-11-28 on the no-namespace development org: 54g-1 and 54g-2 PASS; 54g-3 refused there, because that org's user has no Delete API Records permission | by hand | 3/3 |
 | 55  | `release-testing/scripts/section-55-edge-outbound-failure.apex`               | Edge cases — outbound API failure composition: 4xx and 5xx classification, a 502 to a POST without a key not sent again, retry queueing on 503, status 0, failure-rate injection, RETRY_THEN_LOG; cleanup proves by query that no call or issue is left. Runs inside a MockAllAPIs window (fixture `mock-all-apis-enabled`, restored to `mock-all-apis-disabled`; `npm run release:phase2` does both): each scenario registers its answer through `kern.API_MockFactory`, which stands in for the callout outside a unit test only while the flag is on. | runner | 10/10 |
 | 55  | `release-testing/scripts/section-55-edge-outbound-failure-cleanup.apex` | 30 seconds after section 55: deletes the log entries section 55 wrote (they land after its transaction ends) with any API_EchoSubscriber call and issue of today, and proves by query that none is left. Section 55's header now names the deferrals SubscriberOutboundRetry_TEST and section 84 fulfil, and 55e asserts that a 502 to a POST without a key is not sent again | runner | 1/1 |
 | 56  | `release-testing/scripts/section-56-edge-async-chain.apex`                    | Edge cases — `UTIL_AsyncChain`: `continueOnError`, max-steps guard, error handler context, correlation ID threading (Launch)                                                                                                                                                                                                              | runner | 4/4      |
@@ -556,8 +591,8 @@ counts in the order they run: the launch script first, then its verify script (7
 | 63  | `release-testing/scripts/section-63-edge-resilience-comp.apex`                | Edge cases — `UTIL_CircuitBreaker` + `UTIL_Retry` composition: HALF_OPEN regress, the exception filter, retry exhaustion, LOG_FAILURE, breaker + retry composition, backoff math; cleanup proves by query that no call or issue is left. Runs inside a MockAllAPIs window (fixture `mock-all-apis-enabled`, restored to `mock-all-apis-disabled`; `npm run release:phase2` does both): each scenario registers its answer through `kern.API_MockFactory`, which stands in for the callout outside a unit test only while the flag is on. | runner | 7/7 |
 | 63  | `release-testing/scripts/section-63-edge-resilience-comp-cleanup.apex` | 30 seconds after section 63: deletes the log entries section 63 wrote (the handler's and its S63_ circuit breakers') with any API_EchoSubscriber call and issue of today, and proves by query that none is left. Section 63's header and scenario 63b now prove the exception filter (`UTIL_Retry.dontRetryOnException`) directly | runner | 1/1 |
 | 64  | `release-testing/scripts/section-64-edge-asyncjob-launcher.apex`              | Edge cases — `UTIL_AsynchronousJobLauncher`: max concurrent guard, re-enqueue after failure, job type selection (Launch)                                                                                                                                                                                                                  | runner | 6/6 |
-| 65  | `release-testing/scripts/section-65-bypass-audit-framework-wide.apex`         | Framework-wide bypass audit — bypass events persist to `kern__LogEntry__c` from trigger / query / DML / validation surfaces; query/DML entries carry object-qualified targets (`system-mode:Account` / `sharing:Account`) with `object`/`operation`/`rowCount` context naming the operation that ran under the bypass; `BypassAudit_Enabled` kill-switch is default-on; flood-control detail/rollup shape; a bypass made while the org's log level is ERROR is still kept (65h); the three lower-level saves (`DML_Transaction.setAccessLevel(AccessLevel.SYSTEM_MODE)`, `DML_Transaction.commitWork(false)`, `PROC_ExecuteDML` built with `AccessLevel.SYSTEM_MODE`) each write an entry whose caller is not the fallback (65i). Orchestrated: the audit trail persists asynchronously, so a single-transaction script raced platform-event delivery (launch 65 (3) + 30s persistence wait + verify 65b (8)); see "Section 65 notes" | runner | 11/11    |
-| 66  | `release-testing/scripts/section-66-log-fingerprint.apex`                     | Log-fingerprint flood control (subscriber API) — `kern.LOG_Builder...withFingerprint(key)` collapses repeated entries into one `detail:` sample row + a per-UTC-day `rollup:` counter (`OccurrenceCount__c`); covers flood economy (5 → 2 rows), distinct keys, oversized-key SHA-256 hashing + `fingerprintSource` breadcrumb, reserved-prefix anti-spoofing, and the plain-entry opt-in regression (launch 66 + verify 66b); see "Section 66 notes"                       | runner | 10/10    |
+| 65  | `release-testing/scripts/section-65-bypass-audit-framework-wide.apex`         | Framework-wide bypass audit — bypass events persist to `kern__LogEntry__c` from trigger / query / DML / validation surfaces; query/DML entries carry object-qualified targets (`system-mode:Account` / `sharing:Account`) with `object`/`operation`/`rowCount` context naming the operation that ran under the bypass; `BypassAudit_Enabled` kill-switch is default-on; flood-control detail/rollup shape; a bypass made while the org's log level is ERROR is still kept (65h); the three lower-level saves (`DML_Transaction.setAccessLevel(AccessLevel.SYSTEM_MODE)`, `DML_Transaction.commitWork(false)`, `PROC_ExecuteDML` built with `AccessLevel.SYSTEM_MODE`) each write an entry whose caller is not the fallback (65i); a `TST_Builder` save and a `TST_Factory.insertUser` call from anonymous Apex each write a `system-mode:` entry with the caller `AnonymousBlock` and leave no record (65j, 65k); your own `DML_Transaction` subclass that calls `setAccessLevel` inside `onDMLStarting` gets `UTIL_Exceptions.IllegalStateException` from `commitWork` and saves nothing (65l); your own `DML_Transaction` subclass that overrides `commitWork(Boolean enforceSharing)` to set user mode, as the DML guide shows, saves in user mode through `commitWork()` even when system mode was set before the call (65m). Orchestrated: the audit trail persists asynchronously, so a single-transaction script raced platform-event delivery (launch 65 (6) + 30s persistence wait + verify 65b (12)); see "Section 65 notes" | runner | 18/18    |
+| 66  | `release-testing/scripts/section-66-log-fingerprint.apex`                     | Log-fingerprint flood control (subscriber API) — `kern.LOG_Builder...withFingerprint(key)` collapses repeated entries into one `detail:` sample row + a per-UTC-day `rollup:` counter (`OccurrenceCount__c`); covers flood economy (5 → 2 rows), distinct keys, oversized-key SHA-256 hashing + `fingerprintSource` breadcrumb, reserved-prefix anti-spoofing, the plain-entry opt-in regression, and the same grouping from a Flow (two `kern.FLOW_WriteLog.writeLog` requests with one `fingerprint` → 1 detail + count 2) (launch 66 + verify 66b); see "Section 66 notes" | runner | 11/11    |
 | 67  | `release-testing/scripts/section-67-post-trigger-actions.apex`                | Post-trigger actions — core behaviour: fires once per dispatch (not per record), `Order__c` ascending, touched-SObject context, object-scope filter (Foobar dispatch), entry-criteria skip                                                                                                                                                | runner | 6/6      |
 | 68  | `release-testing/scripts/section-68-post-trigger-actions-flag-gate.apex`      | Post-trigger actions — `RequiredFeatureFlag__c` gate: dormant when off (68), fires when on (68b)                                                                                                                                                                                                                                          | runner | 2/2      |
 | 69  | `release-testing/scripts/section-69-post-trigger-actions-no-dml.apex`         | Post-trigger actions — no-DML contract guard: exception names synchronous DML + the offending action class, originating DML rolls back                                                                                                                                                                                                    | runner | 2/2      |
@@ -586,12 +621,10 @@ counts in the order they run: the launch script first, then its verify script (7
 | 84d | `release-testing/scripts/section-84d-bulk-retry-development-org.apex` | The development-org rehearsal. Section 84d starts the bulk retry through the per-service `CTRL_RetryApiIssue.scheduleBulkRetry(service, delay)`, which is not global, so it runs on the development org; on the subscriber org the same background job is started through the global Flow action `kern.FLOW_RetryApiIssues.retryApiIssues`, which section 86 runs at volume. 84d seeds three Open issues, one marked External System May Have Acted, and schedules the bulk retry; verify 84e 30 seconds later: both unmarked issues sent as one batch with none refused for pending work, the marked issue skipped and the skip logged; then deletes and proves by query; then the 84 log cleanup 30 seconds later | by hand | 1/1 + 3/3 |
 | 84g | `node release-testing/scripts/section-84g-inbound-issue-live.js` | An inbound request that fails, then succeeds when the caller sends it again, over real REST calls to `API_RetryLiveOnHold` (it fails while an Account named "RetryLive hold" exists, the script creates and deletes it). Every request is sent by the running user, because an Idempotency-Key belongs to the user who sent it: a keyed request that failed and its retry with the same body link (Previous Attempt) and resolve the issue; a corrected body with the same key resolves the issue and links to nothing, and the first body sent again is answered 409; deleting a call whose issue is Open is refused with the `DeleteApiCall_OpenIssue` label; a request without a key fails, and the global Flow action `kern.FLOW_RetryApiIssues.retryApiIssues` queues its replay (Launch). Prints `SECTION84 PENDING` and the 84h command with the ids. When a check fails it starts no replay and deletes its own rows, issues first. Needs Kern Administrator on the running user, `API_RetryLiveOnHold`, `REST_RetryLiveOnHold` and `kern__ApiSetting.RetryLiveOnHold` | by hand | 7/7 |
 | 84h | `node release-testing/scripts/section-84h-inbound-replay-live-verify.js` with the arguments 84g printed | Verify, at least 60 seconds after 84g: the replay made one Completed call that holds the body of the failed call and links to it (Previous Attempt), the replayed issue is Resolved and the replay wrote no issue; then checks it finds exactly the calls and issues 84g listed plus the replay's call (a missing or extra row is a FAIL and nothing is deleted), deletes the issues before the calls, then the log entries, and proves it by query. Prints `SECTION84 PENDING`, deletes nothing and exits with code 2 while the replay's job runs (run it again 30 seconds later) | by hand | 3/3 |
-| 84i | `node release-testing/scripts/section-84i-keyless-inbound-call-before-upgrade.js` | Upgrade leg that starts on 1.8.0-11 only (1.3b; a leg starting on 1.9 or later skips it), between the two installs, while the org is on the released version: a request without an Idempotency-Key sent to `API_RetryLiveOnHold` while it is on hold fails, and exactly one Failed call is saved with no key, no hash of its body and the body whole; no issue is written. Prints `SECTION84 PENDING` and the 84j command with the time and the call id. When a check fails it deletes its own rows. Needs Kern Administrator on the running user, and only `API_RetryLiveOnHold`, `REST_RetryLiveOnHold` and `kern__ApiSetting.RetryLiveOnHold` deployed before the upgrade | by hand | 2/2 |
-| 84j | `node release-testing/scripts/section-84j-keyless-inbound-replay-after-upgrade.js` with the arguments 84i printed | Upgrade leg that starts on 1.8.0-11 only (1.3b; a leg starting on 1.9 or later skips it), after the upgrade and the 1.4 deploy, not while 84g's rows are there: saves an Open inbound issue by hand on the call 84i saved (no copy of the request) and runs it through the global Flow action `kern.FLOW_RetryApiIssues.retryApiIssues`; the job Completed, the replay made one Completed call that holds the body of the call 1.8 saved and links to it (Previous Attempt), the issue is Resolved and the replay wrote no issue; then checks it finds exactly those calls and that issue (a missing or extra row is a FAIL and nothing is deleted), deletes the issue before the calls, then the log entries and any hold Account, and proves it by query. Waits up to three minutes for the job; while it still runs, prints `SECTION84 PENDING` with a command to run 30 seconds later, deletes nothing and exits with code 2 | by hand | 5/5 |
 | 85  | `release-testing/scripts/section-85-sharing-defaults.apex` | The sharing default of the four framework objects: API Issue, Log Entry, API Call and Async Chain Execution all read Private on a fresh install (one check, `85a`). Phase 1.3 runs it as shipped; on the upgrade leg (1.3b) a person edits the constant `EXPECTED_API_ISSUE_AND_LOG_ENTRY_DEFAULT` at the top of the script and runs it twice (see 1.3b). The runner runs it as shipped on the fresh-install org | runner | 1/1 |
-| 86  | `release-testing/scripts/section-86-bulk-retry-at-volume.apex` | Bulk retry at volume on the subscriber org, through the global Flow action `kern.FLOW_RetryApiIssues.retryApiIssues`: seeds 450 Open issues (outbound at a Named Credential that does not exist, some marked External System May Have Acted, some whose call is still in progress, and inbound issues of `API_SubscriberCreateAccount`, each linked to a Failed inbound call that holds its request and the SHA-256 hex of its body, as a failed request leaves them) and presses the action once (Launch). Run first. Needs Kern Administrator on the running user, the `RetryLive` handlers and settings of section 84 and no Named Credential `RetryLiveDoesNotExist`, `SubscriberCreateAccount` active with Retry Issues on and Mocking Enabled off (section 27 turns it on and back off), no active masking rule that changes the inbound bodies (76b turns MaskPhoneUS on, 76c off), the RetryOutboundApiCall flow active, and no `RetryLive` rows left from section 84 | by hand | 2/2 |
-| 86b | `release-testing/scripts/section-86b-bulk-retry-at-volume-verify.apex` | Verify, at least 3 minutes after 86: one call per request, each ended Failed with its one retry spent; the issues held back and the ones whose call is in progress stay Open, with the "still in progress" warnings adding up to 10; the 14 Queueables Completed, nothing deferred, no call refused before it left the org. Prints `SECTION86 PENDING` and deletes nothing while a job runs or a call waits for its retry (run it again 30 seconds later); prints the section 86 `PERF_ROW` lines; then deletes the outbound leg | by hand | 7/7 |
-| 86c | `release-testing/scripts/section-86c-bulk-retry-inbound-leg.apex` | After 86b: the inbound issues were replayed and resolved, one Account per replay, and the 240 inbound calls are the 120 seeded calls, still Failed, and one Completed replay call per issue, each linked to a different seeded call (86c-3); then deletes the inbound leg, issues before calls. Precondition for the whole family: an Asynchronous Job Setting record `kern_FLOW_CallApiAsync` with a batch size of 10 on the org before 86 (at the default of 20, twenty inbound replays in one job reach the 150-DML limit: the 1.8 known issue), removed after 86c. Then run `section-84-outbound-retry-live-log-cleanup.apex` for the log entries | by hand | 4/4 |
+| 86  | `release-testing/scripts/section-86-bulk-retry-at-volume.apex` | Bulk retry at volume on the subscriber org, through the global Flow action `kern.FLOW_RetryApiIssues.retryApiIssues`: seeds 445 Open issues (outbound at a Named Credential that does not exist, some marked External System May Have Acted, some whose call is still in progress, and inbound issues of `API_SubscriberCreateAccount`, each linked to a Failed inbound call that holds its request and the SHA-256 hex of its body, as a failed request leaves them) and presses the action once (Launch), at the default job size of 20: it refuses to start while an Asynchronous Job Setting `kern_FLOW_CallApiAsync` exists. The script is a synchronous transaction, so its 14 Queueables are queued at once; a job that takes requests handed back is queued by the finalizer of the job before it, which does not make the chain longer (twelve in a row ran on an Enterprise Edition scratch org). Run first. Needs Kern Administrator on the running user, the `RetryLive` handlers and settings of section 84 and no Named Credential `RetryLiveDoesNotExist`, `SubscriberCreateAccount` active with Retry Issues on and Mocking Enabled off (section 27 turns it on and back off), no active masking rule that changes the inbound bodies (76b turns MaskPhoneUS on, 76c off), the RetryOutboundApiCall flow active, and no `RetryLive` rows left from section 84. Last verified 2026-11-28 on the no-namespace development org: compiles; not run there (see "Section 86 and 87 notes") | by hand | 2/2 |
+| 86b | `release-testing/scripts/section-86b-bulk-retry-at-volume-verify.apex` | Verify, at least 3 minutes after 86: one call per request, each ended Failed with its one retry spent; the issues held back and the ones whose call is in progress stay Open, with the "still in progress" warnings adding up to 5; the 14 Queueables Completed, nothing deferred, no call refused before it left the org; no inbound replay ran in a job that sent a call: the job puts every outbound request first, so one job holds both kinds, and it sent its calls (their records are counted in 86b-1) and handed its 5 inbound issues on to a new job, with one warning (86b-7). Prints `SECTION86 PENDING` and deletes nothing while a job of the run runs or a call waits for its retry (run it again 30 seconds later); prints the section 86 `PERF_ROW` lines; then deletes the outbound leg. Last verified 2026-11-28 on the no-namespace development org: compiles; not run there | by hand | 8/8 |
+| 86c | `release-testing/scripts/section-86c-bulk-retry-inbound-leg.apex` | After 86b, in two stages. Stage 1: the 120 inbound issues were replayed and resolved at the default job size, one Account per replay, and the 240 inbound calls are the 120 seeded calls, still Failed, and one Completed replay call per issue, each linked to a different seeded call (86c-3); no job of the run failed, the jobs that took requests handed back included (86c-4, read from `AsyncApexJob`); deletes the inbound leg, issues before calls; then starts the run of `API_RetryLiveCostlyInbound`, a handler too costly for its job: 6 inbound issues in one job, whose fifth replay goes over the limit of 150 DML statements (86c-5). Stage 2, on a later run: that job failed on the DML statement limit (86c-6), its 6 requests ran again, each in a new job of its own (86c-7), and all 6 were resolved, each with its Account and one replay call (86c-8); then deletes the costly run. Prints `SECTION86 PENDING` and deletes nothing while a job of the run runs (run it again 30 seconds later). Needs `API_RetryLiveCostlyInbound` and its setting `RetryLiveCostlyInbound` from Phase 1.4. Then run `section-84-outbound-retry-live-log-cleanup.apex` for the log entries. Last verified 2026-11-28 on the no-namespace development org: stage 2 4/4; stage 1's cleanup and 86c-5 PASS with a stand-in handoff row, 86c-1 to 86c-3 not run there | by hand | 6/6 + 4/4 |
 | 87  | `release-testing/scripts/section-87-purge-at-volume.apex` | Purge at volume: tops up a seed of 5,000 API calls back-dated more than 365 days (needs the audit-field recipe of Phase 1.4 and Kern Administrator) and, on the run that completes the seed, schedules the purge job. Earlier runs print one `SECTION87 PENDING` line: run it again until the two PASS lines print. **Destructive:** the purge deletes every API call older than 365 days on the org; run it only on a fresh scratch org | by hand | 2/2 |
 | 87b | `release-testing/scripts/section-87b-purge-at-volume-verify.apex` | Verify, at least 4 minutes after the run of 87 that scheduled the job: no API call older than 365 days is left, the purge's batches all Completed, and no "Delete API Records" refusal was logged; prints `SECTION87 PENDING` and deletes nothing until the job has fired and its batches ended (run it again 30 seconds later), for at most about 10 minutes after the job's time; after that it prints its FAIL lines; prints the section 87 `PERF_ROW` lines; then deletes the scheduled job row and any seeded row left | by hand | 4/4 |
 | 88  | `release-testing/scripts/elastic-limits-probe/README.md` | Elastic async limits probe, **on demand only**: run it on a release candidate while Salesforce elastic limits is a beta, and once when it reaches general availability, never in a normal release run. It lowers the org's 24-hour async Apex job limit with the non-production override, drives each Kern async path (outbound send and retry, the job launcher and its delayed dispatch, a chain launch and hop, the watchdog, the job runner's check and Run now) past it with elastic limits off and then on, times bursts of slow plain jobs under the limit and in the elastic band, and ends by putting the settings back (a blank override, not 0) and deleting its classes and rows. Use one org that nothing else uses during the run, and set the override from the executions already used in the rolling window. Record per path and limit state: refused, accepted, run or failed with times; `DailyAsyncApexExecutions`, `DailyAsyncApexElasticExecutions` and `DailyAsyncApexProcessed`; the burst elapsed times; and the restore read-back (maximum back, elastic limits off, no probe classes or rows) | by hand | on demand |
@@ -656,6 +689,25 @@ STRING;TEXTAREA with a never-match sentinel pattern and wires to `ApiCall__c.URL
 the type-filter mismatch is what the framework warns on. Using a dedicated test rule (instead of
 MaskSecretKeys) because specific-field targets shadow rule-matched wildcards by rule+caller key — wiring a
 specific target for a shipped rule would break that rule's masking on other fields.
+
+**Section 54e to 54g note (a switched-off inbound API answers nothing, run by hand):** three scripts and two fixture
+deploys, run in this order as the same user, who needs Kern Administrator:
+
+1. `sf apex run -o $SF_SUBSCRIBER_ORG_ALIAS -f release-testing/scripts/section-54e-switched-off-inbound-launch.apex` (1/1)
+2. `node release-testing/runner/cmdt-deployer.js section54-inbound-apis-disabled` (turns the packaged
+   `DisableAllInboundAPIs` flag on: every inbound API of the org is switched off from here)
+3. `sf apex run -o $SF_SUBSCRIBER_ORG_ALIAS -f release-testing/scripts/section-54f-switched-off-inbound-refused.apex` (2/2)
+4. `node release-testing/runner/cmdt-deployer.js section54-inbound-apis-enabled` (puts the flag back as shipped)
+5. `sf apex run -o $SF_SUBSCRIBER_ORG_ALIAS -f release-testing/scripts/section-54g-switched-off-inbound-restored.apex` (3/3)
+
+Run step 4 whatever step 3 printed, before anything else runs on the org: while the flag is on, every inbound section
+fails. The scripts use the framework's own echo service (`kern.REST_Echo`, setting `Echo`), which ships active with
+Idempotency Enabled ticked. 54e deletes the calls an earlier unfinished run left; 54g deletes the calls of the three
+steps.
+If 54f is run again, start again from 54e (with the flag back as shipped), which deletes the calls of the earlier run:
+54g expects exactly one refused repeat.
+The framework's own trigger settings ship protected, so a subscriber cannot tick Bypass Execution on them: Bypass
+Execution as a masking switch is proved on the development org, not on the installed package.
 
 **Section 76 note:** Orchestrated round-trip — the runner deploys advisor-format CMDT bundles from
 `release-testing/e2e/fixtures/masking-advisor-bundles/` between scripts using the Data Masking Advisor
@@ -797,8 +849,13 @@ sf apex run -o $SF_SUBSCRIBER_ORG_ALIAS -f release-testing/scripts/section-82c-j
 **Section 86 and 87 notes (bulk retry and purge at volume, run by hand):** each script's header lists its
 preconditions in full; the table rows give the short form. Order and timing:
 
-- Run sections 84, 84b and the 84 log cleanup first, then 86, 86b, 86c and the 84 log cleanup again. 84 and 86 read
-  the same `RetryLive` rows, so never interleave them; 86 refuses to start while `RetryLive` rows are left.
+- Run sections 84, 84b and the 84 log cleanup first, then 86, 86b, 86c (stage 1, then stage 2) and the 84 log cleanup
+  again. 84 and 86 read the same `RetryLive` rows, so never interleave them; 86 refuses to start while `RetryLive` rows
+  are left.
+- Section 86 proves the default job size: delete any Asynchronous Job Setting `kern_FLOW_CallApiAsync` before it
+  (an earlier release leg made one with a batch size of 10); 86 refuses to start while one exists.
+- From 1.13 section 86 selects 445 issues (5 with a call in progress, not 10), so the PERF metric `issuesSelected` is
+  445. The history is keyed by version, so 1.13 starts a new baseline.
 - Run section 50b after the cleanups of 84 and 86: its check that the current user raised no API issue today fails
   while their issues are still there.
 - Section 87 is destructive by design: its purge deletes every API call older than 365 days on the org. Run it on the
@@ -809,6 +866,8 @@ sf apex run -o $SF_SUBSCRIBER_ORG_ALIAS -f release-testing/scripts/section-86-bu
 sleep 180
 sf apex run -o $SF_SUBSCRIBER_ORG_ALIAS -f release-testing/scripts/section-86b-bulk-retry-at-volume-verify.apex 2>&1 | grep USER_DEBUG
 sf apex run -o $SF_SUBSCRIBER_ORG_ALIAS -f release-testing/scripts/section-86c-bulk-retry-inbound-leg.apex 2>&1 | grep USER_DEBUG
+sleep 90
+sf apex run -o $SF_SUBSCRIBER_ORG_ALIAS -f release-testing/scripts/section-86c-bulk-retry-inbound-leg.apex 2>&1 | grep USER_DEBUG
 sleep 30
 sf apex run -o $SF_SUBSCRIBER_ORG_ALIAS -f release-testing/scripts/section-84-outbound-retry-live-log-cleanup.apex 2>&1 | grep USER_DEBUG
 
@@ -817,7 +876,18 @@ sleep 240
 sf apex run -o $SF_SUBSCRIBER_ORG_ALIAS -f release-testing/scripts/section-87b-purge-at-volume-verify.apex 2>&1 | grep USER_DEBUG
 ```
 
-Run 86b again every 30 seconds while it prints `SECTION86 PENDING`, and 86c the same way. Run 87 again while it prints
+Run 86b again every 30 seconds while it prints `SECTION86 PENDING`, and 86c the same way. 86c runs at least twice:
+the run that prints its stage 1 lines ends with 86c-5, which starts the costly run; run it again until it prints the
+stage 2 lines (86c-6 to 86c-8 and 86c-costly-cleanup).
+
+Last verified 2026-11-28 on the no-namespace development org, from copies with the namespace taken out. Sections 86
+and 86b compile but were not run: that org has no `API_RetryLiveGet`, `API_SubscriberCreateAccount` or their
+settings. For 86c, `API_RetryLiveCostlyInbound` and its setting were deployed by name and removed after, and a stand-in
+for the handoff row of section 86 let stage 1 run: 86c-1 to 86c-3 printed FAIL because section 86 had not run, 86c-4,
+86c-cleanup and 86c-5 printed PASS. Stage 2, 90 seconds later, printed `4 passed, 0 failed`: one job failed with `Too
+many DML statements: 151`, its 6 requests ran again in 6 jobs, and all 6 were resolved. No row of the run was left.
+
+Run 87 again while it prints
 `SECTION87 PENDING` (each run tops the seed up); the 4-minute wait starts at the run that prints its two PASS lines.
 87b waits for at most about 10 minutes after the job's time; after that it prints its FAIL lines instead of PENDING.
 Harvest the `PERF_ROW` lines of 86b and 87b with Phase 2.5.
@@ -970,8 +1040,8 @@ watchdog's schedule was made and stopped before it fired. `--restore-only` on th
 written and reviewed before the 1.8 package was built, and have never run against an installed package; so was V155
 (added 2026-10-01), in which a Standard User holding only the Kern Job Runner Management permission set creates a job,
 puts it on the runner and runs it now, and finds no Delete and no edit on the platform job id; so was V156 (added
-2026-10-03), in which a class deployed after the editor stored its list is typed in and accepted, and a name no
-deployed class has is refused under the field; and V157 (added 2026-10-03), which walks the Scheduled Jobs Fast
+2026-10-03), in which the class field checks a typed name: a class missing from the list the field opens with is
+typed in and accepted, and a name no deployed class has is refused under the field; and V157 (added 2026-10-03), which walks the Scheduled Jobs Fast
 Start's screen steps by the labels the guide names; it needs FastStart_ScheduledJob_DEMO from Phase 1.4. They are
 owed in the first 1.8 release-testing cycle, in this order: `npm run test:e2e:part1` (V1's eleven checks on a
 fresh org, the three job-runner rows among them), `npm run test:e2e:part4 -- --grep "V138|V156" --no-deps`, `npm run test:e2e:part11`,
@@ -1230,6 +1300,133 @@ first run against the installed package.
    changed (1.1), `QRY_Builder_TEST.shouldKeepTheQueryTextForReleasedFieldNameShapes` passes. Its cases include a field name
    that carries the package namespace in a condition, a sort and a grouping, and parent field paths, so it proves the check
    accepts every name shape a namespaced org writes. A failure in it stops the release.
+
+**Owed at 1.13 release testing (recorded 2026-11-28):**
+1. The Send Email flow sets the sender type on the upgrade leg (1.3b). In 1.13 the packaged flow `SendEmailService`
+   tells its two email actions whether to send from an org-wide address or from the running user. Before 1.13 it did not,
+   so Salesforce sent from the running user even when the caller named an org-wide address. If the upgrade installs the
+   new version without making it the active one, the org still runs the old flow. On `KernUpgradeSubscriber`, after the
+   upgrade to the 1.13 candidate and before 1.4, run from `<repo-root>`:
+
+   ```bash
+   sf data query -o KernUpgradeSubscriber --use-tooling-api -q "SELECT Id, ActiveVersionId, LatestVersionId FROM FlowDefinition WHERE DeveloperName = 'SendEmailService' AND NamespacePrefix = 'kern'" --json > tmp/send-email-flow-definition.json
+   ```
+
+   Open the file and copy `ActiveVersionId`. Then read that version, with the Id in place of `<ActiveVersionId>`:
+
+   ```bash
+   sf data query -o KernUpgradeSubscriber --use-tooling-api -q "SELECT Id, VersionNumber, Status, Metadata FROM Flow WHERE Id = '<ActiveVersionId>'" --json > tmp/send-email-flow-version.json
+   ```
+
+   When the file holds the flow's `Metadata`, record that both email actions have a `senderType` input. Salesforce may
+   not let you read a packaged flow's `Metadata`; then record "unreadable" and go on. **Stop rule:** the decision rests
+   on `ActiveVersionId` and `LatestVersionId`. If they differ, stop the release and bring it to the maintainer. Never
+   activate the version by hand to pass this item.
+
+   Read the run mode of the same version in a query of its own, so an unreadable `Metadata` cannot hide it:
+
+   ```bash
+   sf data query -o KernUpgradeSubscriber --use-tooling-api -q "SELECT Id, RunInMode FROM Flow WHERE Id = '<ActiveVersionId>'" --json > tmp/send-email-flow-run-mode.json
+   ```
+
+   Record `RunInMode`. In 1.13 the flow runs as the running user (`UserMode`), so Salesforce itself checks whether that
+   user may use a restricted org-wide address, even when KernDX's Apex starts the flow. **Stop rule:** any value other
+   than `UserMode` stops the release.
+
+   Then make one real send. It stands alone and needs a mailbox you can read:
+   - In Setup, Organization-Wide Addresses, add an address on the upgraded org for that mailbox. Select "Allow All
+     Profiles to Use this From Address". Click the verification link the mailbox receives.
+   - Create one Foobar record:
+
+     ```bash
+     sf data create record -o KernUpgradeSubscriber -s kern__Foobar__c -v "Name='Sender check'" --json > tmp/send-email-foobar.json
+     ```
+
+   - Save this as `tmp/send-email-sender-check.apex`. Put your mailbox in `toAddress`, the org-wide address you added
+     in `orgWideEmailAddress` typed all in upper case (KernDX must find it whatever its case and send the spelling
+     Setup stores), and the new record's Id (from `tmp/send-email-foobar.json`) in `whatId`. The template name is the
+     package template's API name, `ExampleForTesting`, without the `kern` prefix:
+
+     ```apex
+     kern.FLOW_SendEmail.DTO_Request request = new kern.FLOW_SendEmail.DTO_Request();
+     request.toAddress = '<your mailbox>';
+     request.templateUniqueName = 'ExampleForTesting';
+     request.orgWideEmailAddress = '<THE ORG-WIDE ADDRESS YOU ADDED, IN UPPER CASE>';
+     request.whatId = '<the Foobar record Id>';
+     request.saveAsActivity = false;
+     List<kern.FLOW_SendEmail.DTO_Response> responses = kern.FLOW_SendEmail.sendEmail(new List<kern.FLOW_SendEmail.DTO_Request> {request});
+     Assert.isTrue(responses[0].success, 'Expected the send to succeed: ' + responses[0].errors);
+     ```
+
+   - Run it:
+
+     ```bash
+     sf apex run -o KernUpgradeSubscriber -f tmp/send-email-sender-check.apex --json > tmp/send-email-sender-check.json
+     ```
+
+   Open the email in the mailbox and record the sender. **Stop rule:** an email from anyone other than the org-wide
+   address you added stops the release. If the run fails because email deliverability is off or restricted, or because
+   the org's daily email limit is reached (a scratch org may send 15 emails a day, counted by GMT day), the org is the
+   cause, not the package: fix the setting or wait for the next GMT day, then send again.
+
+   Then check that a flow built in Flow Builder may leave the sender empty. In 1.13 Sender Org Wide Email Address is
+   no longer a required input, and only an upgraded org proves that Flow Builder accepts it empty:
+   - In Setup, Flows, create a new Autolaunched Flow (No Trigger). Add an Action element and pick "Send Email
+     (Flow-Delegated) and Log Activity". Set To Address or Target WhoId to your mailbox, Email Template Unique Name to
+     `ExampleForTesting`, Related To WhatId to the Foobar record Id, and Save as Activity to false. Leave Sender Org
+     Wide Email Address empty (do not include it). Save the flow as `Send Email Empty Sender Check`.
+   - Click Debug and Run. Record the action's Send Successful and Errors from the debug panel.
+
+   Expect Send Successful true, Errors empty, no fault, and an email from the running user (it arrives only when that
+   user's own email address is verified). **Stop rule:** Flow Builder refusing to save the flow with the sender empty,
+   a fault, or Send Successful false stops the release, unless the cause is the org (deliverability or the daily limit,
+   as above). Delete the flow afterwards.
+
+   Then check that a user without the Run Flows permission can still send when a record save calls KernDX's action.
+   The flow `SendEmailService` runs as the running user, so this proves Salesforce runs it for a user who may not run
+   flows:
+   - Create the user:
+
+     ```bash
+     sf org create user -o KernUpgradeSubscriber -a KernUpgradeNoRunFlows profileName="Standard User" Email="<your mailbox>" --json > tmp/send-email-no-run-flows-user.json
+     ```
+
+   - In Setup, check that the Standard User profile does not grant Run Flows. Create a permission set
+     `Send Email Check` with Apex Class Access to `kern.FLOW_SendEmail` and nothing else, and assign it to the new user.
+     Check on the user's record that no other permission set or group grants Run Flows.
+     If the Standard User profile does grant Run Flows, clone the profile, untick Run Flows on the clone, assign the
+     clone to the new user, and then continue.
+   - In Classic Email Templates, create a text template in the folder "Unfiled Public Classic Email Templates" (every
+     user can read it), unique name `Sender_Check_Template`, with Available For Use selected.
+   - In Setup, Flows, create a Record-Triggered Flow on Account, run when a record is created, with the condition
+     Account Name starts with `Sender check`, optimised for Actions and Related Records. Add the Action "Send Email
+     (Flow-Delegated) and Log Activity": To Address or Target WhoId your mailbox, Email Template Unique Name
+     `Sender_Check_Template`, Related To WhatId `{!$Record.Id}`, Sender Org Wide Email Address the org-wide address you
+     added, Save as Activity false. Save it as `Send Email No Run Flows Check` and activate it.
+   - Save an Account as the new user:
+
+     ```bash
+     sf api request rest -o KernUpgradeNoRunFlows "/services/data/v68.0/sobjects/Account" --method POST --body "{\"Name\":\"Sender check without Run Flows\"}" > tmp/send-email-no-run-flows-save.json
+     ```
+
+   Expect `"success": true` in the file, no flow fault, and an email from the org-wide address you added. **Stop
+   rule:** a failed save, a flow fault, or no email stops the release, unless the cause is the org (deliverability or
+   the daily limit, as above). Afterwards deactivate and delete the flow, delete the Account and the template, and
+   deactivate the user.
+2. The component access checks under the `kern` namespace (recorded 2026-12-01). The development org has no namespace,
+   so it cannot prove how the checks read a class or field name that carries one. In the namespaced run of the classes
+   1.13 changed (1.1), these four test classes pass in full: `CTRL_ExecuteSearch_TEST` (its two-part name test
+   `shouldLookUpTheNamespacedClassBeforeTheOuterClass` and its three-part name test
+   `shouldRunAnInnerSearchClassThroughItsOuterClass`),
+   `CTRL_FieldSet_TEST`, `CTRL_SObjectInformation_TEST` and `UTIL_SObjectDescribe_TEST` (the field-path checks match
+   relationship names that carry the namespace). A failure in any of them stops the release.
+
+3. The Scheduled Job editor does not suggest a name twice (added 2026-12-02). One filter leaves out the names the field
+   already holds, and no unit test proves it any more. On the subscriber org with the package installed, as a user who
+   may edit scheduled jobs: open the editor, type part of the name of one of the org's own Schedulable classes, pick it,
+   type the same part again, and check that the picked name is not suggested a second time. Record the result. The
+   fuller check with a class in a third namespace needs a fixture package and is not repeated here. If the name is
+   suggested twice, record it and ask the maintainer.
 
 **Section 67-70 notes (post-trigger actions):** Serial CMDT-state-fixture sections (model: sections 42/43)
 gated behind `RequiredFeatureFlag__c = EnablePostActionReleaseTest`, which ships OFF so the release-test
@@ -1673,7 +1870,7 @@ for `dml|system-mode:Account` (section 35g emits the same identity earlier), in 
 target/object presence — flood-control rollup bumps keep the FIRST occurrence's `operation`/`rowCount`
 context, so those values are only asserted when the window holds a fresh `detail:bypass:` row for the key.
 
-Two more checks, proved by 65b:
+More checks, proved by 65b:
 
 - **65i, the three lower-level saves.** The launch calls each one as your own code would:
   `kern.DML_Transaction.setAccessLevel(AccessLevel.SYSTEM_MODE)` and `commitWork()` on a Contact insert,
@@ -1694,11 +1891,65 @@ Two more checks, proved by 65b:
   It prints a FAIL line when the level in force for the running user is not ERROR (a user or profile row of
   `kern__LogSetting__c` wins over the org-wide row) or the threshold was not put back.
   65b prints `PASS: 65h — the bypass made at log level ERROR was kept (detail:bypass: row, target Section65ErrorLevel…)`.
+- **65j and 65k, the test builders from anonymous Apex.** Outside a test the builders save in system mode and record it.
+  The launch saves one Product2 with `kern.TST_Builder` (a new random name, `Section65Builder<16 hex characters>`) and
+  deletes it at once. It then inserts one `Standard User` with `kern.TST_Factory.insertUser`, after a savepoint, and rolls
+  the insert back at once: a user cannot be deleted, and the bypass entry is published at once, so the rollback does not
+  remove it. The launch prints `PASS: 65j-launch — …` and `PASS: 65k-launch — …`; the handoff row carries the product name
+  and the username. No other script under `release-testing/scripts` saves a Product2 or a User in system mode or through a
+  builder, so these targets do not share a fingerprint with another section. 65k needs one free Salesforce licence seat for
+  a moment; a licence error on its insert is the org, not the package. 65b expects `dml|system-mode:Product2` and
+  `dml|system-mode:User` in the window, each naming its object and the caller `AnonymousBlock`, with operation=insert and
+  rowCount=1 when the window holds a fresh `detail:bypass:` row. A repeat on the same day counts on the rollup row. It
+  also proves by query that no product and no user with the handoff's names is left, and prints
+  `PASS: 65j — the test builder save wrote dml|system-mode:Product2 with the caller AnonymousBlock (…); no record left`
+  and the same line for 65k. Kern 1.12 writes no entry for the builders' saves, so on 1.12 65b should print
+  `FAIL: 65j — dml|system-mode:Product2 missing` (and the same for 65k); this has not been run on 1.12.
+- **65l, a level change refused while a save runs.** The launch declares its own class that extends
+  `kern.DML_Transaction` and calls `setAccessLevel(System.AccessLevel.SYSTEM_MODE)` inside `onDMLStarting`, then saves one
+  Contact with a new random name (`Section65Refused<16 hex characters>`). `commitWork` throws
+  `kern.UTIL_Exceptions.IllegalStateException`. The launch prints the outcome on a `65l-launch` line and puts it in the
+  handoff row, with the exception's message. 65b checks that the outcome is that exception (its name built from a class
+  token), that the message is `The access level cannot be changed while the save is running. Set it before calling
+  commitWork.`, and proves by query that no Contact has the name, then prints `PASS: 65l — commitWork threw
+  kern.UTIL_Exceptions.IllegalStateException with its message for the level change inside onDMLStarting, and no Contact
+  Section65Refused… was saved`. Kern 1.12 does not refuse the change, so on 1.12 65b should print `FAIL: 65l — commitWork
+  ended with: commitWork returned without an exception …`, and 65b deletes the Contact the save left; this has not been
+  run on 1.12.
+- **65m, the level set by a `commitWork` override, as the DML guide shows.** The launch declares its own class that
+  extends `kern.DML_Transaction`, written as the guide's example with only the class name changed: it overrides
+  `commitWork(Boolean enforceSharing)`, calls `setAccessLevel(System.AccessLevel.USER_MODE)`, then
+  `super.commitWork(enforceSharing)`. The launch sets system mode on the transaction first, registers one Opportunity with
+  a new random name (`Section65UserMode<16 hex characters>`), and calls the no-argument `commitWork()`. The save works,
+  the launch deletes the Opportunity at once and prints `PASS: 65m-launch — …`; the handoff row carries the name. A save
+  in system mode writes a `system-mode:Opportunity` bypass entry, so 65b checks that the window holds no
+  `dml|system-mode:Opportunity` and no `dml|sharing:Opportunity` entry. 65b waits for the 65h entry, which the launch
+  publishes after this save, so a missing entry is not a slow delivery, and no other script under `release-testing/scripts` saves an
+  Opportunity. It also proves by query that no Opportunity with the handoff's name is left, then prints
+  `PASS: 65m — the save through the commitWork override ran in user mode: …`. When the override's level does not take,
+  65b prints `FAIL: 65m — dml|system-mode:Opportunity was written, with the caller Section65UserModeTransaction.commitWork`.
+  Kern 1.12 already lets the override set the level, so 65m should pass on 1.12 too; this has not been run on 1.12.
 
 Last verified 2026-11-09 on the subscriber scratch org with Kern 1.11.0-1 installed (the `kern` form; 65h needs 1.12): the
 launch passed every check and put the threshold back to DEBUG. 65b printed PASS for 65a to 65e and 65g, and
 `FAIL: 65h — no detail:bypass: row for the bypass made at log level ERROR (target Section65ErrorLevel0e8225a9ae4a3d9f)`.
 That FAIL is the 1.11 behaviour: 1.11 writes a bypass entry at level WARN, so a log level of ERROR drops it.
+
+65j to 65l: last checked 2026-11-28 on the development org, which has no namespace, from a copy of both scripts with every
+`kern__` and `kern.` removed (`sed 's/kern__//g; s/kern\.//g'` into `tmp/`; the scripts themselves were not changed for
+the run). This checks the scripts' syntax and logic only, not the installed package. The launch printed PASS for
+65j-launch, 65k-launch, 65h-launch, 65-launch and 65f, and `65l-launch — … ended with:
+UTIL_Exceptions.IllegalStateException`. About 20 seconds later 65b printed PASS for 65a to 65e, 65g to 65l, each of 65j
+and 65k on a fresh detail row with the caller `AnonymousBlock`, and removed its handoff row. No product, user, refused
+Contact or handoff row was left. The section does not remove the 65d Account or the two 65i Contacts, so they were
+deleted by hand after the run. The first run on the installed package is on the next release leg.
+
+65m: last checked 2026-11-28 on the development org, in the same way. The launch compiled with the class declared as
+`public with sharing` inside the anonymous script and printed PASS for 65j-launch, 65k-launch, 65m-launch, 65h-launch,
+65-launch and 65f. 65b printed 12 PASS lines, 65m among them. A second launch from a copy without the override's
+`setAccessLevel` line made 65b print `FAIL: 65m — dml|system-mode:Opportunity was written, with the caller
+Section65UserModeTransaction.commitWork`, so the check sees a save that runs in system mode. No Opportunity, product,
+refused Contact or handoff row was left, and the 65d Accounts and 65i Contacts of both runs were deleted by hand.
 
 `npm run release:phase2` handles the launch + 30s wait + verify (`runSection65`); manually:
 
@@ -1720,6 +1971,11 @@ reads the handoff and asserts the persisted shape: 5 occurrences collapse to **1
 (`OccurrenceCount__c = 5`), a distinct key gets its own rows, an oversized (>200-char) key is SHA-256 hashed with
 the original recoverable via the `fingerprintSource` breadcrumb, a subscriber-supplied reserved `bypass:` key is
 hashed (no verbatim `detail:bypass:` row — anti-spoofing), and a plain entry persists with blank `Fingerprint__c`.
+Section 66 also sends two requests with one `fingerprint` through the Flow action `kern.FLOW_WriteLog.writeLog`
+(the class and method field carries the run marker); 66b checks they give **1 detail + 1 rollup**
+(`OccurrenceCount__c = 2`), so a Flow gets the same flood control as Apex. The launch script sets the input from
+your namespace, so it compiles only while `fingerprint` is `global`: if it is not, the whole section fails to compile
+and scores 0/11.
 Every key carries a per-run timestamp so concurrent / repeated runs never collide, and 66b deletes its rows +
 handoff on completion.
 
@@ -2450,18 +2706,13 @@ like). Subscriber orgs legitimately persist their own rows (e.g. flood-controlle
 kern test transactions, so count assertions must be scoped to the test's own `ClassMethod__c` or fingerprint key —
 a genuine regression still fails the scoped count because duplicated rows share the test's key.
 
-**Shipped-default caveat (tuned-org pins).** Package tests pin shipped CMDT defaults at two strictness levels:
-
-- The **card-rule pair** (`MaskPaymentCard` / the `MaskCreditCard` it replaces) uses *guarded* pins: strict
-  shipped-value assertions apply only while both rules carry this version's descriptions; otherwise those tests
-  assert the cross-generation invariant instead. The descriptions have not changed since 1.11, so in an org that came
-  through 1.11 the guard does not tell a tuned org apart: a changed `MaskCreditCard` failure action fails
-  `shouldShipBothCardRulesOnWriteFailureMarker` (seen at 1.12.0-3, 1.13 row 383). Treat that failure like the
-  unguarded pins below.
-- The **other 16 masking rules** (and other shipped CMDT defaults) carry *unguarded* strict pins. In an org where
-  the subscriber tuned one of those records, the corresponding pins fail **by design** — the failure means "this
-  org diverged from shipped defaults", not "the package regressed". Confirm the org's tuning explains the failure
-  before treating it as a defect. Converting the remaining pins to the guarded shape is a tracked follow-up.
+**Shipped-default caveat (tuned masking rules).** No masking rule or masking target test fails in an org whose admin
+tuned a shipped rule or target. The tests run on copies of the shipped rules that they build themselves, and on
+their own targets, not on the org's records. The shipped values are checked in the KernDX repository on every
+commit, outside any org. Other shipped CMDT defaults
+keep their *unguarded* strict pins. In an org where the subscriber tuned one of those records, the corresponding pins
+fail **by design**: the failure means "this org diverged from shipped defaults", not "the package regressed". Confirm
+the org's tuning explains the failure before treating it as a defect.
 
 ### 2.2c Upgrade-Path Gate (upgraded-org context)
 
@@ -2484,7 +2735,8 @@ The matrix below proves the arrival of `MaskPaymentCard` beside `MaskCreditCard`
 or earlier. A leg that starts on 1.8 already has both rules; from 1.9 on, the upgrade leg instead proves that the upgraded
 org keeps its own masking values (the rules on Log and Continue, the card rules on Block DML, `MaskJwt` off, the card targets
 active) and that the release note's upgrade step switches them to the shipped defaults, and it records each outcome (first
-run 2026-10-20, 1.8.0-11 to 1.9.0-4, PASS).
+run 2026-10-20, 1.8.0-11 to 1.9.0-4, PASS). Step 6, the card rule and a time in milliseconds, runs on every upgrade
+leg, since the leg always starts on the last released version.
 
 1. **Pristine predecessor.** Upgrade, then assert: `MaskPaymentCard` + its 4 targets arrived AND each target's
    `Rule__c` resolves to the successor record (closes the dangling-reference failure mode); `MaskCreditCard` still
@@ -2493,7 +2745,7 @@ run 2026-10-20, 1.8.0-11 to 1.9.0-4, PASS).
    `RunAllTestsInOrg` zero failures.
 2. **Tuned predecessor.** Tune `MaskCreditCard` (e.g. `Replacement__c`) before the upgrade. Post-upgrade the tuned
    rule still fires on framework surfaces and the successor coexists (no takeover); `RunAllTestsInOrg` zero
-   failures in the tuned org (the guarded pins flip to the cross-generation invariant).
+   failures in the tuned org (the masking tests run on copies of the shipped rules, so a tuned rule cannot fail them).
 3. **Successor deactivation.** Deactivate `MaskPaymentCard` after the upgrade → the predecessor's targets resume
    the framework-object work on their own (no coverage hole). Verify with a targeted probe (a 16-digit Luhn-valid
    card on a framework surface still redacts via the resumed `MaskCreditCard`) and re-run `RunAllTestsInOrg`.
@@ -2505,6 +2757,22 @@ run 2026-10-20, 1.8.0-11 to 1.9.0-4, PASS).
    the BlockDml availability impact.
 5. **DeveloperControlled value-change probe.** Pin the platform's CMDT upgrade semantics empirically:
    subscriber-touched values stay, untouched values and new records/fields arrive.
+6. **Card rule and a time in milliseconds (every upgrade leg).** Both runs of
+   `release-testing/scripts/masking-card-rule-timestamp.apex` and the restore of the shipped pattern happen in 1.3b,
+   in the paragraph of the same name: one run before the candidate install on a changed pattern, one straight after
+   it, then the shipped pattern put back. The results file records the two runs and both pattern read-backs, after
+   the change and after the restore.
+7. **Tuned masking rules (run last on the leg).** Seed the tuned set below as a state deploy with namespace-qualified
+   record names (the record-name discipline below the matrix), then run the §2.2b command. **Expected:** zero
+   failures in the package's tests (`kern` namespace). Two of the org's own tests fail by design, because they read the
+   org's live `MaskSecretKeys` rule, which the tuned set changes: `DocumentationSamplesGuideDetails_TEST.dataMaskingSampleSavesBothPartsOfMessage`
+   and `DocumentationSamplesGuides_TEST.dataMaskingSampleSavesMaskedMessage` (measured on the 1.13.0-3 leg). Any other
+   failure is a finding. Run it after every other step of the leg, so no later step sees the tuned values. It is the only run of
+   the package tests against the full tuned set on an installed package. The tuned set: `MaskCreditCard` on, with
+   failure action Block DML; `MaskEmail` replacement `hidden@$1`; `MaskJwt` off, with minimum input length 30; the
+   targets `ApiCall_All_Jwt`, `ApiCall_All_PaymentCard` and `ApiCall_All_Secret` off; `MaskSecretKeys` pattern
+   `^(password)$`; `MaskFreeText` pattern `^(?s).+$`; `MaskSwiftBic` failure action Write Failure Marker;
+   `MaskAddress` replacement `[HIDDEN]`.
 
 **Record-name discipline for the upgrade legs' state deploys:** subscriber-side edits to MANAGED CMDT records
 MUST use the namespace-qualified record name (`kern__MaskingRule.kern__MaskPaymentCard`). The unprefixed form
@@ -2730,7 +2998,7 @@ commands.
 
 ## Phase 3 — Visual Tests (Playwright E2E)
 
-Phase 3 is fully automated by Playwright. The 132 visual checks (numbered V1 through V160, with gaps between
+Phase 3 is fully automated by Playwright. The 133 visual checks (numbered V1 through V161, with gaps between
 part groups) run in a headless browser against the subscriber scratch org.
 
 ### Running Phase 3
@@ -2811,18 +3079,18 @@ and V142 (part10) runs but skips its Framework-origin branch there and says so i
 | `part1-app-core.spec.js`           | V1-V5, V1b-V1k    | App Home, Health Check sections + customize flow, Chain Watchdog one-click schedule and its editor, Log Entries, Scheduled Jobs, API Harness, API Calls and the Aborted list view |
 | `part2-api-config.spec.js`         | V6-V10, V158-V159 | Echo results, API Issues, Streaming Monitor UI, CMDT, Login Frequencies; V158 a Standard User holding Kern API Issue Resolver (and, from the subscriber's own `SubscriberRunFlows`, the user permission Run Flows, which a managed package cannot grant) opens an API issue, sees External System May Have Acted beside Status, presses Retry and opens the issue's API call; an administrator keeps Retry; V159 the same user selects three API issues of the packaged example service on the list and presses Retry Selected: the screen says 2 of 3 were queued, the unflagged issue resolves beside a Completed call (one real POST to the public test API), and the flagged issue and the one whose record has a call in progress stay Open; nothing is mocked or purged |
 | `part3-lwc-integration.spec.js`    | V11-V14           | LWC components, module tests, Account triggers, log entries                                                                                                                                     |
-| `part4-scheduler-exec.spec.js`     | V15-V18, V138, V156 | Job execution (Purge, Login History), cleanup verification; V138 the editor refuses a sub-hourly cron before save; V156 a class missing from the cached list can be typed, and a name that cannot be scheduled is refused at the field |
+| `part4-scheduler-exec.spec.js`     | V15-V18, V138, V156 | Job execution (Purge, Login History), cleanup verification; V138 the editor refuses a sub-hourly cron before save; V156 a class missing from the list the field opens with can be typed, and a name that cannot be scheduled is refused at the field |
 | `part5-streaming-setup.spec.js`    | V19-V24, V104-V105, V114 | Subscribe to LogEntryEvent, CDC, Standard PE, trigger events; Org Limits card grid (worst-first bands, sort + search); native-SVG timeline dots/tooltip/select contract                                                                          |
 | `part6-streaming-advanced.spec.js` | V25-V29, V99-V103 | Generic channel (stale cache), publish, download, cleanup; Event usage metrics (prototype contract, view states, seeded-data roundtrip, Enhanced Usage Metrics toggle, CDC channel-list purity) |
 | `part7-async-chain.spec.js`        | V10-V17           | Async chain execution, polling, record verification, API callout, handler isolation                                                                                                             |
-| `part8-chain-monitor.spec.js`      | V30-V39, V115-V125, V36 extended, V145, V146, V160 | Chain Monitor UI: split panel, columns, detail metadata, step timeline, failed-chain error, filters, sorting, launched-chain and record-page timelines, operator retry, restart, clear-stalled, kill switch and abort, the live activity stream, empty states, status panel legend and two actions, a manually retried step's marker and its step words ("Did not run" before the retry), the Duration sort with a stalled run and a run that ended without storing a duration; on the upgrade leg only, the same list, sort and marker for a user whose Chain Monitor access is a clone made before the upgrade (V160 skips where no user holds `ChainMonitorReadOnlyClone`) |
+| `part8-chain-monitor.spec.js`      | V30-V39, V115-V125, V36 extended, V145, V146, V160, V161 | Chain Monitor UI: split panel, columns, detail metadata, step timeline, failed-chain error, filters, sorting, launched-chain and record-page timelines, operator retry, restart, clear-stalled, kill switch and abort, the live activity stream, empty states, status panel legend and two actions, a manually retried step's marker and its step words ("Did not run" before the retry), the Duration sort with a stalled run and a run that ended without storing a duration; on the upgrade leg only, the same list, sort and marker for a user whose Chain Monitor access is a clone made before the upgrade (V160 skips where no user holds `ChainMonitorReadOnlyClone`); the operator retry of a Failed run whose hidden value was kept encrypted, and the refused retry of one whose value was not kept (V161 saves its run with a Visa test card number in the context, and the shipped Mask Payment Card Numbers rule hides it and keeps the real context encrypted, so the seed works on an org with or without a namespace) |
 | `part9-masking-advisor.spec.js`    | V90-V98           | Data Masking Advisor: landing, add-object flow, rule detail, export, health-check masking posture                                                                                               |
 | `part10-log-console.spec.js`       | V106-V113, V122-V137, V142, V143, V144, V154 | Log Console: launcher tile + namespaced tab, ribbon summary + severity filter, date ranges (needs audit back-dating), endless scroll, sorting, debounced search incl. SOSL body leg, Chain Monitor cross-links, detail drawer + chain-gated timeline, origin badge, exact source pin, Origin filter, Framework attribution in a managed install; the Source column's writer and sort and the detail drawer's icons and copy button names |
 | `part11-job-runner.spec.js`        | V139-V141, V155, V157 | Job runner: Activate every 15 minutes, Deactivate flags a waiting job, Repair; a job on the runner shows its effective cadence, runs at a tick and records the outcome; Run now keeps the cursor and refuses under Skip while the previous run is live; a Standard User holding only the Job Runner Management set creates, schedules and runs a job but cannot delete it or edit its platform job id; the Scheduled Jobs Fast Start's screen steps as written: a record schedules the demo class, it moves onto the runner, Run now succeeds, a failed run's View log, switch off |
 | `part12-consoles-at-volume.spec.js` | V147-V153 | The consoles at volume on the staged load, read from the load folder of the org the journeys signed in to: a page turn loses and repeats no row among chains started in the same second; the scoped list, the banner and the database agree on the 2,000-run action; a run three levels down and a restart clone read correctly; a retry pressed on a real failed run; the console pager past page 7 at page size 100; both deep links |
 
-**Expected:** 132/132 tests passing (the `test(` blocks across the twelve part specs, counted 2026-11-17: part1 15,
-part2 7, part3 4, part4 6, part5 9, part6 10, part7 8, part8 24, part9 9, part10 28, part11 5, part12 7). Part11 needs
+**Expected:** 133/133 tests passing (the `test(` blocks across the twelve part specs, counted 2026-11-17: part1 15,
+part2 7, part3 4, part4 6, part5 9, part6 10, part7 8, part8 25, part9 9, part10 28, part11 5, part12 7). Part11 needs
 `ManageJobRunner` assigned to the e2e admin; the spec assigns and removes it itself.
 
 **V158 toast step (by hand at the pass, until the journey takes it):** V158 proves Retry on an issue of a service that
@@ -3030,7 +3298,7 @@ After completing all phases, create a result file in `release-testing/results/` 
 | Phase 2 — Automated Tests | PASS/FAIL | XX/XX scripts passed, XXX/XXX test methods passed |
 | Phase 2 — Scanner Ruleset | PASS/FAIL | XX/42 expected violations, 7 package-side rules loaded, 0 production violations |
 | Phase 2 — ESLint LWC Scan | PASS/FAIL | 0 kerndx/use-component-builder violations |
-| Phase 3 — Visual Tests    | PASS/FAIL | XX/132 Playwright tests passed |
+| Phase 3 — Visual Tests    | PASS/FAIL | XX/133 Playwright tests passed |
 | Phase 3 — Exploration at volume | PASS/FAIL | findings ruled: N fixed, N parked, N accepted; drain rate NN jobs per minute, peak active NN; P75 reads NNN ms, opens NNN ms; evidence: engine N runs (genuine Stalled N or none), operator N retries, N restarts, N aborts, N kill-switch aborts, N dead-job re-drives, N dead-job runs ended Failed at the started step, clone N rows, fixture N Stalled rows |
 
 ## Phase 2 — Automated Test Results
@@ -3038,7 +3306,7 @@ After completing all phases, create a result file in `release-testing/results/` 
 | Script | Result | Pass/Total |
 |--------|--------|------------|
 | section-1-trigger-lifecycle | PASS/FAIL | X/6 |
-| section-2-trigger-bypass | PASS/FAIL | X/7 |
+| section-2-trigger-bypass | PASS/FAIL | X/8 |
 | ... | ... | ... |
 | RunLocalTests | PASS/FAIL | XXX/XXX |
 
@@ -3139,15 +3407,15 @@ cell empty; the cell is cleared whenever the asset is re-captured.
 | `stills/kern-home.jpg` | Kern Home tile page + readiness banner | `lwc/kernHome`, `lwc/healthCheck`, `classes/CTRL_HealthCheck.cls` | `2a33247e` |
 | `stills/org-limits.jpg` | Org limits panel | `lwc/orgLimits` | `cb68bfcb` |
 | `stills/event-usage.jpg` | Streaming monitor shell, Event Usage panel (the controller's usage methods) | `lwc/streamingUsageMetrics`, `lwc/streamingUsageFilters`, `lwc/streamingMonitor`, `lwc/streamingSidebar`, `lwc/streamingSubscriptions`, `lwc/notice`, `classes/CTRL_EventMonitor.cls` | `cb68bfcb` |
-| `stills/async-timeline.jpg` | `AsyncChainExecution__c` record page (highlights + Step Timeline) | `lwc/chainStepTimeline`, `flexipages/AsyncChainExecution*`, `layouts/AsyncChainExecution*`, `objects/AsyncChainExecution__c/compactLayouts/*` | `cb68bfcb` |
-| `stills/api-calls-picker.jpg`, `stills/api-issues-queue.jpg`, `stills/log-entry.jpg` | Record pages / list views (standard components only; the objects' list views, layouts and flexipages) | `objects/ApiCall__c`, `objects/ApiIssue__c`, `objects/LogEntry__c`, `layouts/ApiCall__c*`, `layouts/ApiIssue__c*`, `layouts/LogEntry__c*`, `flexipages/ApiCall.*`, `flexipages/ApiIssue.*`, `flexipages/LogEntry.*`, `lwc/retryApiIssue` | `aca08f2f` |
+| `stills/async-timeline.jpg` | `AsyncChainExecution__c` record page (highlights + Step Timeline) | `lwc/chainStepTimeline`, `flexipages/AsyncChainExecution*`, `layouts/AsyncChainExecution*`, `objects/AsyncChainExecution__c/compactLayouts/*` | `e6cbb9d7` |
+| `stills/api-calls-picker.jpg`, `stills/api-issues-queue.jpg`, `stills/log-entry.jpg` | Record pages / list views (standard components only; the objects' list views, layouts and flexipages) | `objects/ApiCall__c`, `objects/ApiIssue__c`, `objects/LogEntry__c`, `layouts/ApiCall__c*`, `layouts/ApiIssue__c*`, `layouts/LogEntry__c*`, `flexipages/ApiCall.*`, `flexipages/ApiIssue.*`, `flexipages/LogEntry.*`, `lwc/retryApiIssue` | `84fc54dc` |
 | `recordings/health-check.*` | Readiness banner, apply-retention flow | `lwc/healthCheck`, `lwc/kernHome`, `lwc/applyRetentionModal`, `lwc/scheduleChainWatchdogModal`, `classes/CTRL_HealthCheck.cls` | `2a33247e` |
-| `recordings/chain-monitor.*` | Chain Monitor, open-a-failed-run flow | `lwc/chainMonitor`, `lwc/chainMonitorDetail`, `lwc/chainMonitorList`, `lwc/chainStepTimeline`, `lwc/chainAbortModal`, `classes/CTRL_ChainMonitor.cls` | `cb68bfcb` |
+| `recordings/chain-monitor.*` | Chain Monitor, open-a-failed-run flow | `lwc/chainMonitor`, `lwc/chainMonitorDetail`, `lwc/chainMonitorList`, `lwc/chainStepTimeline`, `lwc/chainAbortModal`, `classes/CTRL_ChainMonitor.cls` | `79e0f296` |
 | `recordings/streaming-monitor.*` | Subscribe → publish → arrive flow (every streaming bundle) | `lwc/streaming*`, `lwc/utilityStreaming`, `classes/CTRL_EventMonitor.cls` | `cb68bfcb` |
 | `recordings/api-harness.*` | Outbound + inbound harness run | `lwc/apiTestHarnessForm`, `lwc/jsonViewer`, `classes/CTRL_ApiTestHarness.cls` | `cb68bfcb` |
 | `recordings/log-console.*` | Grouped problems → filter → correlation timeline | `lwc/logConsole`, `lwc/logConsoleContext`, `lwc/logConsoleDetail`, `lwc/logConsoleTable`, `lwc/jsonViewer`, `classes/CTRL_LogConsole.cls` | `cb68bfcb` |
 | `recordings/masking-advisor.*` | Scan → drill-into-an-object flow (every masking bundle) | `lwc/dataMaskingAdvisor`, `lwc/masking*`, `classes/CTRL_MaskingAdvisor.cls` | `54a56e6a` |
-| `recordings/scheduled-jobs.*` | Cron builder flow (plain-English schedule, invalid-time rejection) | `lwc/scheduledJobEditor`, `lwc/scheduledJobEditorModal`, `lwc/scheduledJobDetail`, `lwc/cronExpressionEditor`, `lwc/utilityScheduledJob`, `classes/CTRL_ScheduledJob.cls` | `c53b7669` |
+| `recordings/scheduled-jobs.*` | Cron builder flow (plain-English schedule, invalid-time rejection) | `lwc/scheduledJobEditor`, `lwc/scheduledJobEditorModal`, `lwc/scheduledJobDetail`, `lwc/scheduledJobClassPicker`, `lwc/cronExpressionEditor`, `lwc/utilityScheduledJob`, `classes/CTRL_ScheduledJob.cls` |  |
 | `recordings/class-type-resolver.*` | Setup helper opened from the readiness banner (with its host page) | `lwc/classTypeResolverSetupModal`, `lwc/kernHome`, `lwc/healthCheck` | `cb68bfcb` |
 
 `*-poster.jpg` files are the first frame of their loop — they go stale with the recording and are

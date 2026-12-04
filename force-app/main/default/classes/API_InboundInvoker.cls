@@ -14,7 +14,7 @@
  *
  * @group Web Services
  *
- * @date February 2026, October 2026
+ * @date February 2026, November 2026
  */
 @SuppressWarnings('PMD.AvoidBooleanMethodParameters, PMD.CognitiveComplexity, PMD.CyclomaticComplexity')
 public inherited sharing class API_InboundInvoker
@@ -321,9 +321,10 @@ public inherited sharing class API_InboundInvoker
 	 *    comes from those fields, and no exact copy check is possible.
 	 * 4. Otherwise the issue has no request, and it gets none in the answer.
 	 *
-	 * Every request is sent to the service the issue names.
+	 * When a masking rule hid a value in the call or in the issue, the request is marked as holding a hidden value, and
+	 * it is never run again (see InboundRequest.hasHiddenValue). Every request is sent to the service the issue names.
 	 *
-	 * @param issues The inbound issues
+	 * @param issues The inbound issues, with their Reusable Data Protection field
 	 * @param callById The calls already read through SEL_ApiCall.findRequestById, by id; may be null, and then the calls
 	 * are read here
 	 *
@@ -385,9 +386,19 @@ public inherited sharing class API_InboundInvoker
 	 * readStoredRequests). A call with no key and no hash, saved before version 1.9, is checked another way: its request
 	 * is run when the call kept it whole, else the issue's own copy (see buildRequestFromIssueOfCall).
 	 *
-	 * @param originalCall The call, with its request fields
+	 * The address and the parameters are read through UTIL_FrameworkMasker.readWorkingFieldValue. When the call's
+	 * Reusable Data Protection field is not blank, a masking rule hid a value in what the call keeps. The request is then
+	 * marked as holding a hidden value (see InboundRequest.hasHiddenValue), with nothing else read.
+	 *
+	 * The same happens when the issue's own Reusable Data Protection field is not blank, or cannot be read, so a request
+	 * is never run again from an issue a masking rule changed.
+	 *
+	 * For a call that recorded the hash of its body, the request body does not count: a hidden value there changes the
+	 * body, and the check of the body's hash refuses it.
+	 *
+	 * @param originalCall The call, with its request fields and its Reusable Data Protection field
 	 * @param fileBody The body from the call's request body file, or null when the call has no such file
-	 * @param issue The issue that links to the call
+	 * @param issue The issue that links to the call, with its Reusable Data Protection field
 	 *
 	 * @return The request, linked to the call
 	 */
@@ -396,7 +407,20 @@ public inherited sharing class API_InboundInvoker
 		InboundRequest request = new InboundRequest();
 		request.originalCallId = originalCall.Id;
 		request.originalCallSenderId = originalCall.CreatedById;
-		request.path = originalCall.URL__c?.substringBefore(QUERY_STRING_START);
+		String address;
+		String storedParameters;
+		try
+		{
+			address = UTIL_FrameworkMasker.readWorkingFieldValue(originalCall, ApiCall__c.URL__c);
+			storedParameters = UTIL_FrameworkMasker.readWorkingFieldValue(originalCall, ApiCall__c.RequestParameters__c);
+			UTIL_FrameworkMasker.readWorkingFieldValue(issue, ApiIssue__c.RequestPath__c);
+		}
+		catch(UTIL_Exceptions.HiddenValueException hiddenValue)
+		{
+			request.hasHiddenValue = true;
+			return request;
+		}
+		request.path = address?.substringBefore(QUERY_STRING_START);
 		request.method = originalCall.HttpMethod__c;
 		request.body = fileBody ?? originalCall.Request__c;
 		if(String.isNotBlank(originalCall.IdempotencyKey__c))
@@ -405,9 +429,9 @@ public inherited sharing class API_InboundInvoker
 		}
 		addJsonContentType(request);
 
-		Boolean isAddressWhole = readParameters(originalCall.RequestParameters__c, request.parameters)
-				&& !isFieldFull(originalCall.URL__c, SEL_ApiCall.URL_LENGTH)
-				&& !isFieldFull(originalCall.RequestParameters__c, SEL_ApiCall.REQUEST_PARAMETERS_LENGTH);
+		Boolean isAddressWhole = readParameters(storedParameters, request.parameters)
+				&& !isFieldFull(address, SEL_ApiCall.URL_LENGTH)
+				&& !isFieldFull(storedParameters, SEL_ApiCall.REQUEST_PARAMETERS_LENGTH);
 		if(isSavedWithoutAHash(originalCall))
 		{
 			Boolean isRequestWhole = isAddressWhole && fileBody == null && !isFieldFull(originalCall.Request__c, SEL_ApiCall.REQUEST_LENGTH);
@@ -465,20 +489,32 @@ public inherited sharing class API_InboundInvoker
 	 * or for an issue whose call has no key and no hash and did not keep the request whole (see
 	 * buildRequestFromIssueOfCall).
 	 *
-	 * @param issue The issue
+	 * The request fields are read through UTIL_FrameworkMasker.readWorkingFieldValue. When the issue's Reusable Data
+	 * Protection field is not blank, a masking rule hid a value in the request the issue holds, and a request marked as
+	 * holding a hidden value is returned (see InboundRequest.hasHiddenValue), with nothing else read.
+	 *
+	 * @param issue The issue, with its Reusable Data Protection field
 	 *
 	 * @return The request, or null when the issue holds no request path
 	 */
 	private static InboundRequest buildRequestFromIssue(ApiIssue__c issue)
 	{
-		if(String.isBlank(issue.RequestPath__c))
+		InboundRequest request = new InboundRequest();
+		try
+		{
+			request.path = UTIL_FrameworkMasker.readWorkingFieldValue(issue, ApiIssue__c.RequestPath__c);
+			request.method = UTIL_FrameworkMasker.readWorkingFieldValue(issue, ApiIssue__c.RequestMethod__c);
+			request.body = UTIL_FrameworkMasker.readWorkingFieldValue(issue, ApiIssue__c.RequestBody__c);
+		}
+		catch(UTIL_Exceptions.HiddenValueException hiddenValue)
+		{
+			request.hasHiddenValue = true;
+			return request;
+		}
+		if(String.isBlank(request.path))
 		{
 			return null;
 		}
-		InboundRequest request = new InboundRequest();
-		request.path = issue.RequestPath__c;
-		request.method = issue.RequestMethod__c;
-		request.body = issue.RequestBody__c;
 		addJsonContentType(request);
 		return request;
 	}
@@ -546,9 +582,15 @@ public inherited sharing class API_InboundInvoker
 	}
 
 	/**
-	 * @description Finds why an issue's request cannot be run again, from the request alone: the issue has no request
-	 * (its call is gone and it holds no copy of the request), or the request is not an exact copy of the one that came
-	 * in. The other checks (the service's setting, the permanent failure marker) are made by the caller.
+	 * @description Finds why an issue's request cannot be run again, from the request alone. The checks, in this order:
+	 *
+	 * 1. The issue has no request: its call is gone and it holds no copy of the request.
+	 * 2. A masking rule hid a value in the stored request, in the call or in the issue (see
+	 *    InboundRequest.hasHiddenValue). The real value is no longer stored, so the request is not run with the rule's
+	 *    replacement text in its place.
+	 * 3. The request is not an exact copy of the one that came in.
+	 *
+	 * The other checks (the service's setting, the permanent failure marker) are made by the caller.
 	 *
 	 * @param request The issue's request from readStoredRequests, or null when it has none
 	 *
@@ -560,7 +602,22 @@ public inherited sharing class API_InboundInvoker
 		{
 			return System.Label.RetryApiIssue_OriginalCallMissing;
 		}
+		if(request.hasHiddenValue)
+		{
+			return buildHiddenValueRefusal();
+		}
 		return request.isExactCopy ? null : System.Label.RetryApiIssue_StoredRequestDiffers;
+	}
+
+	/**
+	 * @description Builds the message for a request that is not run again because a masking rule hid a value in it: the
+	 * Custom Label RetryApiIssue_HiddenValueNotReplayed, filled with the reason from the Custom Label HiddenValue_Reason.
+	 *
+	 * @return The message
+	 */
+	private static String buildHiddenValueRefusal()
+	{
+		return String.format(System.Label.RetryApiIssue_HiddenValueNotReplayed, new List<Object> {System.Label.HiddenValue_Reason});
 	}
 
 	/**
@@ -570,10 +627,13 @@ public inherited sharing class API_InboundInvoker
 	 * memory at once. The job reads each request whole just before it runs it, and checks it again with
 	 * findRequestRefusal. The answer refuses only what that check would refuse too:
 	 *
-	 * 1. The issue has no call and holds no request path in its own fields: it has no request.
-	 * 2. The call has an Idempotency-Key but no hash of its body: a call with a key always recorded the hash, so the
+	 * 1. The issue's Reusable Data Protection field is not blank, or the call's is: a masking rule hid a value in the
+	 *    request they keep. The fields are read through UTIL_FrameworkMasker.readWorkingFieldValue, so this check comes
+	 *    first, with the message findRequestRefusal gives for it.
+	 * 2. The issue has no call and holds no request path in its own fields: it has no request.
+	 * 3. The call has an Idempotency-Key but no hash of its body: a call with a key always recorded the hash, so the
 	 *    body cannot be proved to be the one received.
-	 * 3. The call's address fills its field to the full length, so it may have been cut. A call with no key and no hash
+	 * 4. The call's address fills its field to the full length, so it may have been cut. A call with no key and no hash
 	 *    is refused for this only when the issue holds no request path of its own. When it does, the request the issue
 	 *    holds may be run instead (see buildRequestFromIssueOfCall), and only the job can tell.
 	 *
@@ -581,24 +641,36 @@ public inherited sharing class API_InboundInvoker
 	 * with no key and no hash that fills its field or is kept in a file, can be found only from the request itself, so the
 	 * job finds them.
 	 *
-	 * @param issue The inbound issue
-	 * @param originalCall The issue's call, read without its body, or null when the issue has no call or its call is gone
+	 * @param issue The inbound issue, with its Reusable Data Protection field
+	 * @param originalCall The issue's call, read without its body but with its Reusable Data Protection field, or null
+	 * when the issue has no call or its call is gone
 	 *
 	 * @return The message that says why, or null when nothing known so far stops the request from running
 	 */
 	public static String findRefusalWithoutTheBody(ApiIssue__c issue, ApiCall__c originalCall)
 	{
+		String issuePath;
+		String address;
+		try
+		{
+			issuePath = UTIL_FrameworkMasker.readWorkingFieldValue(issue, ApiIssue__c.RequestPath__c);
+			address = originalCall == null ? null : UTIL_FrameworkMasker.readWorkingFieldValue(originalCall, ApiCall__c.URL__c);
+		}
+		catch(UTIL_Exceptions.HiddenValueException hiddenValue)
+		{
+			return buildHiddenValueRefusal();
+		}
 		if(originalCall == null)
 		{
-			return String.isBlank(issue.RequestPath__c) ? System.Label.RetryApiIssue_OriginalCallMissing : null;
+			return String.isBlank(issuePath) ? System.Label.RetryApiIssue_OriginalCallMissing : null;
 		}
+		Boolean isAddressCut = isFieldFull(address, SEL_ApiCall.URL_LENGTH);
 		if(isSavedWithoutAHash(originalCall))
 		{
-			Boolean isAddressCut = isFieldFull(originalCall.URL__c, SEL_ApiCall.URL_LENGTH);
-			return isAddressCut && String.isBlank(issue.RequestPath__c) ? System.Label.RetryApiIssue_StoredRequestDiffers : null;
+			return isAddressCut && String.isBlank(issuePath) ? System.Label.RetryApiIssue_StoredRequestDiffers : null;
 		}
 		Boolean isHashMissing = String.isBlank(originalCall.IdempotencyKeyBodyHash__c);
-		return isHashMissing || isFieldFull(originalCall.URL__c, SEL_ApiCall.URL_LENGTH) ? System.Label.RetryApiIssue_StoredRequestDiffers : null;
+		return isHashMissing || isAddressCut ? System.Label.RetryApiIssue_StoredRequestDiffers : null;
 	}
 
 	/**
@@ -631,11 +703,12 @@ public inherited sharing class API_InboundInvoker
 	}
 
 	/**
-	 * @description Replays a failed inbound request from ApiIssue__c: reads the issue and its request (see
-	 * readStoredRequests), refuses when the request cannot be run again (see findRequestRefusal), and otherwise runs it
-	 * again (see replay). This method does not check the service's API setting or the permanent failure marker of the
-	 * issue's call. CTRL_RetryApiIssue makes those checks before it runs a request again; a caller that needs them must
-	 * make them first.
+	 * @description Replays a failed inbound request from ApiIssue__c: reads the issue with its Reusable Data Protection
+	 * field (see SEL_ApiIssue.findByIdForRunAgain) and its request (see readStoredRequests), refuses when the request
+	 * cannot be run again (see findRequestRefusal), and otherwise runs it again (see replay).
+	 *
+	 * This method does not check the service's API setting or the permanent failure marker of the issue's call.
+	 * CTRL_RetryApiIssue makes those checks before it runs a request again; a caller that needs them must make them first.
 	 *
 	 * @param failureId The ID of the ApiIssue__c record
 	 * @param enableSafeMode When true, replay with rollback
@@ -644,7 +717,8 @@ public inherited sharing class API_InboundInvoker
 	 */
 	public static DTO_InvocationResult replay(Id failureId, Boolean enableSafeMode)
 	{
-		ApiIssue__c failure = (ApiIssue__c)new SEL_ApiIssue().findById(failureId);
+		List<ApiIssue__c> foundIssues = new SEL_ApiIssue().findByIdForRunAgain(new Set<Id> {failureId});
+		ApiIssue__c failure = foundIssues.isEmpty() ? null : foundIssues.get(0);
 
 		if(failure == null)
 		{
@@ -748,5 +822,12 @@ public inherited sharing class API_InboundInvoker
 		 * readStoredRequests). A request that did not come from a call cannot be checked and counts as exact.
 		 */
 		public Boolean isExactCopy = true;
+
+		/**
+		 * @description True when a masking rule hid a value in the stored request, in the call or in the issue it was read
+		 * from. Their Reusable Data Protection field says so. The real value is no longer stored, so the request is not
+		 * run again, and nothing else of it was read (see findRequestRefusal).
+		 */
+		public Boolean hasHiddenValue = false;
 	}
 }

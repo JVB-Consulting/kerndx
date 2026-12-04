@@ -585,6 +585,10 @@ check whether the call succeeded and act on it. The [Delegation mode](#util_http
 2. Hand it to the dispatcher (`API_Dispatcher.execute`), which runs the callout and any record saves in the right order.
 3. Read the result from the handler it returns, as in production.
 
+Once you hand a call to `API_Dispatcher.execute`, the call record is KernDX's own log: read it, but do not change or
+save it yourself. KernDX may set a read-only field on the record you passed, so your own update of it in user mode can
+be refused.
+
 ```apex
 // Create queue item
 ApiCall__c queueItem = TST_Factory.newOutboundApiCall(
@@ -1076,7 +1080,7 @@ These failures write an issue:
 
 - your `processRequest()` or `onSuccess()` throws, or the save of your changes fails and is rolled back;
 - the request is refused before your code runs, because the service's setting is inactive, its required feature flag is off, its bypass
-  feature flag is on, or all APIs, or all inbound APIs, are switched off;
+  feature flag is on, or all APIs, or all inbound APIs, are switched off (a repeat of a completed request is an exception, below);
 - your `getValidationErrors()` returns errors or throws;
 - your handler's `handleError()` override throws.
 
@@ -1085,6 +1089,9 @@ These outcomes write no issue, even with **Log Issues** on:
 - the request's body cannot be read (for example, JSON that does not parse), so the call ends Aborted with HTTP 500 before your handler runs;
 - no handler can be built for the service;
 - the request reused an `Idempotency-Key` with another body (HTTP 409);
+- the request repeated a completed request whose stored call holds a value a masking rule hid (HTTP 409);
+- the request repeated a completed request (the same `Idempotency-Key`) and was refused because an off switch is on: HTTP 400, the
+  call is saved Aborted and marked as a repeat;
 - the answer came from an earlier call with the same key or from a mock;
 - your handler answered an error status on purpose and the call ended Completed;
 - Safe Mode, which saves nothing at all.
@@ -1706,10 +1713,28 @@ Your flow only needs to **create the `ApiCall__c` record** with `Status__c = 'Qu
 **Why Asynchronous?**
 
 - The `InvokeOutboundApiCall` flow calls `FLOW_CallApiAsync`, which enqueues a Queueable job (a background task Salesforce runs after the current transaction finishes)
-- Job size is configurable via `AsynchronousJobSetting__mdt` (default: 20, hard cap: 100 per the callout governor limit)
+- Job size is configurable via `AsynchronousJobSetting__mdt` (default: 20, hard cap: 22, so Kern's own saves in a job stay under the
+  limit of 150 save statements (DML statements) in one transaction), in a record named `kern_FLOW_CallApiAsync`. A save statement is
+  one write to the database, or one point Kern marks so it can undo a failed save. The cap does not count saves your handler, or your
+  own flow or trigger, makes on each call. Retry Selected uses the same size, but its jobs can stop sooner and run the rest in a new job (see
+  [Running many failed calls again at once](#running-many-failed-calls-again-at-once))
 - Keep the job size times your longest handler timeout under 120 seconds, the callout time one job has: a call the job
   cannot send in time still uses up one of its retries. Override `getTimeout()` in every handler to set its timeout. A handler
   that sets none waits up to 120 seconds, the whole callout time of a job.
+- Keep the save statements of one job at 150 or fewer, the most one transaction may use. Each save Kern makes costs 2: one
+  to mark the point it can go back to, and one for the write. Work it out like this:
+
+  | Part of the sum | Save statements |
+  |---|---|
+  | The job itself | 2 (4 for a Retry Selected job, which marks its issues Resolved at the end) |
+  | Each call, Kern's own saves: a call that succeeds and resolves its issue, or a call that fails and logs an issue | 4 |
+  | Each call, Kern's own saves, when the call also keeps a value in a file (a value too long for its field) | 6 |
+  | Each call, your own saves | 1 for a record your handler adds to the call's own save with the inherited `doInsert()`. 2 for each save your handler makes in its own transaction from `onDMLFinished()`. Add what your own flow or trigger on the call's records saves each time |
+
+  The total is the save statements of the job itself plus (the job size times the save statements of one call, Kern's
+  plus your own). It must not pass 150. For example, a Retry Selected job of 22 calls that each keep a file uses
+  4 + (22 x 6) = 136. If your handler adds one record on each call with `doInsert()`, 4 + (22 x 7) = 158 passes the
+  limit: lower the job size to 20, which uses 4 + (20 x 7) = 144.
 - Callout budget is monitored at runtime; remaining items are deferred if the limit is reached
 - Automatic retry if external system is temporarily unavailable
 - Better error handling and logging
@@ -2005,6 +2030,10 @@ request is still sent later.
 The action's saves of the calls ignore record sharing, so they work whoever the flow runs as. The action trusts the
 records it is given: it changes them even when the running user cannot see or edit them.
 
+After the action returns, your code should read the calls it passed, not change or save them: they are KernDX's own
+log. KernDX may set a read-only field on a record you passed, so your code's own update of that record in user mode can
+be refused.
+
 - If the save of a call to Retrying is refused anyway, for example by a validation rule, that call is not sent this
   time. It stays at Retry, and one warning log entry lists the Ids of the calls that were not sent. Where the Outbound
   Retry Watchdog is scheduled, it gives them a new `NextRetry__c`.
@@ -2262,6 +2291,11 @@ again while retries remain, whatever the method. Fix the cause in your code: the
 The key the framework builds is a hash of the endpoint, the parameters and the body. Two calls with the same endpoint, parameters and body therefore
 share a key, so an external system that honours the header also treats a deliberate second send of the same payload as a repeat.
 
+For a call whose real parameters are kept encrypted because a masking rule hid a value in them, the parameters in that hash are the text on the
+record, which is the mask. So the same request sent once from memory and once from its stored call gets two different keys. Two different
+requests do not share a key when the hidden value is part of the address or the body, because those are in the same hash and carry the real value. When the other system must see one
+key for every attempt, stamp your own key with `withIdempotencyKey(...)`.
+
 ##### Running a failed call again by hand
 
 Press **Retry** on an API issue to run its failed call again. A call that works marks the issue resolved.
@@ -2296,6 +2330,7 @@ In these cases Retry refuses before anything runs, with a message, and the issue
 | The call is ticked **Permanent Failure** | "This call failed in a way that running it again cannot fix, so it was not run again. The issue stays open." |
 | The call no longer holds an exact copy of the request: masking changed the body, the body was cut and no file holds it, the address or the parameters fill their field and may have been cut, or the parameters cannot be read back | "The stored request is not the one that was received: masking changed it, or it was too long to keep whole. It was not run again, and the issue stays open." |
 | The call is gone, and the issue holds no copy of the request | "The call this issue belongs to no longer exists and the issue holds no copy of the request, so there is nothing to run again. Dismiss the issue." |
+| A masking rule hid a value in the stored request (the **Reusable Data Protection** field of the call or the issue is not blank) | "This request was not run again." followed by the reason from the label `HiddenValue_Reason` |
 
 The body is checked against the fingerprint the call recorded when the request came in, so a replay never processes a masked or cut body as if it
 were real. An issue made by hand, with no call, is replayed from its own request fields, without that check.
@@ -2330,7 +2365,7 @@ A replay is safe only because your handler's changes are saved together, or roll
 
 ##### Running many failed calls again at once
 
-The calls run in one background job, so you can go on working. On the API Issues list, the screen
+The calls run in background jobs, so you can go on working. On the API Issues list, the screen
 tells you how many of the open issues you selected were queued.
 
 | Start it from | How |
@@ -2338,6 +2373,9 @@ tells you how many of the open issues you selected were queued.
 | The API Issues list | Select the issues and press **Retry Selected** |
 | Your own flow | Add the **Retry API Issues** action (in the **Api Callouts** category) and pass it the issue ids |
 | Apex | Call `kern.FLOW_RetryApiIssues.retryApiIssues`, which takes one request holding `apiIssueIds` and answers with `jobId`, `queuedCount`, `success` and `message` |
+
+`jobId` is the id of the first job. A job that passes requests on starts a new job with its own id, so the first job can end while the run goes on.
+To see what was resolved, read the Status of the issues, not the job.
 
 The job sends each distinct request once, even when several of the selected issues were logged for it, and marks every issue of that request resolved
 when the call succeeds. Some issues are left open instead:
@@ -2361,10 +2399,52 @@ when the call succeeds. Some issues are left open instead:
     - the call has no key and no fingerprint, its body filled the **Request** field or was kept in a file, and the issue holds no request of
       its own;
 - an outbound issue whose own call, or a call for the same record, is still in progress or waiting to be sent, and every other issue of the same
-  request. The job counts these in a warning in the log, so you can run them again when that call has finished.
+  request. The job counts these in a warning in the log, so you can run them again when that call has finished;
+- an outbound issue whose own **Reusable Data Protection** field says **Masked**, or says **Encrypted** but its kept value can no longer
+  be used, and, for a request your org received, an issue whose own or whose call's field is not blank. The real value is not stored, or not
+  usable, so the request is not sent or run again. An outbound issue that says **Encrypted** with a value that can still be used is sent with
+  the real value.
 
-In each batch of the job, the outbound calls are sent together first and the failed inbound requests are replayed after them. A replay saves data, and
-Salesforce does not allow a callout after unsaved data in the same transaction, so the replays must come last.
+**Inbound requests are replayed only in jobs that send no call.**
+
+- Retry Selected puts the outbound requests you selected in its first jobs. The outbound calls of one job are sent together.
+- A job that sent outbound calls replays no inbound request: it passes its inbound requests on to a new job. A replay saves data and can make its
+  job fail, and a failed job would undo the record of a call that has already left your org.
+
+**When a job runs low on its limits.** Salesforce gives each job a fixed number of DML statements (saves), queries, callouts and CPU time.
+
+- Before each replay after the first, the job checks what it has left. It stops when it can make no more callouts, or when too few DML
+  statements, queries or CPU time are left for one more replay. The check uses the most that one replay of this job has used so far, plus a
+  margin for the job's own work at the end.
+- The requests it did not reach run in a new job, ahead of the requests that were waiting. A warning in the log counts them and says why, for
+  example "3 API issue(s) continue in a new job: too few DML statements are left in this job for another replay".
+- The first replay of a job always runs, so the run always moves on.
+
+**When a job fails.** A replay job can fail on an error that nothing in it catches. Salesforce then undoes everything the job saved, and the run
+goes on:
+
+| The request in the failed job | What happens next |
+|---|---|
+| An inbound request whose issue is still Open, from a failed job that held more than one request | It runs again, in a new job of its own. A warning in the log counts the issues that run again. The requests that were waiting run after them, at the normal job size |
+| An inbound request that was alone in its job | It does not run again. The error entry of the failed job names it, and its issue stays Open |
+| An outbound request | It does not run again, because its call may already have left your org. Its issue stays Open |
+
+This holds for the jobs Retry Selected normally uses. When it is started where no background job slot is free (for example from a job that has
+already started a job of its own), the calls run as a batch job instead, and a batch step that fails does not run again: its issues stay Open.
+
+When a request runs again, its handler runs again from the start. **A handler that calls another system makes that call again**, so make sure the
+other system accepts the same request twice, for example by sending an `Idempotency-Key`.
+
+**Where a run stops.** In these cases that line of jobs runs nothing more, the issues it had left stay Open, and you can select them and press **Retry Selected** again:
+
+| What happens | What you see |
+|---|---|
+| The sixth failed job in one line of jobs (a job and every new job queued after it). Salesforce counts every failed job in that line, not only failures in a row | Salesforce refuses the next job. An error entry in the log names the job and lists the ids of the issues left |
+| Salesforce refuses the next job for another reason, such as its daily limit of background jobs | The same error entry, listing the issues left |
+
+Each new job is queued when the job before it ends, so it does not add to the depth of a chain of jobs (a chain is a job that starts the next one).
+On an Enterprise Edition scratch org, a test chain of twelve jobs queued this way ran with none refused. Production and Developer Edition orgs have
+not been tested.
 
 The job runs as the person who started it, so it sends nothing when that person no longer holds the **Retry API Issue** permission.
 
@@ -2375,6 +2455,12 @@ These rules hold for a call your org made and a call your org received alike, an
 - Retry runs a call again only when the **Retry Issues** setting on its service is turned on.
 - Retry sends nothing while the service is paused or switched off (its setting inactive, its required feature flag off, its bypass feature flag on,
   or all APIs, or all APIs of the call's direction, switched off). The issue stays open, and the message says so.
+- Retry sends nothing when a masking rule hid a value in the data the issue keeps and the real value cannot be used: for a call your org
+  made, its **Reusable Data Protection** field says **Masked**, or says **Encrypted** and the kept value can no longer be used (for example,
+  its 14 days have passed); for a request your org received, the field of the issue or of its call is not blank. For a call your org made the
+  message starts "This issue was not retried."; for a call your org received, "This request was not run again." The issue stays open.
+- For a call your org made whose issue says **Encrypted** and whose kept value can still be used, Retry sends the real value. See the Data
+  Masking Guide's [How long is a kept value used?](Data%20Masking%20-%20Guide.md#how-long-is-a-kept-value-used)
 
 **Who may press it:** see the **Retry API Issue** row in [Who needs which permission?](#who-needs-which-permission). The **Kern API Issue
 Resolver** permission set grants it to support users without the rest of the administrator's access.
@@ -2389,12 +2475,16 @@ Resolver** permission set grants it to support users without the rest of the adm
   is on (see [Automatic resolve](#automatic-resolve)).
 - **Overriding it on purpose.** For a call your org made, an administrator can still run it again: setting the call's **Status** back to **Queued**
   sends it again, and that is the deliberate way to override the marker.
+- **Not for a Masked call.** When the call's **Reusable Data Protection** field says **Masked**, or says **Encrypted** and its kept value
+  can no longer be used, setting **Status** to **Queued** sends nothing. The call is saved as **Aborted**, with "This call was not sent."
+  followed by the reason (see the Data Masking Guide's [What happens when a rule hides a value KernDX needs later?](Data%20Masking%20-%20Guide.md#what-happens-when-a-rule-hides-a-value-kerndx-needs-later)).
+  A call that says **Encrypted** with a value that can still be used is sent with the real value.
 
 **Dead letters.** **Dead Lettered** shows whether an outgoing call's automatic retries are used up, or that an administrator ticked **Manual Dead
 Letter** to give up on it. It does not decide whether Retry runs a call; **Permanent Failure** does.
 
 - There is no Recover action, whatever the help text of those two fields says in an org that upgraded from an earlier version.
-- To run an outgoing call again, untick **Manual Dead Letter** and set **Status** to **Queued**.
+- To run an outgoing call again, untick **Manual Dead Letter** and set **Status** to **Queued** (not for a call whose real value is not kept or can no longer be used; see above).
 - Setting **Queued** on an incoming call runs nothing.
 
 ##### Who needs which permission?
@@ -2481,6 +2571,15 @@ With **Resolve Issues** on, a later success resolves earlier open issues for the
 |---|---|
 | A call your org makes | Every user's open issue for that request, whoever made the call that failed |
 | A request your org receives | Only the issues of earlier requests the same user sent with that key; the resolve needs **Idempotency Enabled** and a key (see [When a request fails](#when-a-request-fails)) |
+
+**One query for the key, once per transaction.** For a call your org makes, an issue's fingerprint (a short hash of its request parameters) is
+either a plain hash or, for an issue whose real parameters are kept encrypted, a hash made with your org's encryption key. The later success
+looks for both. So a service with **Resolve Issues** on reads your org's key row the first time one of its calls succeeds in a transaction:
+one SOQL query, even in an org that never kept a value. Later successes in the same transaction reuse the answer.
+
+Two kinds of issue that say **Encrypted** have no fingerprint, so a later success does not close them: the issue the retry watchdog writes for a
+lost call, and the issue of a kept call that was refused when its value was read. A **Retry** that works, or **Dismiss**, closes them (see the
+Data Masking Guide's [What are the limits of a kept value?](Data%20Masking%20-%20Guide.md#what-are-the-limits-of-a-kept-value)).
 
 ---
 
@@ -2760,23 +2859,25 @@ Data masking redacts sensitive values (a password, a token, a card number) befor
 
 It uses the shared [data masking framework](#maskingrule__mdt--maskingtarget__mdt). The payload fields (`Request__c`,
 `Response__c`, `URL__c`, `RequestParameters__c`, `ErrorMessages__c`) are redacted by the record's trigger, before insert and before update,
-so the values are masked before the row is saved.
+so the values are masked before the row is saved. The shipped card rule and secret-key rule do not read the web address in `URL__c`, so a
+card number or a secret there is stored readable (see [What Ships Masked by Default](Data%20Masking%20-%20Guide.md#what-ships-masked-by-default)).
 
 Know what each kind of rule can reach on a stored call:
 
 - **Key rules** (`JsonKey`) read `Request__c` and `Response__c` as JSON, so they find a secret key inside nested objects there too.
-- **In `RequestParameters__c`, the request body and the query parameters are stored as text inside the JSON.** A key rule does not look inside JSON that is stored as
+- **In an outbound call's `RequestParameters__c`, the request body and the query parameters are stored as text inside the JSON.** A key rule does not look inside JSON that is stored as
   text, so only the rules that search the text itself (`Regex`, `CreditCard`, `ExactMatch`) reach the body and the query parameters there.
 - **The same copies are kept on the API issue** (`ApiIssue__c`) when a call fails, so the same limits apply to it.
 
-Keep secrets such as tokens and passwords in a Named Credential or an External Credential, never in the request body or the query parameters. The stored call then never
-holds them.
+Keep secrets such as tokens and passwords in a Named Credential or an External Credential, so the stored call never holds them. Do not put a secret in the request
+body, the web address or the query parameters. The secret-key rule masks a secret under a key such as `password` or `token` in `Request__c`, but an outbound call's
+copy of the body and the query parameters in `RequestParameters__c` is kept as text, which that rule does not read.
 
 **Default coverage out of the box** (no admin work required for these):
 
 - `MaskSecretKeys` redacts JSON keys named `password`, `token`, `apiKey`, `authorization`, `bearer`, `client_secret`, `private_key`,
   `access_token`, `refresh_token` (and common variants).
-- `MaskPaymentCard` redacts 13–19 digit sequences that pass the Luhn checksum (all major card brands; spaces or hyphens allowed).
+- `MaskPaymentCard` redacts card numbers (all major card brands; spaces or hyphens allowed).
 - `MaskJwt` redacts JSON Web Tokens (a token that starts with `eyJ` and has three dot-separated parts) as `[JWT_REDACTED]`.
 
 **Example: activate US-SSN masking on API payloads**
@@ -2787,7 +2888,7 @@ Add a `MaskingTarget__mdt` wiring the shipped-but-inactive `MaskSsn` rule onto `
 |------------------|--------------------------------------------|
 | `Rule__c`        | `MaskSsn`                                  |
 | `SObjectType__c` | `ApiCall__c`                               |
-| `Field__c`       | *blank (wildcard across every text field, unique keys and external ids excepted)* |
+| `Field__c`       | *blank (wildcard across every text field, except unique keys, external ids and the fields the framework finds its records by; see the Data Masking Guide's [Which identifier fields does a target that covers every field leave alone?](Data%20Masking%20-%20Guide.md#which-identifier-fields-does-a-target-that-covers-every-field-leave-alone))* |
 | `IsActive__c`    | `true`                                     |
 
 **Example: scope a rule to one service**
@@ -2799,7 +2900,14 @@ unrelated callouts.
 - The target then masks that service's `ApiCall__c` and `ApiIssue__c` records and no others.
 - On any other object the target never fires (see the Data Masking Guide's [Caller-Class Scoping](Data%20Masking%20-%20Guide.md#caller-class-scoping)).
 
-**How it works:** only the logged copy is redacted; the actual HTTP request/response going over the wire is unaffected. The framework:
+**What reaches the other system:** a call sent at once sends what your code wrote, and only its saved record is masked. A call sent later from its saved record
+(queued, batched, a scheduled retry, or **Retry** on its issue) is sent with the real value when a masking rule hid a value in its parameters
+and KernDX kept the real parameters encrypted on the record (its **Reusable Data Protection** field says **Encrypted**), for up to 14 days.
+When the value was not kept, or can no longer be used, the call is not sent. It is saved as **Aborted**, and the call record says why, as does
+its issue when the service logs issues. See the Data Masking Guide's
+[What happens when a rule hides a value KernDX needs later?](Data%20Masking%20-%20Guide.md#what-happens-when-a-rule-hides-a-value-kerndx-needs-later)
+
+**How it works:** the framework:
 
 1. reads the populated text fields of the record;
 2. caches the resolved rule-to-field plan for `(SObjectType, callerClassName)` once per transaction;
@@ -2814,6 +2922,11 @@ Mock mode stands in a fake response, so your integration logic runs without touc
 1. **Memory mocks**: [`API_MockFactory.forService()`](reference/apex/API_MockFactory.md) / `API_MockFactory.registerErrorMock()` (highest priority)
 2. **Metadata mocks**: `ApiMock__mdt` custom metadata records
 3. **`defaultMockBody`**: JSON string set on the handler class in `configure()`
+
+> **A switched-off inbound API gets no mock answer.** When an off switch is on for an inbound service (see
+> [Disabling APIs](#disabling-apis)), the request is refused with HTTP 400 and the switch's error, even when mocking
+> is on for the service. In a test that mocks an inactive service, make the service active first, or check for the
+> refusal.
 
 #### defaultMockBody (Handler-Level Mocking)
 
@@ -3026,8 +3139,19 @@ Switch APIs off through configuration, with no deployment: stop a problem call d
 |---|---|
 | **All APIs** (hierarchy) | `ApiRuntimeSwitch__c.DisableAllApis__c = true` (per user/profile/org) |
 | **All APIs** (feature flag) | Enable the `DisableAllAPIs` feature flag |
+| **All inbound APIs** (feature flag) | Enable the `DisableAllInboundAPIs` feature flag |
+| **All outbound APIs** (feature flag) | Enable the `DisableAllOutboundAPIs` feature flag |
 | **Per-Service** | Set `IsActive__c = false` on the service's `ApiSetting__mdt` record |
 | **Per-Service** (feature flag) | Set `BypassFeatureFlag__c` on `ApiSetting__mdt` to a feature flag name; when enabled, the service is bypassed |
+
+A switched-off inbound API refuses every request. The caller gets HTTP 400 with the switch's error, and the call is
+saved as Aborted. The same holds when the service's `RequiredFeatureFlag__c` is off for the running user. This
+includes:
+
+- **A repeat of a request that already completed** (the same `Idempotency-Key`). It gets no stored answer and no
+  HTTP 409. It writes no issue, and its call is marked as a repeat (`IsIdempotencyHit__c`), so when you switch the API
+  back on, the next repeat gets the stored answer again.
+- **A request that would get a mock answer**, in a test, in the API Test Harness, or through the mock feature flags.
 
 ---
 
@@ -3233,6 +3357,9 @@ FlexiPage + Custom Tab, so you reach it from the Kern Home page (or any nav menu
 - **Credential headers shown redacted**: the Request Headers and Response Headers tables, and their copy actions, replace the value of `Authorization`,
   `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`, `Api-Key`, `X-Auth-Token` and any header whose name contains `secret`, `password`, `passwd`, `token` or
   `credential` with `[REDACTED]`, so a screenshot or a pasted header block never carries a session token or an API key
+- **A switched-off inbound service is refused, with or without Mocking**: when a feature flag or the `ApiRuntimeSwitch__c`
+  setting switches the service off (see [Disabling APIs](#disabling-apis)), the result shows HTTP 400 and the switch's error,
+  not the mock answer. The harness lists only active services, so an inactive service cannot be picked there
 
 #### Deployment
 
@@ -3255,7 +3382,7 @@ Here is the problem this solves. A caller sends you a request, the network drops
 
 There are two cases, and the framework treats them differently:
 
-- **Same request sent twice** (a genuine retry): the framework returns the answer it already produced the first time, with **HTTP 200**. It does not run the work again, so no duplicate.
+- **Same request sent twice** (a genuine retry): the framework returns the answer it already produced the first time, with **HTTP 200**. It does not run the work again, so no duplicate. If a masking rule hid a value in the stored call, it answers **HTTP 409** instead (see [Replay behaviour](#replay-behaviour)).
 - **Same key, but a *different* request body** (usually a caller bug, where they reused the key but changed the payload): the framework refuses with **HTTP 409** instead of silently masking the change, so the mismatch surfaces rather than hiding.
 
 Turn it on per-service with `kern__ApiSetting__mdt.IdempotencyEnabled__c = true`. Once enabled:
@@ -3277,7 +3404,7 @@ When idempotency is enabled and a caller sends an `Idempotency-Key` header, the 
 
 - **`IdempotencyKey__c`**: the raw header value, indexed as an external ID so a repeat can be looked up quickly
 - **`IdempotencyKeyBodyHash__c`**: a short fingerprint of the request body (a SHA-256 hex digest), used to tell whether a later request that reuses the same key actually carries the same body or a different one (see "Replay behaviour" below)
-- **`IsIdempotencyHit__c`**: `true` if the answer was returned from an earlier call's record without re-running the handler; `false` for first calls
+- **`IsIdempotencyHit__c`**: `true` when the request repeated a completed call with the same key, so the handler was not called again. The request got that call's stored answer, an HTTP 409 because its body was different, or an HTTP 409 because a masking rule hid a value in that call, or, while the API was switched off, a refusal. `false` for first calls
 
 Where the body fingerprint is kept:
 
@@ -3294,9 +3421,14 @@ The framework's replay decision is a three-way branch on the inbound request:
 |---------------------------------------------------------------|--------------------------------|-----------------------|--------------------------------------------------------------------------------|
 | **Same key, same body** (network retry, idempotent replay)    | matches                        | matches               | HTTP 200 + cached response from `Response__c`                                  |
 | **Same key, different body** (caller bug or stale-edit retry) | populated                      | differs               | **HTTP 409** with JSON body referencing the original `ApiCall.Id`              |
+| **Same key, same body, but a masking rule hid a value in the stored call** | matches | matches | **HTTP 409**: the stored response is not sent again (see the Data Masking Guide's [What happens when a rule hides a value KernDX needs later?](Data%20Masking%20-%20Guide.md#what-happens-when-a-rule-hides-a-value-kerndx-needs-later)) |
 | **Same key, legacy record** (created before body-hash detection shipped) | null                           | any                   | HTTP 200 + cached response (legacy passthrough, see "Backward compatibility") |
 
 These rows apply when an earlier call with the key completed. When no earlier call with the key completed (they failed or were refused), the request runs, and it is linked to the failure as [When a request fails](#when-a-request-fails) describes.
+
+**While the API is switched off, none of these rows applies.** A repeat of a completed request gets HTTP 400 with the
+switch's error (see [Disabling APIs](#disabling-apis)): no stored answer and no 409. It writes no issue, and its call is
+marked as a repeat, so the completed call is still found when you switch the API back on.
 
 The HTTP 409 response body shape:
 
@@ -3311,8 +3443,11 @@ Callers can parse `originalApiCallId` and read the original `ApiCall__c` record 
 
 #### Handling 409 in callers
 
-An HTTP 409 from an inbound endpoint means the same `Idempotency-Key` was previously used to commit a *different* request body.
-Three reasonable client-side responses:
+An HTTP 409 from an inbound endpoint means one of two things. The `error` text tells them apart: the same `Idempotency-Key` was used before with a *different* request body ("Idempotency-Key reused with different request body"), or a masking rule hid a value in the stored call, so its response cannot be sent again ("The earlier response for this Idempotency-Key cannot be sent again, because a masking rule hid a value in the stored call.").
+For the second kind, the first request was already handled: check its result in your own system before you send the
+request again with a new `Idempotency-Key`, which runs it again.
+
+Three reasonable client-side responses to the first kind:
 
 1. **Investigate the divergence**: read the original call through the `SEL_ApiCalls` selector above (`new SEL_ApiCalls().findByIdWithBodies(originalApiCallId)`, which adds `Request__c`) and compare the stored `Request__c` against the new payload. Most often
    the caller has buggy retry logic that mutates the request body before retrying.
@@ -3321,7 +3456,7 @@ Three reasonable client-side responses:
 3. **Surface the conflict to the caller's user**: for human-driven workflows (e.g. a form submission), present the original response so the user knows their first attempt
    succeeded and the second was a duplicate.
 
-HTTP 409 is only returned when both bodies hash differently (see [Replay behaviour](#replay-behaviour)). Same-body replays continue to return HTTP 200 with the cached response, the standard idempotent-replay path.
+A same-body repeat gets HTTP 200 with the cached response, unless a masking rule hid a value in the stored call (see [Replay behaviour](#replay-behaviour)). This is the standard idempotent-replay path.
 
 #### Backward compatibility
 
@@ -4116,7 +4251,20 @@ public override List<String> getValidationErrors()
   permissions.
 - It does this on purpose: the same save writes the framework's own record of the call, and that record must be kept even when the user has no access to it.
 - If a record must be saved with the running user's permissions, do not register it here. Save it with `DML_Builder.newTransaction().withUserMode()` in
-  its own transaction instead.
+  its own transaction instead. Where you make that save depends on the kind of service:
+
+  | Service | Where to save with the user's permissions |
+  |---|---|
+  | Inbound | In `onSuccess()` |
+  | Outbound | In [onDMLFinished()](reference/apex/API_Base.md#ondmlfinished), after `super.onDMLFinished()`. Never in `onSuccess()`: a queued job sends all its calls first and saves after, so a save in `onSuccess()` comes before the next call is sent, and every later call of the job fails with "You have uncommitted work pending". `onDMLFinished()` runs once for each call, after every call of the job has been sent |
+
+- `onDMLFinished()` also runs for a call that got an error answer. If you save only for a good call, check `result.isSuccess` first.
+- If the user may not be allowed to save the record, catch the exception the save throws and log it with `LOG_Builder`.
+  Otherwise the call is marked Failed, though it was sent and answered. If Log Issues is on, the call also gets an open
+  issue that says the other system may have acted. If Retry Issues is on, a person who presses Retry on that issue sends
+  the call again.
+- In an outbound job, each such save uses 2 save statements on each call. Count them in the sum under
+  [Asynchronous Callouts from Record-Triggered Flows](#asynchronous-callouts-from-record-triggered-flows).
 
 **Example**:
 
@@ -4970,7 +5118,7 @@ The setup is split across two metadata types, so one rule (for example, "find cr
 |------------------|----------------------------------------------------------------------|
 | `Rule__c`        | The `MaskingRule__mdt` to apply                                      |
 | `SObjectType__c` | Target SObject (e.g., `ApiCall__c`)                                  |
-| `Field__c`       | Specific field path, or blank for a wildcard across every text field (unique keys and external ids excepted) |
+| `Field__c`       | Specific field path, or blank for a wildcard across every text field, except unique keys, external ids and the fields the framework finds its records by; see the Data Masking Guide's [Which identifier fields does a target that covers every field leave alone?](Data%20Masking%20-%20Guide.md#which-identifier-fields-does-a-target-that-covers-every-field-leave-alone) |
 | `CallerClass__c` | Optional: one service's API calls and API issues only (see below)    |
 | `IsActive__c`    | Enable/disable this wiring without touching the rule                 |
 
@@ -4979,7 +5127,7 @@ The setup is split across two metadata types, so one rule (for example, "find cr
 | Rule | What it finds | Limits | Wildcarded onto |
 |---|---|---|---|
 | `MaskSecretKeys` | JSON key redaction for password/token/apiKey/authorization/bearer and similar | Scoped to `STRING;TEXTAREA`, since JSON payloads only live in free-text fields | `ApiCall__c`, `ApiIssue__c`, `AsyncChainExecution__c`, and `LogEntryEvent__e` |
-| `MaskPaymentCard` | `CreditCard` mode: 13-19 digit sequences passing the Luhn checksum, spaces or hyphens allowed | `MinInputLength = 13`, restricted to `STRING;TEXTAREA;ENCRYPTEDSTRING` field types | The same four objects |
+| `MaskPaymentCard` | `CreditCard` mode: card numbers, spaces or hyphens allowed | `MinInputLength = 13`, restricted to `STRING;TEXTAREA;ENCRYPTEDSTRING` field types | The same four objects |
 | `MaskJwt` | JSON Web Tokens: a token that starts with `eyJ` and has three dot-separated parts | `MinInputLength = 20` | `ApiCall__c` and `ApiIssue__c` |
 
 - **`MaskPaymentCard` replaces the original `MaskCreditCard` rule,** which ships switched off, and so do its own four targets. If you switch it on, switch

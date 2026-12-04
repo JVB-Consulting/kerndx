@@ -165,6 +165,7 @@ Data Management. If you are new to the underlying Salesforce concepts, the offic
 |-------------------------------------------------------------------|-----------|---------------------------------------------------------------------------------|
 | [`ApiRuntimeSwitch__c`](reference/objects/ApiRuntimeSwitch__c.md) | Hierarchy | A master off-switch you can flip in an incident without a deployment (kill-switch): disable all APIs per user, profile, or org |
 | [`AsyncChainRuntimeSwitch__c`](reference/objects/AsyncChainRuntimeSwitch__c.md) | Hierarchy | The same kind of off-switch for background chains: suspend and resume chain processing per user, profile, or org |
+| [`EncryptionKey__c`](reference/objects/EncryptionKey__c.md)       | Hierarchy | Protected: holds your org's key for the hidden values KernDX keeps encrypted. KernDX makes it the first time it needs one; you have nothing to do |
 | [`LogSetting__c`](reference/objects/LogSetting__c.md)             | Hierarchy | Log level thresholds and performance logging toggles (per user / profile / org) |
 | [`ScheduleSetting__c`](reference/objects/ScheduleSetting__c.md)   | List      | Runtime state for scheduled jobs (last run time)                                |
 
@@ -798,7 +799,7 @@ See also: [Web Services - Guide](Web%20Services%20-%20Guide.md),
 | `StatusCode__c`          | Text(50)               | HTTP status code                                                                                  |
 | `ErrorMessages__c`       | Long Text Area(32768)  | Errors encountered during processing                                                              |
 | `IdempotencyKey__c`      | Text(255)              | Idempotency key for duplicate detection: if the same request arrives twice, the first result is returned again rather than re-run (External ID) |
-| `IsIdempotencyHit__c`    | Checkbox               | True if the response was returned from a previous call with the same idempotency key, not re-run (Default: false) |
+| `IsIdempotencyHit__c`    | Checkbox               | True when the request repeated a completed call with the same idempotency key, so it was not re-run. It got that call's stored response, an HTTP 409 because its body was different, or a refusal while the API was switched off (Default: false) |
 | `IdempotencyKeyBodyHash__c` | Text(64)            | A fingerprint (SHA-256 hex digest) of the request body as it was received, kept for every incoming request that reaches a handler. A later request with the same key but another body is refused (HTTP 409). Empty for outgoing calls |
 | `IsPermanentFailure__c`  | Checkbox               | Ticked when running the same request again cannot help, so Retry will not run it (Default: false)  |
 | `PreviousAttempt__c`     | Lookup(ApiCall__c)     | The earlier call that this call is a retry or a replay of                                         |
@@ -980,7 +981,7 @@ in the Data Masking section of this guide, or the reference pages directly). Out
 text field of `ApiCall__c` and `ApiIssue__c`:
 
 - `MaskSecretKeys`: JSON key redaction for `password`, `token`, `apiKey`, and similar.
-- `MaskPaymentCard`: 13–19 digit sequences that pass the Luhn checksum, across all major card brands.
+- `MaskPaymentCard`: card numbers, across all major card brands.
 - `MaskJwt`: JSON Web Tokens, the signed access tokens many APIs pass around.
 
 So raw secrets, card numbers and access tokens never land in the logged request or response.
@@ -1302,6 +1303,10 @@ See also: [Async Processing - Guide](Async%20Processing%20-%20Guide.md),
 | Field          | Type        | Description                                         |
 |----------------|-------------|-----------------------------------------------------|
 | `BatchSize__c` | Number(4,0) | Number of records to process per execution (1-2000) |
+
+On the `kern_FLOW_CallApiAsync` record, which sets how many outbound calls one queued job sends, `BatchSize__c` is capped at 22, so
+Kern's own saves in a job stay under the limit of 150 save statements (DML statements) in one transaction. A save statement is
+one write to the database, or one point Kern marks so it can undo a failed save. A larger value is lowered to 22.
 
 **Usage**:
 

@@ -15,7 +15,7 @@
  *
  * @group Web Services
  *
- * @date February 2026, October 2026
+ * @date February 2026, November 2026
  *
  * @since 1.0
  *
@@ -457,20 +457,41 @@ global inherited sharing class UTIL_HttpClient
 		 * For delegation mode, calls setApiCall directly, puts the caller's idempotency key on the call, then delegates.
 		 * For normal mode, super.process() handles the full lifecycle (setApiCall is called by API_Base.process).
 		 *
+		 * A delegated call whose saved parameters hold a value a masking rule hid is never handed to the subscriber handler.
+		 * Its parameters name the handler, but parameters that were refused are not parsed or used, so no handler is built
+		 * from them.
+		 *
+		 * It runs through super.process() instead, which refuses it before anything is sent (see API_Outbound.process). It
+		 * gets no issue, because the caller's choice to log one sits inside the refused parameters.
+		 *
+		 * Its record is saved with the refusal, so the saving is switched back on here. A call's Reusable Data Protection
+		 * field is set to Masked only when its row is saved, or by its handler just before that save, so a refused call
+		 * always has a saved row to update. And skipLogging() never writes a row, so a refused call never carries the
+		 * skipLogging() choice.
+		 *
+		 * Only a saved row built by hand reaches this check. A real delegated call saves its row under the subscriber
+		 * handler's name, with only the subscriber's own parameters (see processSubscriberHandler), so its retry goes
+		 * straight to that handler, which refuses it the same way.
+		 *
 		 * @param apiCallRecord The API call to process
 		 */
 		public override void process(ApiCall__c apiCallRecord)
 		{
-			if(hasSubscriberHandler(apiCallRecord))
-			{
-				setApiCall(apiCallRecord);
-				applyCallersIdempotencyKey();
-				processSubscriberHandler(apiCallRecord);
-			}
-			else
+			if(!hasSubscriberHandler(apiCallRecord))
 			{
 				super.process(apiCallRecord);
+				return;
 			}
+
+			setApiCall(apiCallRecord);
+			if(isRefusedForAHiddenValue())
+			{
+				super.process(apiCallRecord);
+				skipPersistence = false;
+				return;
+			}
+			applyCallersIdempotencyKey();
+			processSubscriberHandler(apiCallRecord);
 		}
 
 		/**

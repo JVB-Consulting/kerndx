@@ -10,7 +10,7 @@
  *
  * @group Web Services
  *
- * @date February 2026, November 2026
+ * @date February 2026, December 2026
  *
  * @since 1.0
  *
@@ -41,6 +41,25 @@ global inherited sharing class FLOW_CallApiAsync
 	 * @since 1.0
 	 */
 	public static final Integer MAXIMUM_CALLOUT_JOB_SIZE = 100;
+
+	/**
+	 * @description The most calls one queued job sends, so that Kern's own saves stay under the Salesforce limit of 150
+	 * save statements (DML statements) in one transaction, with at least 10 left on the costliest path. A larger
+	 * `BatchSize__c` on `AsynchronousJobSetting__mdt.FLOW_CallApiAsync` is lowered to this size.
+	 *
+	 * Each save Kern makes costs 2 save statements, one to mark the point it can go back to and one for the write. Kern's
+	 * own save statements are 2 for the job, plus those of each call. Measured: a plain failing call (it logs an issue)
+	 * costs 4 per call; a failing call with a file costs 6; a succeeding call that resolves an issue costs 4, or 6 with a
+	 * file. The Retry Selected job (the job the Retry Selected button starts) makes 2 more for the job, when it marks its
+	 * issues Resolved.
+	 *
+	 * The number is set for the Retry Selected job, which costs the most. A job of this many calls on its costliest path
+	 * was measured at 136 save statements, so 14 are left for the whole job, not for each call.
+	 *
+	 * This number covers Kern's own saves only. It does not cover a handler, or an org's own flow or trigger, that saves
+	 * records on each call: such a save adds to the count on each call.
+	 */
+	public static final Integer MAXIMUM_JOB_SIZE_FOR_SAVE_STATEMENTS = 22;
 
 	/**
 	 * @description The shortest wait, in minutes, before a call that Salesforce refused to start is tried again. A call
@@ -148,7 +167,18 @@ global inherited sharing class FLOW_CallApiAsync
 	 * @description Invokes web service calls asynchronously by enqueuing Queueable jobs for each set of API calls.
 	 * Falls back to Batch job if Queueable limits are exceeded. The job size is read from
 	 * `AsynchronousJobSetting__mdt.FLOW_CallApiAsync` (default: 20) to keep each execution within
-	 * the 100-callout governor limit.
+	 * the 100-callout governor limit. A job sends at most 22 calls, so that Kern's own saves stay under the limit of 150
+	 * save statements (DML statements) in one transaction. A save statement is one write to the database, or one point
+	 * Kern marks so it can undo a failed save. Saves your handler, or your own flow or trigger, makes on each call are not
+	 * covered.
+	 *
+	 * First, for each saved call handed in without them, the method reads from the saved row the Reusable Data Protection
+	 * field (the field that says a masking rule hid a value in data the framework sends again) and, for a call whose field
+	 * says Encrypted, the encrypted copy of the hidden value, with queries that ignore the running user's permissions and
+	 * record sharing. It may put the field on the call you handed in, in memory, and it refuses a call whose saved row is
+	 * gone.
+	 *
+	 * The Data Masking guide gives the full rules, under "What does the field not tell you?".
 	 *
 	 * Before the jobs start, every call whose Status__c is Retry is saved with the status Retrying, so the Retry
 	 * Outbound Api Call flow does not pick it up a second time. Calls at any other status are not changed here.
@@ -202,6 +232,7 @@ global inherited sharing class FLOW_CallApiAsync
 	)
 	global static void invokeApiCallAsynchronously(List<ApiCall__c> apiCalls)
 	{
+		UTIL_FrameworkMasker.loadReusableDataProtection(apiCalls);
 		List<ApiCall__c> callsToSend = markRetryCallsAsRetrying(apiCalls);
 		// The calls to send are some of the calls given. When only the calls to send are empty, calls were given but none
 		// is left to send, and a job for an empty list would only log a refusal.
@@ -209,10 +240,7 @@ global inherited sharing class FLOW_CallApiAsync
 		{
 			return;
 		}
-		Integer jobSize = Math.min(
-				SEL_AsynchronousJobSetting.getBatchSize(FLOW_CallApiAsync.class.getName(), DEFAULT_JOB_SIZE),
-				MAXIMUM_CALLOUT_JOB_SIZE
-		);
+		Integer jobSize = resolveJobSize();
 		UTIL_AsynchronousJobLauncher.DTO_AsynchronousJobRequest request = new UTIL_AsynchronousJobLauncher.DTO_AsynchronousJobRequest(callsToSend)
 				.withBatchSize(jobSize)
 				.withQueueableJobSize(jobSize)
@@ -226,6 +254,20 @@ global inherited sharing class FLOW_CallApiAsync
 		{
 			scheduleRefusedCallsForRetry(callsToSend, refused);
 		}
+	}
+
+	/**
+	 * @description Returns how many calls one queued job sends. This is the `BatchSize__c` set on
+	 * `AsynchronousJobSetting__mdt.FLOW_CallApiAsync`, or `DEFAULT_JOB_SIZE` when none is set. It is never more than
+	 * `MAXIMUM_CALLOUT_JOB_SIZE` (the callout limit) and never more than `MAXIMUM_JOB_SIZE_FOR_SAVE_STATEMENTS` (the save
+	 * statement limit). The flow action and the Retry Selected job both size their jobs with it.
+	 *
+	 * @return The number of calls one job sends.
+	 */
+	public static Integer resolveJobSize()
+	{
+		Integer configuredSize = SEL_AsynchronousJobSetting.getBatchSize(FLOW_CallApiAsync.class.getName(), DEFAULT_JOB_SIZE);
+		return Math.min(Math.min(configuredSize, MAXIMUM_CALLOUT_JOB_SIZE), MAXIMUM_JOB_SIZE_FOR_SAVE_STATEMENTS);
 	}
 
 	/**

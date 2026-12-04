@@ -5,7 +5,7 @@ pageClass: reference
 description: "Base class for all API web service calls (outbound and inbound). Provides common functionality for HTTP request handling, error management, and data persistence."
 author: "Jason Van Beukering"
 group: "Web Services"
-date: "February 2026, November 2026"
+date: "February 2026, December 2026"
 since: "1.0"
 category: apex
 ---
@@ -53,7 +53,7 @@ public class API_MyService extends API_Outbound
 | global virtual [API_Base.HttpMethod](API_Base.HttpMethod.md) [getHttpMethod](#gethttpmethod)() | Returns the HTTP method for the service. |
 | global virtual [List](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_list.htm)<[String](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_string.htm)> [getValidationErrors](#getvalidationerrors)() | Determines if the web service request should be aborted. |
 | global virtual void [handleError](#handleerror)([Exception](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_classes_exception_methods.htm) exceptionThrown) | Handles errors encountered during the service call. |
-| global virtual [Boolean](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_boolean.htm) [isDisabled](#isdisabled)() | Checks if the API is disabled for the current user. |
+| global virtual [Boolean](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_boolean.htm) [isDisabled](#isdisabled)() | Checks whether every API is switched off for the current user, through the DisableAllAPIs feature flag. |
 | global override virtual void [onDMLFinished](#ondmlfinished)() | Runs after the commit has written its records to the database, and before onCommitWorkFinishing and onCommitWorkFinished. |
 | global virtual void [onSuccess](#onsuccess)() | Registers database changes after a successful call. |
 
@@ -217,19 +217,13 @@ global override void handleError(Exception exceptionThrown)
 global virtual Boolean isDisabled()
 ```
 
-Checks if the API is disabled for the current user.
-Override to add custom disable logic.
+Checks whether every API is switched off for the current user, through the `DisableAllAPIs` feature
+flag. `API_Inbound` and `API_Outbound` add the flag that switches off every API of their direction.
+A service that extends `API_Inbound` or `API_Outbound` cannot override this method. To switch one service off,
+untick `IsActive__c` on its `ApiSetting__mdt` record, or set a `RequiredFeatureFlag__c` or `BypassFeatureFlag__c`
+on that record.
 
-**Returns** [Boolean](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_boolean.htm) — Boolean True if the API is disabled, otherwise false.
-
-**Example**
-
-```apex
-global override Boolean isDisabled()
-{
-    return super.isDisabled() || customDisableCheck();
-}
-```
+**Returns** [Boolean](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/apex_methods_system_boolean.htm) — True if the API is switched off, otherwise false.
 
 </div>
 
@@ -249,6 +243,19 @@ onCommitWorkFinishing. When an attempt fails after this point, the copy is dropp
 override this method. Your override must call super.onDMLFinished() first. If it does not, the second save sends
 the whole call record again.
 
+In an outbound service, this is the place to save records with the running user's permissions, in their own
+transaction. This method runs once for each call, but only after every call of a queued job has been sent, so the
+save does not stop the later calls.
+
+It also runs for a call that got an error answer: if you save only for a good call, check result.isSuccess first.
+Each such save uses 2 save statements (DML statements) for each call: one to mark the point it can go back to, and
+one for the write.
+
+If the running user may not be allowed to save the record, catch the exception the save throws and log it with
+LOG_Builder. Otherwise the call is marked Failed, though it was sent and answered. If Log Issues is on, the call
+also gets an open issue that says the other system may have acted. If Retry Issues is on, a person who presses
+Retry on that issue sends the call again.
+
 **Example**
 
 ```apex
@@ -256,6 +263,18 @@ global override void onDMLFinished()
 {
     super.onDMLFinished();
     // your own work, after the commit has written its records
+    if(result.isSuccess)
+    {
+        Task newTask = new Task(Subject = 'Follow up on the call');
+        try
+        {
+            DML_Builder.newTransaction().withUserMode().doInsert(newTask).execute();
+        }
+        catch(Exception error)
+        {
+            LOG_Builder.build().error(error).emit();
+        }
+    }
 }
 ```
 
@@ -272,6 +291,10 @@ global virtual void onSuccess()
 Registers database changes after a successful call.
 Records you register here are saved in system mode, so the running user's object and field permissions are not checked.
 To save with the user's permissions, use `DML_Builder.newTransaction().withUserMode()` in its own transaction.
+
+In an inbound service, make that save here. In an outbound service, never make it here: it would come before the
+next call of a queued job is sent, and every later call of the job would fail. Make it in onDMLFinished() instead,
+after super.onDMLFinished().
 
 **Example**
 

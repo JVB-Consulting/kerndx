@@ -3,6 +3,9 @@
  * @description Internal processor for asynchronous execution, automatically switching between Queueable and Batchable contexts.
  * This class is a self-contained engine that processes data based on logic provided via the Processable interface.
  *
+ * Logic that also implements IF_Async.Recoverable can hand back items a job did not run, and can name the items of a
+ * failed job that may run again. See IF_Async.Recoverable for what this engine does with them.
+ *
  * This class should not be instantiated directly. Use UTIL_AsynchronousJobLauncher.process() as the
  * public entry point for all asynchronous processing needs. The launcher handles delayed execution,
  * request configuration, and proper processor instantiation.
@@ -34,7 +37,9 @@ public without sharing class UTIL_AdaptiveAsynchronousProcessor implements
 	private static Boolean simulateQueryLimits = false;
 
 	/**
-	 * @description Flag to simulate Queueable limits for testing purposes.
+	 * @description Flag to simulate Queueable limits for testing purposes. It means two things. When the engine picks a
+	 * strategy for AUTO, it counts as one free job slot. When a batch step wants to queue a job for the items handed
+	 * back, it counts as no free job slot.
 	 */
 	@TestVisible
 	private static Boolean simulateQueueableLimits = false;
@@ -81,6 +86,43 @@ public without sharing class UTIL_AdaptiveAsynchronousProcessor implements
 			'so the job makes more execute() calls than it needs. Sizes that fit: {3}.';
 
 	/**
+	 * @description Where the processor writes its error from when a batch step cannot queue the job for the items the
+	 * processing logic handed back.
+	 */
+	private static final String LOCATION_QUEUE_ITEMS_HANDED_BACK = '/queueItemsHandedBack';
+
+	/**
+	 * @description Text of the error written when a batch step has no free job slot for the items handed back.
+	 */
+	private static final String MESSAGE_NO_JOB_SLOT_FOR_ITEMS_HANDED_BACK =
+			'The batch step has no free job slot, so the items the processing logic handed back were not queued. They are listed in this entry.';
+
+	/**
+	 * @description Where the processor writes its error from when the processing logic throws an exception while it
+	 * says which items a job did not run.
+	 */
+	private static final String LOCATION_GET_ITEMS_NOT_RUN = '/getItemsNotRun';
+
+	/**
+	 * @description Where the processor writes its error from when the processing logic throws an exception while it
+	 * names the items of a failed job that may run again.
+	 */
+	private static final String LOCATION_GET_ITEMS_TO_RUN_AGAIN = '/getItemsToRunAgain';
+
+	/**
+	 * @description Where the processor writes its error from when a job hands back every item it was given.
+	 */
+	private static final String LOCATION_DROP_ITEMS_WHEN_NONE_RAN = '/dropItemsWhenNoneRan';
+
+	/**
+	 * @description Text of the error written when a job hands back every item it was given. The value in braces is the
+	 * class name of the processing logic.
+	 */
+	private static final String MESSAGE_NO_ITEM_RAN_FORMAT =
+			'The job of {0} handed back every item it was given, so no item ran. The items are not queued again, so that the run ends. ' +
+			'They are listed in this entry.';
+
+	/**
 	 * @description Stores the user's processing logic
 	 */
 	private IF_Async.Processable processorLogic;
@@ -117,6 +159,53 @@ public without sharing class UTIL_AdaptiveAsynchronousProcessor implements
 				itemsToProcess = new List<Object>();
 			}
 			return itemsToProcess;
+		}
+		set;
+	}
+
+	/**
+	 * @description The items of a chain that wait for later jobs while the current job runs. They are kept on the
+	 * processor, which Salesforce saves with the job, so the finalizer still knows them when the job fails.
+	 *
+	 * A job saved before this value existed has no value for it, so the value is read as an empty list when it is not
+	 * set. The same holds for itemsToRunAloneCount and isFinishStepRunByBatch.
+	 */
+	private List<Object> waitingItems
+	{
+		get
+		{
+			if(waitingItems == null)
+			{
+				waitingItems = new List<Object>();
+			}
+			return waitingItems;
+		}
+		set;
+	}
+
+	/**
+	 * @description How many items at the start of `itemsToProcess` run one in each job. After a failed job these are the
+	 * items the processing logic named to run again. It is always 0 for logic that does not implement
+	 * IF_Async.Recoverable. It is read as 0 when it is not set.
+	 */
+	private Integer itemsToRunAloneCount
+	{
+		get
+		{
+			return itemsToRunAloneCount ?? 0;
+		}
+		set;
+	}
+
+	/**
+	 * @description True for the job a batch step queues for the items handed back. That job does not run the finish
+	 * step, because the batch runs it once, after its last step. It is read as false when it is not set.
+	 */
+	private Boolean isFinishStepRunByBatch
+	{
+		get
+		{
+			return isFinishStepRunByBatch ?? false;
 		}
 		set;
 	}
@@ -623,22 +712,170 @@ public without sharing class UTIL_AdaptiveAsynchronousProcessor implements
 	}
 
 	/**
-	 * @description Batchable execute method that processes a chunk of items.
+	 * @description Batchable execute method that processes a chunk of items. Logic that implements IF_Async.Recoverable
+	 * is then asked about the items as the step was given them, not about the copies it ran, and one Queueable job is
+	 * queued for the items it hands back (see queueItemsHandedBack, and IF_Async.Recoverable for the rules).
 	 *
 	 * @param context The BatchableContext provided by the platform.
 	 * @param localItems The batch of objects to process.
 	 */
 	public void execute(Database.BatchableContext context, Iterable<Object> localItems)
 	{
+		List<Object> itemsInStep = new List<Object>();
 		try
 		{
-			innerExecute(cloneItems(localItems));
+			for(Object item : localItems)
+			{
+				itemsInStep.add(item);
+			}
+			innerExecute(cloneItems(itemsInStep));
 		}
 		catch(Exception error)
 		{
 			LOG_Builder.build().error(error).at(UTIL_System.getRuntimeTypeName(this) + '/execute').emit();
 			throw error;
 		}
+
+		List<Object> itemsHandedBack;
+		try
+		{
+			itemsHandedBack = collectItemsNotRun(itemsInStep);
+		}
+		catch(Exception error)
+		{
+			logErrorForItems(LOG_Builder.build().error(error).forRecord(context.getJobId()), LOCATION_GET_ITEMS_NOT_RUN, itemsInStep);
+			itemsHandedBack = new List<Object>();
+		}
+		queueItemsHandedBack(context, itemsHandedBack);
+	}
+
+	/**
+	 * @description Queues one Queueable job, from inside a batch step, for the items the processing logic handed back.
+	 * The job runs them all in one go and does not run the finish step: the batch runs it after its last step. When no
+	 * job slot is free, or Salesforce refuses the job, nothing is queued and one error entry lists the items. The step
+	 * itself still completes.
+	 *
+	 * @param context The context of the batch step.
+	 * @param itemsHandedBack The items the processing logic handed back. When the list is empty, nothing happens.
+	 */
+	private void queueItemsHandedBack(Database.BatchableContext context, List<Object> itemsHandedBack)
+	{
+		if(itemsHandedBack.isEmpty())
+		{
+			return;
+		}
+
+		Integer freeJobSlots = simulateQueueableLimits ? 0 : UTIL_Limits.queueableJobs().remaining();
+		if(freeJobSlots <= 0)
+		{
+			LOG_Builder.LogEntry entry = LOG_Builder.build().error(MESSAGE_NO_JOB_SLOT_FOR_ITEMS_HANDED_BACK).forRecord(context.getJobId());
+			logErrorForItems(entry, LOCATION_QUEUE_ITEMS_HANDED_BACK, itemsHandedBack);
+			return;
+		}
+
+		UTIL_AdaptiveAsynchronousProcessor nextProcessor = new UTIL_AdaptiveAsynchronousProcessor();
+		nextProcessor.onClone(this);
+		nextProcessor.processSettings = processSettings;
+		nextProcessor.itemsToProcess = itemsHandedBack;
+		nextProcessor.isFinishStepRunByBatch = true;
+
+		try
+		{
+			enqueueWithOptionalDelay(new AsyncProcessorQueueable(nextProcessor));
+		}
+		catch(Exception error)
+		{
+			logErrorForItems(LOG_Builder.build().error(error).forRecord(context.getJobId()), LOCATION_QUEUE_ITEMS_HANDED_BACK, itemsHandedBack);
+		}
+	}
+
+	/**
+	 * @description Finishes and writes an error entry about some items. The entry lists the items.
+	 *
+	 * @param entry The error entry, already given its message or exception and linked to the job it is about.
+	 * @param location The end of the location the entry is written from. The class name of this processor goes before it.
+	 * @param items The items the entry lists.
+	 */
+	private void logErrorForItems(LOG_Builder.LogEntry entry, String location, List<Object> items)
+	{
+		entry.at(UTIL_System.getRuntimeTypeName(this) + location)
+				.withContext(LOG_Engine.CONTEXT_JOB_SCOPE, joinItems(items))
+				.emit();
+	}
+
+	/**
+	 * @description Stops a run that would never end. A job must run at least one of its items. When a job that completed
+	 * hands back every item it was given, those items are not queued again: one error entry names the processing logic
+	 * and lists the items. The run goes on with the waiting items, if there are any.
+	 *
+	 * @param itemsInJob The items the job was given.
+	 * @param itemsNotRun The items the job handed back.
+	 * @param jobId The Id of the job.
+	 *
+	 * @return The items to queue again: the items handed back, or an empty list when the job handed back every item.
+	 */
+	private List<Object> dropItemsWhenNoneRan(List<Object> itemsInJob, List<Object> itemsNotRun, Id jobId)
+	{
+		if(itemsNotRun.isEmpty() || itemsNotRun.size() < itemsInJob.size())
+		{
+			return itemsNotRun;
+		}
+
+		String message = String.format(MESSAGE_NO_ITEM_RAN_FORMAT, new List<Object> {processSettings.processableClassName});
+		logErrorForItems(LOG_Builder.build().error(message).forRecord(jobId), LOCATION_DROP_ITEMS_WHEN_NONE_RAN, itemsNotRun);
+		return new List<Object>();
+	}
+
+	/**
+	 * @description Asks the processing logic which items of a job that completed it did not run. Only logic that
+	 * implements IF_Async.Recoverable is asked; for any other logic the answer is an empty list.
+	 *
+	 * @param itemsInJob The items the job was given.
+	 *
+	 * @return A new list with the items handed back, in the order the logic returned them.
+	 */
+	private List<Object> collectItemsNotRun(List<Object> itemsInJob)
+	{
+		if(processorLogic instanceof IF_Async.Recoverable)
+		{
+			return new List<Object>(((IF_Async.Recoverable)processorLogic).getItemsNotRun(itemsInJob) ?? new List<Object>());
+		}
+		return new List<Object>();
+	}
+
+	/**
+	 * @description Works out what runs after a failed job, for logic that implements IF_Async.Recoverable. The items
+	 * named to run again come first, and they run one in each job. The waiting items follow, at the normal job size.
+	 *
+	 * @param itemsToRunAgain The items of the failed job that may run again (see collectItemsToRunAgain).
+	 */
+	private void prepareItemsAfterFailedJob(List<Object> itemsToRunAgain)
+	{
+		List<Object> itemsLeft = new List<Object>(itemsToRunAgain);
+		itemsToRunAloneCount += itemsLeft.size();
+		itemsLeft.addAll(waitingItems);
+		itemsToProcess = itemsLeft;
+		waitingItems = new List<Object>();
+	}
+
+	/**
+	 * @description Lists items as one text value for a log entry. A record is listed by its Id. Any other item is listed
+	 * as its text value. The values are separated by commas.
+	 *
+	 * @param items The items to list.
+	 *
+	 * @return The items, separated by commas.
+	 */
+	private static String joinItems(List<Object> items)
+	{
+		List<String> itemTexts = new List<String>();
+
+		for(Object item : items)
+		{
+			itemTexts.add(item instanceof SObject ? String.valueOf(((SObject)item).Id) : String.valueOf(item));
+		}
+
+		return String.join(itemTexts, UTIL_String.COMMA);
 	}
 
 	/**
@@ -713,7 +950,10 @@ public without sharing class UTIL_AdaptiveAsynchronousProcessor implements
 		}
 
 		/**
-		 * @description Executes the Queueable job, processing a chunk of items.
+		 * @description Executes the Queueable job, processing a chunk of items. The job first sets aside the items that
+		 * wait for later jobs (see takeWaitingItems) and runs the rest. The items that logic implementing
+		 * IF_Async.Recoverable hands back go before the waiting items (see IF_Async.Recoverable for the rules). The
+		 * finish step runs when no item is left.
 		 *
 		 * @param context The QueueableContext provided by the platform.
 		 */
@@ -723,44 +963,78 @@ public without sharing class UTIL_AdaptiveAsynchronousProcessor implements
 
 			System.attachFinalizer(this);
 
-			// For chainable strategy, we chunk the items here.
-			// Parallel strategy pre-chunks items before enqueuing.
-			if(processor.processSettings.executionStrategy == IF_Async.AsynchronousExecutionStrategy.CHAINABLE)
-			{
-				List<Object> removedItems = removeExtraItemsToProcess();
+			processor.waitingItems = takeWaitingItems();
 
-				processor.innerExecute(cloneItems(processor.itemsToProcess));
-				processor.itemsToProcess = removedItems;
+			List<Object> itemsInJob = processor.itemsToProcess;
+			processor.innerExecute(cloneItems(itemsInJob));
 
-				if(processor.itemsToProcess.isEmpty())
-				{
-					processor.finish(new QueueableToBatchableContext(context));
-				}
-			}
-			else
+			List<Object> itemsLeft = processor.dropItemsWhenNoneRan(itemsInJob, processor.collectItemsNotRun(itemsInJob), context.getJobId());
+			itemsLeft.addAll(processor.waitingItems);
+			processor.waitingItems = new List<Object>();
+
+			processor.itemsToProcess = itemsLeft;
+
+			if(itemsLeft.isEmpty() && !processor.isFinishStepRunByBatch)
 			{
-				processor.innerExecute(cloneItems(processor.itemsToProcess));
 				processor.finish(new QueueableToBatchableContext(context));
 			}
 		}
 
 		/**
-		 * @description Finalizer method that handles errors and re-queues the job if necessary. When the platform refuses the next job,
-		 * for example at the daily limit, it writes one ERROR log entry that lists the unprocessed items, and does not try again.
+		 * @description Leaves in `itemsToProcess` only the items this job runs, and returns the items that wait for later
+		 * jobs, in their original order. After a failed job the items named to run again come first, one in each job.
+		 * Otherwise a chain runs one part at the job size, and a job queued at once with others runs all its items.
+		 *
+		 * @return The items that wait for later jobs.
+		 */
+		private List<Object> takeWaitingItems()
+		{
+			if(processor.itemsToRunAloneCount > 0)
+			{
+				processor.itemsToRunAloneCount--;
+				List<Object> itemsAfterThisOne = processor.itemsToProcess;
+				processor.itemsToProcess = new List<Object> {itemsAfterThisOne.remove(0)};
+				return itemsAfterThisOne;
+			}
+
+			// A chain splits its items here. Jobs queued at once were given their own part when they were queued.
+			if(processor.processSettings.executionStrategy == IF_Async.AsynchronousExecutionStrategy.CHAINABLE)
+			{
+				return removeExtraItemsToProcess();
+			}
+
+			return new List<Object>();
+		}
+
+		/**
+		 * @description Finalizer method that handles errors and queues the next job when items are left. When the job
+		 * failed, it writes one ERROR log entry that lists the items of the failed job, and for logic that implements
+		 * IF_Async.Recoverable it works out which items run after the failure (see prepareItemsAfterFailedJob).
+		 *
+		 * The next job is queued when items are left: in a chain after a job that completed, and at any time for logic that
+		 * implements IF_Async.Recoverable (see there for its rules). When Salesforce refuses the next job, one error entry
+		 * lists the items left and the job is not queued again.
 		 *
 		 * @param context The FinalizerContext provided by the platform.
 		 */
 		public void execute(FinalizerContext context)
 		{
-			if(ParentJobResult.UNHANDLED_EXCEPTION.equals(context.getResult()))
+			Boolean hasJobFailed = ParentJobResult.UNHANDLED_EXCEPTION.equals(context.getResult());
+			Boolean isRecoverable = processor.processorLogic instanceof IF_Async.Recoverable;
+
+			if(hasJobFailed)
 			{
 				logUnhandledException(context);
 			}
-			else if
-			(
-					!processor.itemsToProcess.isEmpty() &&
-					processor.processSettings.executionStrategy == IF_Async.AsynchronousExecutionStrategy.CHAINABLE
-			)
+
+			if(hasJobFailed && isRecoverable)
+			{
+				processor.prepareItemsAfterFailedJob(collectItemsToRunAgain(context));
+			}
+
+			Boolean isChainAfterCompletedJob = !hasJobFailed && processor.processSettings.executionStrategy == IF_Async.AsynchronousExecutionStrategy.CHAINABLE;
+
+			if(!processor.itemsToProcess.isEmpty() && (isRecoverable || isChainAfterCompletedJob))
 			{
 				AsyncProcessorQueueable nextQueueable = new AsyncProcessorQueueable(processor);
 
@@ -768,12 +1042,39 @@ public without sharing class UTIL_AdaptiveAsynchronousProcessor implements
 				{
 					processor.enqueueWithOptionalDelay(nextQueueable);
 				}
-				// kern-coverage-exempt: in Apex test context the platform applies neither maximumQueueableStackDepth nor a duplicate signature to a hop a Finalizer enqueues
 				catch(Exception error)
 				{
-					// kern-coverage-exempt: a next hop that holds state the platform cannot serialise ends in an internal Salesforce error, not in a catchable refusal
 					logErrorWithJobScope(error, context.getAsyncApexJobId(), UTIL_System.getRuntimeTypeName(processor) + '/enqueueNextHop');
 				}
+			}
+		}
+
+		/**
+		 * @description Asks the processing logic which items of the failed job may run again. When the failed job held a
+		 * single item, the logic is not asked and that item is not run again: the error entry of the failed job names it.
+		 *
+		 * When the logic throws an exception while it answers, one error entry lists the items of the failed job and names
+		 * the exception. The answer then counts as "no item may run again", and the waiting items still run.
+		 *
+		 * @param context The FinalizerContext provided by the platform.
+		 *
+		 * @return The items that may run again, in the order the logic returned them, or an empty list.
+		 */
+		private List<Object> collectItemsToRunAgain(FinalizerContext context)
+		{
+			if(processor.itemsToProcess.size() <= 1)
+			{
+				return new List<Object>();
+			}
+
+			try
+			{
+				return ((IF_Async.Recoverable)processor.processorLogic).getItemsToRunAgain(processor.itemsToProcess) ?? new List<Object>();
+			}
+			catch(Exception error)
+			{
+				logErrorWithJobScope(error, context.getAsyncApexJobId(), UTIL_System.getRuntimeTypeName(processor) + LOCATION_GET_ITEMS_TO_RUN_AGAIN);
+				return new List<Object>();
 			}
 		}
 
@@ -832,21 +1133,15 @@ public without sharing class UTIL_AdaptiveAsynchronousProcessor implements
 		}
 
 		/**
-		 * @description Lists the items this processor has not processed yet, as one text value for a log entry. A record
-		 * is listed by its Id. Any other item is listed as its text value. The values are separated by commas.
+		 * @description Lists the items this processor has not processed yet, as one text value for a log entry (see
+		 * joinItems). While a job runs, and in the finalizer of a failed job before anything else happens, these are the
+		 * items of that job. When the next job is refused, they are every item left.
 		 *
 		 * @return The unprocessed items, separated by commas.
 		 */
 		private String joinItemsInScope()
 		{
-			List<String> itemsInScope = new List<String>();
-
-			for(Object item : processor.itemsToProcess)
-			{
-				itemsInScope.add(item instanceof SObject ? String.valueOf(((SObject)item).Id) : String.valueOf(item));
-			}
-
-			return String.join(itemsInScope, UTIL_String.COMMA);
+			return joinItems(processor.itemsToProcess);
 		}
 	}
 

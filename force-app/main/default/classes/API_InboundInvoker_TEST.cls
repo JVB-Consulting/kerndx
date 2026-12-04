@@ -9,7 +9,7 @@
  *
  * @group Web Services
  *
- * @date February 2026, October 2026
+ * @date February 2026, November 2026
  */
 @SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs')
 @IsTest(seeAllData=false isParallel=true)
@@ -44,6 +44,26 @@ private class API_InboundInvoker_TEST
 	 * field to its full length, as a body that was cut does.
 	 */
 	private static final String FILL_CHARACTER = 'x';
+	/**
+	 * @description A card number that passes the card number check, so the payment card masking rule hides it.
+	 */
+	private static final String VISA_TEST_CARD = '4111111111111111';
+	/**
+	 * @description A JSON body that holds the card number, so the payment card masking rule hides it.
+	 */
+	private static final String CARD_JSON_BODY = '{"card":"' + VISA_TEST_CARD + '"}';
+	/**
+	 * @description A signed token of three parts that starts with eyJ, so the token masking rule hides it.
+	 */
+	private static final String JWT_TEST_TOKEN = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.abcdef';
+	/**
+	 * @description The name of the stored parameter that holds the card number.
+	 */
+	private static final String CARD_PARAMETER_NAME = 'card';
+	/**
+	 * @description The start of the query string that carries the token in a stored address.
+	 */
+	private static final String TOKEN_QUERY_STRING = '?token=';
 
 	/**
 	 * @description Tests that invocation populates status code, response body, request body, and execution time.
@@ -165,12 +185,26 @@ private class API_InboundInvoker_TEST
 	 *
 	 * @return The saved issue
 	 */
-	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
 	private static ApiIssue__c insertIssueOfFailedCall(String requestParameters)
+	{
+		return insertIssueOfFailedCall(TEST_PATH, requestParameters);
+	}
+
+	/**
+	 * @description Saves a failed inbound call of the echo service that kept the given address, the test method and body,
+	 * with the hash of the body, and an inbound issue that links to it.
+	 *
+	 * @param address The address the call kept
+	 * @param requestParameters The parameters the call kept, or null for none
+	 *
+	 * @return The saved issue
+	 */
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	private static ApiIssue__c insertIssueOfFailedCall(String address, String requestParameters)
 	{
 		ApiCall__c originalCall = TST_Factory.newInboundApiCall(SERVICE_NAME);
 		originalCall.Status__c = SEL_ApiCall.STATUS_FAILED;
-		originalCall.URL__c = TEST_PATH;
+		originalCall.URL__c = address;
 		originalCall.HttpMethod__c = HTTP_POST;
 		originalCall.Request__c = TEST_BODY;
 		originalCall.IdempotencyKeyBodyHash__c = API_Inbound.computeBodyHash(TEST_BODY);
@@ -366,6 +400,118 @@ private class API_InboundInvoker_TEST
 		Assert.areEqual(System.Label.RetryApiIssue_StoredRequestDiffers, changedBodyResult.errorText, 'Expected the changed body to be refused by the label');
 		Assert.areEqual(System.Label.RetryApiIssue_StoredRequestDiffers, keyedResult.errorText, 'Expected the keyed call with no hash to be refused by the label');
 		Assert.areEqual(2, new SEL_ApiCall().findByServiceName(SERVICE_NAME).size(), 'Expected nothing to run');
+	}
+
+	/**
+	 * @description A call that kept a value a masking rule hid is not replayed, because the real value is no longer
+	 * stored. Masking is on, with a copy of the shipped payment card rule on the call's parameters and a copy of the
+	 * shipped token rule on the call's address.
+	 *
+	 * Two failed calls are saved: one keeps a card number in its parameters, the other keeps a token in its address. The
+	 * save hides each value and marks each call Masked. Each replay is refused with the labelled message that says a
+	 * masking rule hid a value, and nothing runs.
+	 */
+	@IsTest
+	private static void shouldRefuseAReplayWhenTheStoredCallHoldsAHiddenValue()
+	{
+		TST_Factory.newInboundApiSetting(SERVICE_NAME, '/echo/*');
+		TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+		TST_Mock.register(MaskingTarget__mdt.SObjectType, new List<MaskingTarget__mdt>
+		{
+				buildTarget(ApiCall__c.SObjectType, ApiCall__c.RequestParameters__c, MaskingRules_TEST.buildShippedRuleCopy(SEL_MaskingRule.RULE_MASK_PAYMENT_CARD)),
+				buildTarget(ApiCall__c.SObjectType, ApiCall__c.URL__c, MaskingRules_TEST.buildShippedRuleCopy(SEL_MaskingRule.RULE_MASK_JWT))
+		});
+		String cardParameters = new DTO_NameValues(new Map<String, String> {CARD_PARAMETER_NAME => VISA_TEST_CARD}).serialize();
+		ApiIssue__c parametersIssue = insertIssueOfFailedCall(TEST_PATH, cardParameters);
+		ApiIssue__c addressIssue = insertIssueOfFailedCall(TEST_PATH + TOKEN_QUERY_STRING + JWT_TEST_TOKEN, null);
+
+		DTO_InvocationResult parametersResult = API_InboundInvoker.replay(parametersIssue.Id, false);
+		DTO_InvocationResult addressResult = API_InboundInvoker.replay(addressIssue.Id, false);
+
+		Map<Id, ApiCall__c> storedCallById = new Map<Id, ApiCall__c>(new SEL_ApiCall().findRequestById(new Set<Id> {parametersIssue.ApiCall__c, addressIssue.ApiCall__c}));
+		ApiCall__c parametersCall = storedCallById.get(parametersIssue.ApiCall__c);
+		ApiCall__c addressCall = storedCallById.get(addressIssue.ApiCall__c);
+		Assert.isFalse(parametersCall.RequestParameters__c.contains(VISA_TEST_CARD), 'Expected the card number in the stored parameters to be hidden');
+		Assert.isFalse(addressCall.URL__c.contains(JWT_TEST_TOKEN), 'Expected the token in the stored address to be hidden');
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, parametersCall.ReusableDataProtection__c, 'Expected the call with hidden parameters to read Masked');
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, addressCall.ReusableDataProtection__c, 'Expected the call with a hidden address to read Masked');
+		assertRefusedForAHiddenValue(parametersResult);
+		assertRefusedForAHiddenValue(addressResult);
+		Assert.areEqual(2, new SEL_ApiCall().findByServiceName(SERVICE_NAME).size(), 'Expected nothing to run');
+	}
+
+	/**
+	 * @description An issue whose own request fields kept a value a masking rule hid is not replayed. Masking is on, with
+	 * a copy of the shipped payment card rule on the issue's request body. Two issues keep a card number in the request
+	 * body they hold: one was made by hand and links to no call, the other links to a clean call that kept the request
+	 * whole.
+	 *
+	 * The save hides each card number and marks each issue Masked. Each replay is refused with the labelled message that
+	 * says a masking rule hid a value, even the one whose request would come from the clean call, and nothing runs.
+	 */
+	@IsTest
+	private static void shouldRefuseAReplayFromAnIssueThatHoldsAHiddenValue()
+	{
+		TST_Factory.newInboundApiSetting(SERVICE_NAME, '/echo/*');
+		TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+		TST_Mock.register(MaskingTarget__mdt.SObjectType, buildTarget(ApiIssue__c.SObjectType, ApiIssue__c.RequestBody__c,
+				MaskingRules_TEST.buildShippedRuleCopy(SEL_MaskingRule.RULE_MASK_PAYMENT_CARD)));
+		ApiIssue__c handMadeIssue = (ApiIssue__c)TST_Builder.of(ApiIssue__c.SObjectType)
+				.withOverride(ApiIssue__c.RequestPath__c, TEST_PATH)
+				.withOverride(ApiIssue__c.RequestMethod__c, HTTP_POST)
+				.withOverride(ApiIssue__c.RequestBody__c, CARD_JSON_BODY)
+				.withOverride(ApiIssue__c.Direction__c, SEL_ApiIssue.DIRECTION_INBOUND)
+				.withOverride(ApiIssue__c.ServiceName__c, SERVICE_NAME)
+				.build();
+		ApiCall__c cleanCall = newFailedCallWithoutAHash(TEST_BODY);
+		cleanCall.IdempotencyKeyBodyHash__c = API_Inbound.computeBodyHash(TEST_BODY);
+		ApiIssue__c issueOfCleanCall = insertIssueOfCall(cleanCall, CARD_JSON_BODY);
+
+		DTO_InvocationResult handMadeResult = API_InboundInvoker.replay(handMadeIssue.Id, false);
+		DTO_InvocationResult cleanCallResult = API_InboundInvoker.replay(issueOfCleanCall.Id, false);
+
+		for(ApiIssue__c storedIssue : new SEL_ApiIssue().findByIdForRunAgain(new Set<Id> {handMadeIssue.Id, issueOfCleanCall.Id}))
+		{
+			Assert.isFalse(storedIssue.RequestBody__c.contains(VISA_TEST_CARD), 'Expected the card number in the issue\'s request body to be hidden');
+			Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, storedIssue.ReusableDataProtection__c, 'Expected the issue to read Masked');
+		}
+		assertRefusedForAHiddenValue(handMadeResult);
+		assertRefusedForAHiddenValue(cleanCallResult);
+		Assert.areEqual(1, new SEL_ApiCall().findByServiceName(SERVICE_NAME).size(), 'Expected nothing to run');
+	}
+
+	/**
+	 * @description Builds an active masking target, not saved, that links a rule to one field. A test registers its
+	 * targets with the test mock, so the masker reads only those and the org's own targets cannot change the result.
+	 *
+	 * @param objectType The object the target names
+	 * @param field The field the target names
+	 * @param rule The rule the target runs
+	 *
+	 * @return The target, linked to the rule
+	 */
+	private static MaskingTarget__mdt buildTarget(SObjectType objectType, SObjectField field, MaskingRule__mdt rule)
+	{
+		String objectName = UTIL_SObjectDescribe.getObjectNameFromType(objectType);
+		return TST_Factory.newMaskingTarget(new Map<SObjectField, Object>
+		{
+				MaskingTarget__mdt.IsActive__c => true,
+				MaskingTarget__mdt.SObjectType__c => objectName,
+				MaskingTarget__mdt.Field__c => objectName + UTIL_String.DOT + UTIL_SObjectDescribe.getCachedFieldName(field)
+		}, rule);
+	}
+
+	/**
+	 * @description Checks that a replay was refused because a masking rule hid a value in the stored request: it is not
+	 * successful, and its error text is the label that says it was not run again, filled with the label that says why.
+	 *
+	 * @param invocationResult What the replay returned
+	 */
+	private static void assertRefusedForAHiddenValue(DTO_InvocationResult invocationResult)
+	{
+		String expectedText = String.format(System.Label.RetryApiIssue_HiddenValueNotReplayed, new List<Object> {System.Label.HiddenValue_Reason});
+		Assert.isFalse(invocationResult.success, 'Expected the replay to be refused');
+		Assert.areEqual(expectedText, invocationResult.errorText, 'Expected the refusal to come from the label, got ' + invocationResult.errorText);
 	}
 
 	/**

@@ -25,7 +25,7 @@
     </actionCalls>
     <apiVersion>68.0</apiVersion>
     <areMetricsLoggedToDataCloud>false</areMetricsLoggedToDataCloud>
-    <description>Runs the failed calls of the selected API issues again, in one background job. Started from Retry Selected on the API Issues list.</description>
+    <description>Runs the failed calls of the selected API issues again, in background jobs. Started from Retry Selected on the API Issues list.</description>
     <environments>Default</environments>
     <interviewLabel>Retry Selected API Issues {!$Flow.CurrentDateTime}</interviewLabel>
     <label>Retry Selected API Issues</label>

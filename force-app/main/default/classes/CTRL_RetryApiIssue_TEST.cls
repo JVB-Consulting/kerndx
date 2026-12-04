@@ -9,7 +9,7 @@
  *
  * @group Controllers
  *
- * @date February 2026, November 2026
+ * @date February 2026, December 2026
  */
 @SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs,PMD.CognitiveComplexity,PMD.CyclomaticComplexity,PMD.NcssCount,PMD.NcssTypeCount')
 @IsTest(seeAllData=false isParallel=false)
@@ -140,14 +140,71 @@ public class CTRL_RetryApiIssue_TEST
 	private static final String RETRY_ONLY_PERMISSION_SET_NAME = 'RetryApiIssueWithoutViewAll';
 
 	/**
+	 * @description The test outbound service that sends the card number of its request as the request body.
+	 */
+	private static final String CARD_SERVICE_NAME = CardSendingOutbound.class.getName();
+
+	/**
+	 * @description The name of the request parameter that holds the card number the card service sends.
+	 */
+	private static final String CARD_PARAMETER_NAME = 'paymentCard';
+
+	/**
+	 * @description A 16-digit Visa test number that passes the card check, so the shipped card rule hides it.
+	 */
+	private static final String VISA_TEST_CARD = '4111111111111111';
+
+	/**
+	 * @description A second 16-digit Visa test number that passes the card check, for a second request that differs from
+	 * the first only in the card.
+	 */
+	private static final String OTHER_VISA_TEST_CARD = '4012888888881881';
+
+	/**
+	 * @description How many times the card service's setting lets a call be retried, so a call the external system asks
+	 * to be called later waits at Retry.
+	 */
+	private static final Integer RETRY_BUDGET = 3;
+
+	/**
+	 * @description How many seconds the card service's setting waits before a retry.
+	 */
+	private static final Integer RETRY_BACKOFF_SECONDS = 60;
+
+	/**
+	 * @description How many days before now a kept value was first kept, in the test whose kept value can no longer be
+	 * used: one day more than the days a kept value can be used for.
+	 */
+	private static final Integer EXPIRED_FIRST_MOMENT_DAYS_FROM_NOW = -(SVC_EncryptedValue.RETENTION_DAYS + 1);
+
+	/**
+	 * @description How many issues with a kept value the large selection holds: enough that one query for each issue
+	 * would be plain to see.
+	 */
+	private static final Integer ENCRYPTED_SELECTION_COUNT = 5;
+
+	/**
+	 * @description How many issues with a kept value the bulk retry test selects: the most issues a list view selects at
+	 * once, and more than one background job of the bulk retry sends.
+	 */
+	private static final Integer BULK_RETRY_ENCRYPTED_ISSUE_COUNT = 200;
+
+	/**
 	 * @description Creates four Standard Users: one who holds only the Kern API Issue Resolver permission set, one who
 	 * holds only the Kern Administrator permission set, one who holds no Kern permission set, and one who holds the Retry
 	 * API Issue permission through a permission set built here that grants nothing else. The builder fills no field of that
 	 * set on its own, so none of its many system permissions is switched on at random. They are created in setup so that
 	 * System.runAs checks their permissions afresh in each test.
+	 *
+	 * It also makes the org's encryption key, so each test finds a key made in an earlier transaction, as an org that
+	 * kept a value before does. A key made in the same transaction is read again at each use, which would hide how many
+	 * queries a Retry makes.
+	 *
+	 * The key is a record, not a setup record like a user. The platform does not save both kinds together, so the key
+	 * is saved as the running user in a block of its own.
 	 */
 	@TestSetup
-	private static void setupUsers()
+	private static void setupUsersAndEncryptionKey()
 	{
 		TST_Factory.newUserWithPermissionSet(SEL_Profile.PROFILE_STANDARD_USER, API_ISSUE_RESOLVER_USER_COMPANY, CTRL_RetryApiIssue.API_ISSUE_RESOLVER_PERMISSION_SET_NAME);
 		TST_Factory.newUserWithPermissionSet(SEL_Profile.PROFILE_STANDARD_USER, ADMINISTRATOR_PERMISSION_SET_USER_COMPANY, SEL_PermissionSet.ADMIN_PERMISSION_SET_API_NAME);
@@ -168,6 +225,11 @@ public class CTRL_RetryApiIssue_TEST
 				.build();
 		User retryWithoutViewAllUser = TST_Factory.insertUser(SEL_Profile.PROFILE_STANDARD_USER, RETRY_WITHOUT_VIEW_ALL_USER_COMPANY);
 		TST_Factory.createPermissionSetAssignments(new List<User> {retryWithoutViewAllUser}, retryOnlyPermissionSet.Id);
+
+		System.runAs(new User(Id = UserInfo.getUserId()))
+		{
+			SVC_EncryptedValue.readOrCreateKey();
+		}
 	}
 
 	/**
@@ -808,34 +870,31 @@ public class CTRL_RetryApiIssue_TEST
 	}
 
 	/**
-	 * @description Verifies bulk retry reads the callout-safe job size from AsynchronousJobSetting__mdt
-	 * and falls back to the default when no record is configured.
+	 * @description Verifies the job size the bulk retry uses falls back to the default when no AsynchronousJobSetting__mdt
+	 * record is configured.
 	 */
 	@IsTest
 	private static void shouldUseCalloutSafeJobSizeForBulkRetry()
 	{
-		Integer jobSize = SEL_AsynchronousJobSetting.getBatchSize(FLOW_CallApiAsync.class.getName(), FLOW_CallApiAsync.DEFAULT_JOB_SIZE);
-		Assert.areEqual(FLOW_CallApiAsync.DEFAULT_JOB_SIZE, jobSize, 'Should fall back to default job size when no metadata record exists');
+		Integer jobSize = FLOW_CallApiAsync.resolveJobSize();
+		Assert.areEqual(FLOW_CallApiAsync.DEFAULT_JOB_SIZE, jobSize, 'Expected the default job size when no job size setting exists');
 	}
 
 	/**
-	 * @description Verifies the bulk retry path caps the job size at MAXIMUM_CALLOUT_JOB_SIZE
-	 * even when AsynchronousJobSetting__mdt is configured above the callout governor limit.
+	 * @description Verifies the job size the bulk retry uses is lowered to the largest size the save statement limit
+	 * allows when AsynchronousJobSetting__mdt is configured above the callout limit.
 	 */
 	@IsTest
-	private static void shouldCapBulkRetryJobSizeAtCalloutLimit()
+	private static void shouldCapJobSizeAtSaveStatementLimit()
 	{
 		SEL_AsynchronousJobSetting.mockedSetting = (AsynchronousJobSetting__mdt)TST_Builder.of(AsynchronousJobSetting__mdt.SObjectType)
 				.withOverride(AsynchronousJobSetting__mdt.BatchSize__c, JOB_SIZE_ABOVE_CALLOUT_LIMIT)
 				.withoutInsertion()
 				.build();
 
-		Integer jobSize = Math.min(
-				SEL_AsynchronousJobSetting.getBatchSize(FLOW_CallApiAsync.class.getName(), FLOW_CallApiAsync.DEFAULT_JOB_SIZE),
-				FLOW_CallApiAsync.MAXIMUM_CALLOUT_JOB_SIZE
-		);
+		Integer jobSize = FLOW_CallApiAsync.resolveJobSize();
 
-		Assert.areEqual(FLOW_CallApiAsync.MAXIMUM_CALLOUT_JOB_SIZE, jobSize, 'Expected a job size above the callout limit to be capped at the limit');
+		Assert.areEqual(FLOW_CallApiAsync.MAXIMUM_JOB_SIZE_FOR_SAVE_STATEMENTS, jobSize, 'Expected a job size above the callout limit to be lowered to the cap');
 	}
 
 	/**
@@ -1060,21 +1119,77 @@ public class CTRL_RetryApiIssue_TEST
 	}
 
 	/**
-	 * @description A bulk retry that holds an inbound and an outbound issue sends the outbound call first and then replays
-	 * the inbound request, and both issues resolve. The mocked settings answer every settings query, so the outbound
-	 * service's own setting is registered first, where a lookup by class name finds it.
+	 * @description Retry Selected keeps the order of the outbound requests it hands to the job. Three open outbound issues,
+	 * each logged for its own request with its own parameters, are scheduled together. The job sends one new call for
+	 * each request, with the parameters of its issue. The new calls are saved together, so their ids follow the order in
+	 * which the job holds the requests. Read in the order of their ids, the new calls must carry the issues' parameters
+	 * in the order the selection was read. If the job got the requests in the reverse order, the parameters would come
+	 * out reversed.
 	 */
 	@IsTest
-	private static void shouldResolveInboundAndOutboundIssuesInOneBulkRetry()
+	private static void shouldKeepTheOrderOfTheOutboundRequestsWhenRetrySelectedSchedules()
+	{
+		String serviceName = API_PostExample.class.getName();
+		Set<Id> issueIds = new Set<Id>();
+		for(Integer index = 0; index < BULK_ISSUE_COUNT; index++)
+		{
+			ApiCall__c apiCall = TST_Factory.newOutboundApiCall(serviceName, UserInfo.getUserId(), UTIL_Random.randomName(), UTIL_Random.randomName());
+			issueIds.add(TST_Factory.insertApiIssue(apiCall, UTIL_Crypto.generateMD5Hash(apiCall.RequestParameters__c)).Id);
+		}
+		List<String> expectedParameters = new List<String>();
+		for(ApiIssue__c selectedIssue : (List<ApiIssue__c>)new SEL_ApiIssue().findById(issueIds))
+		{
+			expectedParameters.add(selectedIssue.RequestParameters__c);
+		}
+
+		System.runAs(getUserWithApiIssueResolverPermissionSet())
+		{
+			Test.startTest();
+			CTRL_RetryApiIssue.scheduleBulkRetryOfIssues(issueIds);
+			Test.stopTest();
+		}
+
+		Map<Id, ApiCall__c> newCallById = new Map<Id, ApiCall__c>(new SEL_ApiCall().findByServiceName(serviceName));
+		List<Id> newCallIds = new List<Id>(newCallById.keySet());
+		newCallIds.sort();
+		List<String> sentParameters = new List<String>();
+		for(Id newCallId : newCallIds)
+		{
+			sentParameters.add(newCallById.get(newCallId).RequestParameters__c);
+		}
+		Assert.areEqual(expectedParameters, sentParameters, 'Expected the job to send the requests in the order the selection was read');
+	}
+
+	/**
+	 * @description A bulk retry that holds an inbound and an outbound issue resolves both, in two jobs. The first job sends
+	 * the outbound call and hands the inbound request back, because a job that sent a call replays no inbound request.
+	 * The second job, given the item the first handed back, replays it.
+	 *
+	 * The test runs the second job on the same processor after Test.stopTest(), as the job engine runs the next job. The mocked settings answer every settings
+	 * query, so the outbound service's own setting is registered first, where a lookup by class name finds it.
+	 */
+	@IsTest
+	private static void shouldResolveInboundAndOutboundIssuesOfOneBulkRetryInTwoJobs()
 	{
 		TST_Mock.register(ApiSetting__mdt.SObjectType, new SEL_ApiSetting().findByClassName(API_PostExample.class.getName()));
 		registerInboundSetting(INBOUND_SERVICE_NAME, new Map<SObjectField, Object>());
 		ApiIssue__c inboundIssue = createInboundIssue();
 		ApiCall__c apiCall = TST_Factory.newOutboundApiCall(API_PostExample.class.getName(), UserInfo.getUserId(), UTIL_Random.randomName(), UTIL_Random.randomName());
 		ApiIssue__c outboundIssue = TST_Factory.insertApiIssue(apiCall, UTIL_Crypto.generateMD5Hash(apiCall.RequestParameters__c));
+		List<Object> items = toRequestGroups(new List<Object> {inboundIssue, outboundIssue});
+		CTRL_RetryApiIssue.FailureReplayProcessor processor = new CTRL_RetryApiIssue.FailureReplayProcessor();
+		List<Object> itemsHandedBack;
 
-		runJobAsUserWithApiIssueResolverPermissionSet(toRequestGroups(new List<Object> {inboundIssue, outboundIssue}));
+		System.runAs(getUserWithApiIssueResolverPermissionSet())
+		{
+			Test.startTest();
+			processor.execute(items);
+			itemsHandedBack = processor.getItemsNotRun(items);
+			Test.stopTest();
+			processor.execute(itemsHandedBack);
+		}
 
+		Assert.areEqual(new List<Object> {items.get(0)}, itemsHandedBack, 'Expected the first job to hand back the inbound request');
 		ApiIssue__c replayedIssue = (ApiIssue__c)new SEL_ApiIssue().findById(inboundIssue.Id);
 		Assert.areEqual(SEL_ApiIssue.STATUS_RESOLVED, replayedIssue.Status__c, 'Expected the inbound issue to resolve');
 		ApiIssue__c retriedIssue = (ApiIssue__c)new SEL_ApiIssue().findById(outboundIssue.Id);
@@ -1198,27 +1313,36 @@ public class CTRL_RetryApiIssue_TEST
 	}
 
 	/**
-	 * @description When the callout budget is spent, a bulk retry replays the first inbound request and defers the rest,
-	 * which stay Open, with the deferred count logged at warn.
+	 * @description When no callout is left in the job, a bulk retry replays the first inbound request and hands the rest
+	 * back to the job engine, which runs them in a new job. The job logs at warn that they continue in a new job. Until
+	 * that job runs, the issue handed back stays Open.
 	 */
 	@IsTest
-	private static void shouldDeferInboundReplaysWhenCalloutBudgetExhausted()
+	private static void shouldHandBackInboundReplaysWhenCalloutBudgetExhausted()
 	{
 		LOG_Builder.ignoreTestMode = true;
 		registerInboundSetting(INBOUND_SERVICE_NAME, new Map<SObjectField, Object>());
 		ApiIssue__c firstIssue = createInboundIssue();
 		ApiIssue__c secondIssue = createInboundIssue();
 		API_Dispatcher.simulateCalloutBudgetExhausted = true;
+		List<Object> items = toRequestGroups(new List<Object> {firstIssue, secondIssue});
+		CTRL_RetryApiIssue.FailureReplayProcessor processor = new CTRL_RetryApiIssue.FailureReplayProcessor();
 
-		runJobAsUserWithApiIssueResolverPermissionSet(toRequestGroups(new List<Object> {firstIssue, secondIssue}));
+		System.runAs(getUserWithApiIssueResolverPermissionSet())
+		{
+			Test.startTest();
+			processor.execute(items);
+			Test.stopTest();
+		}
 
 		ApiIssue__c replayedIssue = (ApiIssue__c)new SEL_ApiIssue().findById(firstIssue.Id);
 		Assert.areEqual(SEL_ApiIssue.STATUS_RESOLVED, replayedIssue.Status__c, 'Expected the first inbound issue to be replayed and resolved');
-		ApiIssue__c deferredIssue = (ApiIssue__c)new SEL_ApiIssue().findById(secondIssue.Id);
-		Assert.areEqual(SEL_ApiIssue.STATUS_OPEN, deferredIssue.Status__c, 'Expected the deferred inbound issue to stay Open');
+		ApiIssue__c handedBackIssue = (ApiIssue__c)new SEL_ApiIssue().findById(secondIssue.Id);
+		Assert.areEqual(SEL_ApiIssue.STATUS_OPEN, handedBackIssue.Status__c, 'Expected the issue handed back to stay Open until the new job runs');
+		Assert.areEqual(new List<Object> {items.get(1)}, processor.getItemsNotRun(items), 'Expected the second inbound request to be handed back');
 		LogEntry__c warningLog = new SEL_LogEntry().findByMethod(CTRL_RetryApiIssue.class.getName() + '/FailureReplayProcessor');
-		Assert.isNotNull(warningLog, 'Expected the deferred count to be logged');
-		Assert.isTrue(warningLog.ShortMessage__c.contains('deferred'), 'Expected the warning to name the deferral');
+		Assert.isNotNull(warningLog, 'Expected the issues handed back to be logged');
+		Assert.isTrue(warningLog.ShortMessage__c.contains('continue in a new job'), 'Expected the warning to name the new job, got ' + warningLog.ShortMessage__c);
 	}
 
 	/**
@@ -1901,6 +2025,7 @@ public class CTRL_RetryApiIssue_TEST
 						ApiCall__c.IdempotencyKeyBodyHash__c,
 						ApiCall__c.IdempotencyKey__c,
 						ApiCall__c.IsPermanentFailure__c,
+						ApiCall__c.ReusableDataProtection__c,
 						ApiCall__c.URL__c
 				})
 				.condition(ApiCall__c.Id).equals(callId)
@@ -2128,6 +2253,590 @@ public class CTRL_RetryApiIssue_TEST
 		Assert.areEqual(System.Label.RetryApiIssue_PermanentFailure, dtoResponse.errorMessage, 'Expected the refusal to come from the label');
 		Assert.isTrue(findLaterCalls(API_PostExample.class.getName(), originalCall.Id).isEmpty(), 'Expected no call to be sent');
 		Assert.areEqual(SEL_ApiIssue.STATUS_OPEN, ((ApiIssue__c)new SEL_ApiIssue().findById(apiIssue.Id)).Status__c, 'Expected the issue to stay open');
+	}
+
+	/**
+	 * @description An outbound issue that says Masked is not retried: a masking rule hid a value in its saved parameters,
+	 * and the real value was not kept. Retry answers with the labelled reason that the real value is not stored, before
+	 * any call is made. No call is saved, and the issue stays open.
+	 */
+	@IsTest
+	private static void refusesToRetryAMaskedIssue()
+	{
+		ApiCall__c originalCall = insertFailedOutboundCall(false);
+		ApiIssue__c apiIssue = TST_Factory.insertApiIssue(originalCall, UTIL_Crypto.generateMD5Hash(originalCall.RequestParameters__c));
+		updateField(apiIssue.Id, ApiIssue__c.ReusableDataProtection__c, UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+		CTRL_RetryApiIssue.DTO_Response dtoResponse;
+
+		System.runAs(getUserWithApiIssueResolverPermissionSet())
+		{
+			Test.startTest();
+			dtoResponse = CTRL_RetryApiIssue.retry(apiIssue.Id);
+			Test.stopTest();
+		}
+
+		Assert.isFalse(dtoResponse.callSuccessful, 'Expected Retry to be refused');
+		Assert.areEqual(buildHiddenValueNotRetriedText(), dtoResponse.errorMessage, 'Expected the refusal to come from the label');
+		Assert.isTrue(findLaterCalls(API_PostExample.class.getName(), originalCall.Id).isEmpty(), 'Expected no call to be made');
+		Assert.areEqual(SEL_ApiIssue.STATUS_OPEN, ((ApiIssue__c)new SEL_ApiIssue().findById(apiIssue.Id)).Status__c, 'Expected the issue to stay open');
+	}
+
+	/**
+	 * @description Retry Selected of issues logged for different requests, one of which holds a hidden value, refuses only
+	 * that one. The other issues are queued, sent and resolved as before, and the one that holds the hidden value stays
+	 * open with no call made for it.
+	 */
+	@IsTest
+	private static void shouldRetryTheOtherIssuesWhenOneHoldsAHiddenValue()
+	{
+		String serviceName = API_PostExample.class.getName();
+		List<ApiIssue__c> issues = new List<ApiIssue__c>();
+		for(Integer index = 0; index < BULK_ISSUE_COUNT; index++)
+		{
+			ApiCall__c apiCall = TST_Factory.newOutboundApiCall(serviceName, UserInfo.getUserId(), UTIL_Random.randomName(), UTIL_Random.randomName());
+			issues.add(TST_Factory.insertApiIssue(apiCall, UTIL_Crypto.generateMD5Hash(apiCall.RequestParameters__c)));
+		}
+		ApiIssue__c maskedIssue = issues[0];
+		updateField(maskedIssue.Id, ApiIssue__c.ReusableDataProtection__c, UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+		CTRL_RetryApiIssue.DTO_ScheduledBulkRetry scheduledRetry;
+
+		System.runAs(getUserWithApiIssueResolverPermissionSet())
+		{
+			Test.startTest();
+			scheduledRetry = CTRL_RetryApiIssue.scheduleBulkRetryOfIssues(UTIL_SObject.extractIds(issues));
+			Test.stopTest();
+		}
+
+		Assert.areEqual(BULK_ISSUE_COUNT - 1, scheduledRetry.queuedCount, 'Expected every issue but the masked one to be queued');
+		Assert.areEqual(BULK_ISSUE_COUNT - 1, new SEL_ApiCall().findByServiceName(serviceName).size(), 'Expected one call for each other issue');
+		for(ApiIssue__c issue : (List<ApiIssue__c>)new SEL_ApiIssue().findById(UTIL_SObject.extractIds(issues)))
+		{
+			String expectedStatus = issue.Id == maskedIssue.Id ? SEL_ApiIssue.STATUS_OPEN : SEL_ApiIssue.STATUS_RESOLVED;
+			Assert.areEqual(expectedStatus, issue.Status__c, 'Expected only the masked issue to stay open');
+		}
+	}
+
+	/**
+	 * @description Retry Selected checks the other open issues of a selected issue's request, the ones the operator did
+	 * not select. When that other issue is clean, the selected issue is queued. When that other issue holds a hidden
+	 * value, the request is not sent at all, so the selected issue is not queued either.
+	 */
+	@IsTest
+	private static void shouldQueueARequestWhoseOtherOpenIssueIsCleanAndRefuseOneWhoseOtherOpenIssueIsMasked()
+	{
+		ApiIssue__c selectedOfCleanRequest = insertTwoIssuesOfOneRequest(null);
+		ApiIssue__c selectedOfMaskedRequest = insertTwoIssuesOfOneRequest(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+		CTRL_RetryApiIssue.DTO_ScheduledBulkRetry cleanRetry;
+		CTRL_RetryApiIssue.DTO_ScheduledBulkRetry maskedRetry;
+
+		System.runAs(getUserWithApiIssueResolverPermissionSet())
+		{
+			Test.startTest();
+			cleanRetry = CTRL_RetryApiIssue.scheduleBulkRetryOfIssues(new Set<Id> {selectedOfCleanRequest.Id});
+			maskedRetry = CTRL_RetryApiIssue.scheduleBulkRetryOfIssues(new Set<Id> {selectedOfMaskedRequest.Id});
+			Test.stopTest();
+		}
+
+		Assert.areEqual(1, cleanRetry.queuedCount, 'Expected the selected issue whose other open issue is clean to be queued');
+		Assert.areEqual(0, maskedRetry.queuedCount, 'Expected the selected issue whose other open issue is masked not to be queued');
+		Assert.areEqual(1, maskedRetry.selectedCount, 'Expected the selected issue to count as selected');
+	}
+
+	/**
+	 * @description Saves two open issues of one outbound request (the same service, request and record): the first is the
+	 * one a test selects, and the second keeps the given value in its Reusable Data Protection field.
+	 *
+	 * @param otherIssueProtection The value of the field on the second issue; null for blank.
+	 *
+	 * @return The first issue.
+	 */
+	private static ApiIssue__c insertTwoIssuesOfOneRequest(String otherIssueProtection)
+	{
+		ApiCall__c apiCall = TST_Factory.newOutboundApiCall(API_PostExample.class.getName(), UserInfo.getUserId(), UTIL_Random.randomName(), UTIL_Random.randomName());
+		String requestHash = UTIL_Crypto.generateMD5Hash(apiCall.RequestParameters__c);
+		ApiIssue__c selectedIssue = TST_Factory.insertApiIssue(apiCall, requestHash);
+		ApiIssue__c otherIssue = TST_Factory.insertApiIssue(apiCall, requestHash);
+		if(otherIssueProtection != null)
+		{
+			updateField(otherIssue.Id, ApiIssue__c.ReusableDataProtection__c, otherIssueProtection);
+		}
+		return selectedIssue;
+	}
+
+	/**
+	 * @description The text Retry answers with for an issue whose saved parameters hold a hidden value: the label that says
+	 * it was not retried, filled with the label that says why.
+	 *
+	 * @return The labelled text.
+	 */
+	private static String buildHiddenValueNotRetriedText()
+	{
+		return String.format(System.Label.RetryApiIssue_HiddenValueNotRetried, new List<Object> {System.Label.HiddenValue_Reason});
+	}
+
+	/**
+	 * @description Retry of an issue whose real parameters were kept encrypted on it sends the real card number. The new
+	 * call gets the issue's three fields as they are: it shows the issue's mask, says Encrypted and holds the issue's
+	 * encrypted parameters. The external system asks to be called later, so the new call waits at Retry, before its end,
+	 * where it still says Encrypted.
+	 */
+	@IsTest
+	private static void retriesAnEncryptedIssueWithTheRealValue()
+	{
+		registerCardService(API_Base.HTTP_SERVICE_UNAVAILABLE);
+		ApiIssue__c keptIssue = insertEncryptedIssues(new List<Object> {VISA_TEST_CARD}, new List<Object> {null})[0];
+
+		System.runAs(getUserWithApiIssueResolverPermissionSet())
+		{
+			Test.startTest();
+			CTRL_RetryApiIssue.retry(keptIssue.Id);
+			Test.stopTest();
+		}
+
+		Assert.isTrue(API_MockFactory.lastRequestContains(CARD_SERVICE_NAME, VISA_TEST_CARD), 'Expected the request sent to carry the real card number');
+		List<ApiCall__c> newCalls = readCallsWithHiddenValueFields();
+		Assert.areEqual(1, newCalls.size(), 'Expected one new call, got ' + newCalls.size());
+		ApiCall__c newCall = newCalls[0];
+		Assert.areEqual(SEL_ApiCall.STATUS_RETRY, newCall.Status__c, 'Expected the new call to wait for its next retry, got ' + newCall.Status__c);
+		Assert.isNotNull(newCall.NextRetry__c, 'Expected the new call to have a time for its next retry');
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED, newCall.ReusableDataProtection__c, 'Expected the new call to say Encrypted');
+		Assert.areEqual(keptIssue.RequestParameters__c, newCall.RequestParameters__c, 'Expected the new call to show the mask of the issue');
+		Assert.isFalse(newCall.RequestParameters__c.contains(VISA_TEST_CARD), 'Expected the new call never to show the card number');
+		Assert.areEqual(keptIssue.HiddenRequestParameters__c, newCall.HiddenRequestParameters__c, 'Expected the new call to hold the encrypted parameters of the issue');
+	}
+
+	/**
+	 * @description Retry of an issue whose kept value can no longer be used, because the days it can be used for have
+	 * passed, is refused on screen with the message that tells the user to send the work again from its source. The
+	 * check makes no call: no call is saved, nothing reaches the external system, and the issue stays open.
+	 */
+	@IsTest
+	private static void refusesAnExpiredIssueOnScreenWithoutACall()
+	{
+		registerCardService(API_Base.HTTP_OK);
+		ApiIssue__c keptIssue = insertEncryptedIssues(new List<Object> {VISA_TEST_CARD}, new List<Object> {null})[0];
+		makeThePeriodEnd(keptIssue, buildCardParameters(VISA_TEST_CARD));
+		CTRL_RetryApiIssue.DTO_Response dtoResponse;
+
+		System.runAs(getUserWithApiIssueResolverPermissionSet())
+		{
+			Test.startTest();
+			dtoResponse = CTRL_RetryApiIssue.retry(keptIssue.Id);
+			Test.stopTest();
+		}
+
+		Assert.isFalse(dtoResponse.callSuccessful, 'Expected Retry to be refused');
+		String expectedText = String.format(System.Label.RetryApiIssue_HiddenValueNotRetried, new List<Object> {System.Label.HiddenValue_NoLongerUsableReason});
+		Assert.areEqual(expectedText, dtoResponse.errorMessage, 'Expected the message that says the kept value can no longer be used');
+		Assert.isTrue(readCallsWithHiddenValueFields().isEmpty(), 'Expected no call to be saved');
+		Assert.areEqual(0, API_MockFactory.getInvocationCount(CARD_SERVICE_NAME), 'Expected no request to reach the external system');
+		Assert.areEqual(SEL_ApiIssue.STATUS_OPEN, ((ApiIssue__c)new SEL_ApiIssue().findById(keptIssue.Id)).Status__c, 'Expected the issue to stay open');
+	}
+
+	/**
+	 * @description Two open issues of one request with a hidden value, selected together, are sent as one request. Both
+	 * were saved through the trigger, which kept the real parameters encrypted and gave both the same fingerprint made
+	 * with the org's key. The bulk retry groups them by that fingerprint, makes one call and resolves both issues.
+	 */
+	@IsTest
+	private static void sendsOneRequestWithAHiddenValueOnce()
+	{
+		registerCardService(API_Base.HTTP_OK);
+		List<ApiIssue__c> issues = insertEncryptedIssues(new List<Object> {VISA_TEST_CARD, VISA_TEST_CARD}, new List<Object> {null, null});
+		Assert.areEqual(issues[0].RequestParametersHash__c, issues[1].RequestParametersHash__c, 'Expected the two issues of one request to share a fingerprint');
+		CTRL_RetryApiIssue.DTO_ScheduledBulkRetry scheduledRetry;
+
+		System.runAs(getUserWithApiIssueResolverPermissionSet())
+		{
+			Test.startTest();
+			scheduledRetry = CTRL_RetryApiIssue.scheduleBulkRetryOfIssues(UTIL_SObject.extractIds(issues));
+			Test.stopTest();
+		}
+
+		Assert.areEqual(issues.size(), scheduledRetry.queuedCount, 'Expected both issues to be queued, got ' + scheduledRetry.queuedCount);
+		Assert.areEqual(1, API_MockFactory.getInvocationCount(CARD_SERVICE_NAME), 'Expected one call to reach the external system');
+		Assert.areEqual(1, readCallsWithHiddenValueFields().size(), 'Expected one call to be saved');
+		assertEveryIssueResolved(issues);
+	}
+
+	/**
+	 * @description Two open issues of one record and service whose requests differ only in the hidden value (two
+	 * different cards) are sent as two requests. Both show the same mask, so a fingerprint of the mask would take them
+	 * for one request. The fingerprint made with the org's key from the real parameters tells them apart, so the bulk
+	 * retry makes two calls and resolves both issues.
+	 */
+	@IsTest
+	private static void sendsTwoRequestsThatDifferOnlyInTheHiddenValueTwice()
+	{
+		registerCardService(API_Base.HTTP_OK);
+		List<ApiIssue__c> issues = insertEncryptedIssues(new List<Object> {VISA_TEST_CARD, OTHER_VISA_TEST_CARD}, new List<Object> {null, null});
+		Assert.areEqual(issues[0].RequestParameters__c, issues[1].RequestParameters__c, 'Expected the two issues to show the same mask');
+		CTRL_RetryApiIssue.DTO_ScheduledBulkRetry scheduledRetry;
+
+		System.runAs(getUserWithApiIssueResolverPermissionSet())
+		{
+			Test.startTest();
+			scheduledRetry = CTRL_RetryApiIssue.scheduleBulkRetryOfIssues(UTIL_SObject.extractIds(issues));
+			Test.stopTest();
+		}
+
+		Assert.areEqual(issues.size(), scheduledRetry.queuedCount, 'Expected both issues to be queued, got ' + scheduledRetry.queuedCount);
+		Assert.areEqual(2, API_MockFactory.getInvocationCount(CARD_SERVICE_NAME), 'Expected two calls to reach the external system');
+		Assert.areEqual(2, readCallsWithHiddenValueFields().size(), 'Expected two calls to be saved');
+		assertEveryIssueResolved(issues);
+	}
+
+	/**
+	 * @description Retry Selected checks the other open issues of a selected issue's request, the ones the operator did not select.
+	 * When one of those issues holds a kept value that can still be used, the request is queued. The check reads that
+	 * issue's mask to make sure its kept value belongs to it, so the read of the other open issues of a request must
+	 * bring its request parameters.
+	 */
+	@IsTest
+	private static void queuesARequestWhoseUnselectedIssueIsEncrypted()
+	{
+		registerCardService(API_Base.HTTP_OK);
+		List<ApiIssue__c> issues = insertEncryptedIssues(new List<Object> {VISA_TEST_CARD, VISA_TEST_CARD}, new List<Object> {null, null});
+		CTRL_RetryApiIssue.DTO_ScheduledBulkRetry scheduledRetry;
+
+		System.runAs(getUserWithApiIssueResolverPermissionSet())
+		{
+			Test.startTest();
+			scheduledRetry = CTRL_RetryApiIssue.scheduleBulkRetryOfIssues(new Set<Id> {issues[0].Id});
+			Test.stopTest();
+		}
+
+		Assert.areEqual(1, scheduledRetry.selectedCount, 'Expected one issue to count as selected');
+		Assert.areEqual(1, scheduledRetry.queuedCount, 'Expected the selected issue to be queued, got ' + scheduledRetry.queuedCount);
+	}
+
+	/**
+	 * @description Retry Selected of many issues whose real parameters were kept encrypted on them reads the database as
+	 * often as Retry Selected of one. The encrypted parameters of the selected issues are read with one query for the
+	 * whole selection, not one query for each issue. Each issue is its own request.
+	 *
+	 * Retry Selected of the one issue runs once before anything is counted, so the reads that the transaction keeps for
+	 * later (the first read of a setting or a permission) are not counted for one side only.
+	 */
+	@IsTest
+	private static void readsTheEncryptedParametersOfASelectionInOneQuery()
+	{
+		registerCardService(API_Base.HTTP_OK);
+		List<Object> cardNumbers = new List<Object>();
+		List<Object> idempotencyKeys = new List<Object>();
+		for(Integer index = 0; index < ENCRYPTED_SELECTION_COUNT; index++)
+		{
+			cardNumbers.add(VISA_TEST_CARD);
+			idempotencyKeys.add(UTIL_Random.randomUUID());
+		}
+		Set<Id> singleIssueIds = UTIL_SObject.extractIds(insertEncryptedIssues(new List<Object> {VISA_TEST_CARD}, new List<Object> {UTIL_Random.randomUUID()}));
+		Set<Id> selectionIds = UTIL_SObject.extractIds(insertEncryptedIssues(cardNumbers, idempotencyKeys));
+		Integer queriesForOneIssue;
+		Integer queriesForTheSelection;
+
+		System.runAs(getUserWithApiIssueResolverPermissionSet())
+		{
+			Test.startTest();
+			countQueriesOfRetrySelected(singleIssueIds);
+			queriesForOneIssue = countQueriesOfRetrySelected(singleIssueIds);
+			queriesForTheSelection = countQueriesOfRetrySelected(selectionIds);
+			Test.stopTest();
+		}
+
+		Assert.areEqual
+				(
+						queriesForOneIssue,
+						queriesForTheSelection,
+						'Expected Retry Selected of ' + ENCRYPTED_SELECTION_COUNT + ' issues with a kept value to read the database as often as Retry Selected of one'
+				);
+	}
+
+	/**
+	 * @description Retry Selected of 200 issues whose real parameters were kept encrypted on them, each its own request.
+	 * The check made before the job accepts all 200 and queues them.
+	 *
+	 * The bulk retry sends them in background jobs. A test runs every one of those jobs when its limits block ends.
+	 *
+	 * Each new call is sent with the real card number and ends Completed. Its save at the end empties its encrypted
+	 * field and makes it say Masked. Each issue is closed, and the save that closes it empties its encrypted field the
+	 * same way.
+	 */
+	@IsTest
+	private static void retriesTwoHundredEncryptedIssuesWithTheRealValue()
+	{
+		registerCardService(API_Base.HTTP_OK);
+		List<Object> cardNumbers = new List<Object>();
+		List<Object> idempotencyKeys = new List<Object>();
+		for(Integer index = 0; index < BULK_RETRY_ENCRYPTED_ISSUE_COUNT; index++)
+		{
+			cardNumbers.add(VISA_TEST_CARD);
+			idempotencyKeys.add(UTIL_Random.randomUUID());
+		}
+		Set<Id> issueIds = UTIL_SObject.extractIds(insertEncryptedIssues(cardNumbers, idempotencyKeys));
+		Integer jobSize = FLOW_CallApiAsync.resolveJobSize();
+		Assert.isTrue(jobSize < BULK_RETRY_ENCRYPTED_ISSUE_COUNT, 'Expected one job to send fewer calls than the selection holds, got a job size of ' + jobSize);
+		CTRL_RetryApiIssue.DTO_ScheduledBulkRetry scheduledRetry;
+
+		System.runAs(getUserWithApiIssueResolverPermissionSet())
+		{
+			Test.startTest();
+			scheduledRetry = CTRL_RetryApiIssue.scheduleBulkRetryOfIssues(issueIds);
+			Test.stopTest();
+		}
+
+		Assert.areEqual(BULK_RETRY_ENCRYPTED_ISSUE_COUNT, scheduledRetry.queuedCount, 'Expected every issue to be queued, got ' + scheduledRetry.queuedCount);
+		Assert.areEqual(BULK_RETRY_ENCRYPTED_ISSUE_COUNT, API_MockFactory.getInvocationCount(CARD_SERVICE_NAME), 'Expected one call to be sent for each request');
+		Assert.isTrue(API_MockFactory.lastRequestContains(CARD_SERVICE_NAME, VISA_TEST_CARD), 'Expected the request sent to carry the real card number');
+		List<ApiCall__c> newCalls = readCallsWithHiddenValueFields();
+		Assert.areEqual(BULK_RETRY_ENCRYPTED_ISSUE_COUNT, newCalls.size(), 'Expected one new call for each request, got ' + newCalls.size());
+		for(ApiCall__c newCall : newCalls)
+		{
+			Assert.areEqual(SEL_ApiCall.STATUS_COMPLETED, newCall.Status__c, 'Expected every new call to end Completed, got ' + newCall.Status__c);
+			Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, newCall.ReusableDataProtection__c, 'Expected every new call to say Masked at its end');
+			Assert.isNull(newCall.HiddenRequestParameters__c, 'Expected the encrypted field of every new call to be emptied at its end');
+		}
+		for(ApiIssue__c issue : readIssuesWithHiddenValueFields(issueIds).values())
+		{
+			Assert.areEqual(SEL_ApiIssue.STATUS_RESOLVED, issue.Status__c, 'Expected every issue to be closed, got ' + issue.Status__c);
+			Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, issue.ReusableDataProtection__c, 'Expected every closed issue to say Masked');
+			Assert.isNull(issue.HiddenRequestParameters__c, 'Expected the encrypted field of every closed issue to be emptied');
+		}
+	}
+
+	/**
+	 * @description Schedules Retry Selected of the given issues and counts the queries it makes.
+	 *
+	 * @param issueIds The ids of the selected issues
+	 *
+	 * @return How many queries Retry Selected made
+	 */
+	private static Integer countQueriesOfRetrySelected(Set<Id> issueIds)
+	{
+		Integer queriesBefore = UTIL_Limits.soqlQueries().used();
+		CTRL_RetryApiIssue.scheduleBulkRetryOfIssues(issueIds);
+		return UTIL_Limits.soqlQueries().used() - queriesBefore;
+	}
+
+	/**
+	 * @description Prepares the service the tests of a kept value send through (CardSendingOutbound): its setting, with
+	 * Retry Issues on and a retry budget, the shipped card rule on the request parameters of the API call and of the API
+	 * issue, and the status its mocked external system answers with.
+	 *
+	 * It also switches on the masking framework and the setting that keeps a hidden value encrypted, so the org's own
+	 * feature flag records do not decide the result.
+	 *
+	 * @param statusCode The HTTP status the mocked external system answers with
+	 */
+	private static void registerCardService(Integer statusCode)
+	{
+		TST_Factory.newFeatureFlag(SVC_EncryptedValue.FLAG_KEEP_HIDDEN_VALUES_FOR_REUSE);
+		TST_Factory.newOutboundApiSetting(CARD_SERVICE_NAME, new Map<SObjectField, Object>
+		{
+				ApiSetting__mdt.RetryIssues__c => true,
+				ApiSetting__mdt.LogIssues__c => true,
+				ApiSetting__mdt.MaxRetryCount__c => RETRY_BUDGET,
+				ApiSetting__mdt.RetryBackoffSeconds__c => RETRY_BACKOFF_SECONDS
+		});
+		TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+		registerCardRuleOn(ApiCall__c.RequestParameters__c);
+		registerCardRuleOn(ApiIssue__c.RequestParameters__c);
+		API_MockFactory.forService(CARD_SERVICE_NAME).body(UTIL_String.EMPTY_JSON_RESPONSE).statusCode(statusCode).register();
+	}
+
+	/**
+	 * @description Registers the shipped payment card rule on one field, through the test mock.
+	 *
+	 * @param field The field the rule masks
+	 */
+	private static void registerCardRuleOn(SObjectField field)
+	{
+		String objectName = UTIL_SObjectDescribe.getObjectNameFromType(UTIL_SObjectDescribe.getCachedFieldDescribe(field).getSObjectType());
+		TST_Mock.of(MaskingTarget__mdt.SObjectType)
+				.withOverride(MaskingTarget__mdt.IsActive__c, true)
+				.withOverride(MaskingTarget__mdt.SObjectType__c, objectName)
+				.withOverride(MaskingTarget__mdt.Field__c, objectName + UTIL_String.DOT + UTIL_SObjectDescribe.getCachedFieldName(field))
+				.withOverride(MaskingTarget__mdt.Rule__c, MaskingRules_TEST.buildShippedRuleCopy(SEL_MaskingRule.RULE_MASK_PAYMENT_CARD))
+				.build();
+	}
+
+	/**
+	 * @description Builds the request parameters of a call of the card service, as the framework writes them: one
+	 * parameter, the card number the handler sends as the request body.
+	 *
+	 * @param cardNumber The card number
+	 *
+	 * @return The request parameters
+	 */
+	private static String buildCardParameters(String cardNumber)
+	{
+		return new DTO_NameValues(new Map<String, String> {CARD_PARAMETER_NAME => cardNumber}).serialize();
+	}
+
+	/**
+	 * @description Saves open outbound issues of the card service through their trigger, one for each card number, all
+	 * for the same record. The card rule hides each card number, and the save keeps the real parameters encrypted on the
+	 * issue, with a fingerprint made with the org's key. Reads the issues back with their encrypted parameters, in the
+	 * order given, and checks that each says Encrypted.
+	 *
+	 * @param cardNumbers The card number each issue's request sends
+	 * @param idempotencyKeys The Idempotency-Key of each issue's request; null for none
+	 *
+	 * @return The saved issues
+	 */
+	private static List<ApiIssue__c> insertEncryptedIssues(List<Object> cardNumbers, List<Object> idempotencyKeys)
+	{
+		List<Object> requestParameters = new List<Object>();
+		for(Object cardNumber : cardNumbers)
+		{
+			requestParameters.add(buildCardParameters((String)cardNumber));
+		}
+		List<SObject> insertedIssues = TST_Builder.of(ApiIssue__c.SObjectType)
+				.withCount(cardNumbers.size())
+				.withOverride(ApiIssue__c.ServiceName__c, CARD_SERVICE_NAME)
+				.withOverride(ApiIssue__c.Direction__c, SEL_ApiIssue.DIRECTION_OUTBOUND)
+				.withOverride(ApiIssue__c.Status__c, SEL_ApiIssue.STATUS_OPEN)
+				.withOverride(ApiIssue__c.TriggeringRecordId__c, UserInfo.getUserId())
+				.withCycle(ApiIssue__c.RequestParameters__c, requestParameters)
+				.withCycle(ApiIssue__c.IdempotencyKey__c, idempotencyKeys)
+				.buildList();
+		Map<Id, ApiIssue__c> storedIssueById = readIssuesWithHiddenValueFields(UTIL_SObject.extractIds(insertedIssues));
+		List<ApiIssue__c> storedIssues = new List<ApiIssue__c>();
+		for(SObject insertedIssue : insertedIssues)
+		{
+			ApiIssue__c storedIssue = storedIssueById.get(insertedIssue.Id);
+			Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED, storedIssue.ReusableDataProtection__c, 'Expected the saved issue to say Encrypted');
+			storedIssues.add(storedIssue);
+		}
+		return storedIssues;
+	}
+
+	/**
+	 * @description Gives a saved issue a kept value whose period has ended: its encrypted parameters hold its real
+	 * parameters again, kept for the mask it shows, with a first moment longer ago than the days a kept value can be used
+	 * for. Only that field is saved.
+	 *
+	 * @param keptIssue The saved issue, read with its service name, its triggering record and its parameters
+	 * @param realParameters The real parameters of the issue
+	 */
+	private static void makeThePeriodEnd(ApiIssue__c keptIssue, String realParameters)
+	{
+		SVC_EncryptedValue.KeptValue keptValue = new SVC_EncryptedValue.KeptValue(keptIssue, realParameters, keptIssue.RequestParameters__c,
+				Datetime.now().addDays(EXPIRED_FIRST_MOMENT_DAYS_FROM_NOW));
+		updateField(keptIssue.Id, ApiIssue__c.HiddenRequestParameters__c, SVC_EncryptedValue.encryptKeptValue(keptValue, SVC_EncryptedValue.readKey()));
+	}
+
+	/**
+	 * @description Reads issues with their default fields and the fields of a kept value, in system mode, because no user
+	 * has access to the encrypted field.
+	 *
+	 * @param issueIds The ids of the issues
+	 *
+	 * @return The stored issues, by id
+	 */
+	private static Map<Id, ApiIssue__c> readIssuesWithHiddenValueFields(Set<Id> issueIds)
+	{
+		return new Map<Id, ApiIssue__c>((List<ApiIssue__c>)new SEL_ApiIssue().query
+				.addField(ApiIssue__c.ReusableDataProtection__c)
+				.addField(ApiIssue__c.HiddenRequestParameters__c)
+				.condition(ApiIssue__c.Id).isIn(new List<Id>(issueIds))
+				.withSystemMode()
+				.toList());
+	}
+
+	/**
+	 * @description Reads the calls of the card service with their status and the fields of a kept value, in system mode,
+	 * because no user has access to the encrypted field.
+	 *
+	 * @return The calls of the card service
+	 */
+	private static List<ApiCall__c> readCallsWithHiddenValueFields()
+	{
+		return new SEL_ApiCall().query
+				.addField(ApiCall__c.Status__c)
+				.addField(ApiCall__c.RequestParameters__c)
+				.addField(ApiCall__c.ReusableDataProtection__c)
+				.addField(ApiCall__c.HiddenRequestParameters__c)
+				.condition(ApiCall__c.ServiceName__c).equals(CARD_SERVICE_NAME)
+				.withSystemMode()
+				.toList();
+	}
+
+	/**
+	 * @description Asserts that every given issue is now Resolved.
+	 *
+	 * @param issues The issues
+	 */
+	private static void assertEveryIssueResolved(List<ApiIssue__c> issues)
+	{
+		List<ApiIssue__c> storedIssues = new SEL_ApiIssue().findById(UTIL_SObject.extractIds(issues));
+		Assert.areEqual(issues.size(), storedIssues.size(), 'Expected every issue to be found');
+		for(ApiIssue__c issue : storedIssues)
+		{
+			Assert.areEqual(SEL_ApiIssue.STATUS_RESOLVED, issue.Status__c, 'Expected every issue to be resolved, got ' + issue.Status__c);
+		}
+	}
+
+	/**
+	 * @description An inbound issue whose call kept a value a masking rule hid is not run again. Retry answers with the
+	 * labelled reason, nothing runs, and the issue stays open.
+	 */
+	@IsTest
+	private static void shouldRefuseToReplayAnInboundIssueWhoseCallHoldsAHiddenValue()
+	{
+		registerInboundSetting(INBOUND_SERVICE_NAME, new Map<SObjectField, Object>());
+		ApiIssue__c apiIssue = failEchoRequest(TEST_BODY, null);
+		updateField(apiIssue.ApiCall__c, ApiCall__c.ReusableDataProtection__c, UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+
+		Assert.areEqual(buildHiddenValueNotReplayedText(), replayAndReadRefusal(apiIssue), 'Expected the refusal to come from the label');
+	}
+
+	/**
+	 * @description Retry Selected refuses, before it schedules the job, every inbound issue whose stored request holds a
+	 * value a masking rule hid: an issue whose call reads Masked, and an issue made by hand that reads Masked itself.
+	 * Neither is handed to the job, and both stay open.
+	 *
+	 * A clean issue made by hand, selected with them, is handed to the job, run and resolved. Its run makes the only
+	 * new call.
+	 */
+	@IsTest
+	private static void shouldRefuseToScheduleAReplayOfAnIssueThatHoldsAHiddenValue()
+	{
+		registerInboundSetting(INBOUND_SERVICE_NAME, new Map<SObjectField, Object>());
+		ApiIssue__c issueOfMaskedCall = failEchoRequest(TEST_BODY, null);
+		updateField(issueOfMaskedCall.ApiCall__c, ApiCall__c.ReusableDataProtection__c, UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+		ApiIssue__c maskedHandMadeIssue = createInboundIssue();
+		updateField(maskedHandMadeIssue.Id, ApiIssue__c.ReusableDataProtection__c, UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+		ApiIssue__c cleanHandMadeIssue = createInboundIssue();
+		CTRL_RetryApiIssue.DTO_ScheduledBulkRetry scheduledRetry;
+
+		System.runAs(getUserWithApiIssueResolverPermissionSet())
+		{
+			Test.startTest();
+			scheduledRetry = CTRL_RetryApiIssue.scheduleBulkRetryOfIssues(new Set<Id> {issueOfMaskedCall.Id, maskedHandMadeIssue.Id, cleanHandMadeIssue.Id});
+			Test.stopTest();
+		}
+
+		Assert.areEqual(3, scheduledRetry.selectedCount, 'Expected three issues to count as selected, got ' + scheduledRetry.selectedCount);
+		Assert.areEqual(1, scheduledRetry.queuedCount, 'Expected only the clean issue to be queued, got ' + scheduledRetry.queuedCount);
+		Assert.areEqual(1, findLaterCalls(INBOUND_SERVICE_NAME, issueOfMaskedCall.ApiCall__c).size(), 'Expected one call to be made, for the clean issue only');
+		Map<Id, ApiIssue__c> storedIssueById = new Map<Id, ApiIssue__c>((List<ApiIssue__c>)new SEL_ApiIssue().findById(new Set<Id>
+		{
+				issueOfMaskedCall.Id, maskedHandMadeIssue.Id, cleanHandMadeIssue.Id
+		}));
+		Assert.areEqual(SEL_ApiIssue.STATUS_OPEN, storedIssueById.get(issueOfMaskedCall.Id).Status__c, 'Expected the issue of the masked call to stay open');
+		Assert.areEqual(SEL_ApiIssue.STATUS_OPEN, storedIssueById.get(maskedHandMadeIssue.Id).Status__c, 'Expected the masked issue to stay open');
+		Assert.areEqual(SEL_ApiIssue.STATUS_RESOLVED, storedIssueById.get(cleanHandMadeIssue.Id).Status__c, 'Expected the job to run the clean issue and resolve it');
+	}
+
+	/**
+	 * @description The text a replay is refused with when the stored request holds a hidden value: the label that says
+	 * it was not run again, filled with the label that says why.
+	 *
+	 * @return The labelled text.
+	 */
+	private static String buildHiddenValueNotReplayedText()
+	{
+		return String.format(System.Label.RetryApiIssue_HiddenValueNotReplayed, new List<Object> {System.Label.HiddenValue_Reason});
 	}
 
 	/**
@@ -2384,6 +3093,33 @@ public class CTRL_RetryApiIssue_TEST
 		{
 			heapUsedWhileSending = UTIL_Limits.heapSize().used();
 			return new List<String>();
+		}
+	}
+
+	/**
+	 * @description An outbound service that sends the value of its card parameter as the request body, so a test can see
+	 * which value was sent.
+	 */
+	public inherited sharing class CardSendingOutbound extends API_Outbound
+	{
+		/**
+		 * @description Sets the request and response the call uses.
+		 */
+		public override void configure()
+		{
+			super.configure();
+			requestPayload = new DTO_Base();
+			responsePayload = new DTO_Base();
+		}
+
+		/**
+		 * @description Sends the card parameter as the body.
+		 *
+		 * @return The value of the card parameter
+		 */
+		public override String getBody()
+		{
+			return inputs.get(CARD_PARAMETER_NAME);
 		}
 	}
 }

@@ -153,6 +153,103 @@ private class UTIL_AsynchronousJobLauncher_TEST
 	private static final String PROCESSOR_EXECUTE_LOG_METHOD = '/execute';
 
 	/**
+	 * @description The end of the location the processor writes its error from when a batch step cannot queue the job
+	 * for the items handed back. The test adds it to the processor's class name to find that entry.
+	 */
+	private static final String HANDED_BACK_ITEMS_LOG_METHOD = '/queueItemsHandedBack';
+
+	/**
+	 * @description The end of the location the processor writes its error from when the processing logic throws an
+	 * exception while it says which items a job did not run.
+	 */
+	private static final String ITEMS_NOT_RUN_LOG_METHOD = '/getItemsNotRun';
+
+	/**
+	 * @description The end of the location the processor writes its error from when the processing logic throws an
+	 * exception while it names the items of a failed job that may run again.
+	 */
+	private static final String ITEMS_TO_RUN_AGAIN_LOG_METHOD = '/getItemsToRunAgain';
+
+	/**
+	 * @description The end of the location the processor writes its error from when a job hands back every item it was
+	 * given.
+	 */
+	private static final String NO_ITEM_RAN_LOG_METHOD = '/dropItemsWhenNoneRan';
+
+	/**
+	 * @description The end of the location the processor writes its error from when Salesforce refuses the next job.
+	 */
+	private static final String NEXT_JOB_REFUSED_LOG_METHOD = '/enqueueNextHop';
+
+	/**
+	 * @description Number of items a job is given in the tests where a chain runs one full part and one short part.
+	 */
+	private static final Integer FULL_PART_AND_SHORT_PART_ITEM_COUNT = 5;
+
+	/**
+	 * @description Number of jobs in the test where two jobs are queued at once and one of them hands items back: the two
+	 * jobs and one more job for the items handed back.
+	 */
+	private static final Integer TWO_JOBS_AND_ONE_FOR_ITEMS_HANDED_BACK = 3;
+
+	/**
+	 * @description Number of job rows a failed chain adds: the failed job and one more job for the items that were waiting.
+	 */
+	private static final Integer FAILED_JOB_AND_ONE_MORE_JOB = 2;
+
+	/**
+	 * @description How many times execute runs before the finish step in the test where the last part hands an item back:
+	 * two parts and one more job for the item handed back.
+	 */
+	private static final Integer TWO_PARTS_AND_ONE_JOB_FOR_THE_ITEM_HANDED_BACK = 3;
+
+	/**
+	 * @description The message of the check that a job of the run failed, when the test expects one to fail.
+	 */
+	private static final String FAILED_JOB_EXPECTED_MESSAGE = 'Expected a job of the run to fail.';
+
+	/**
+	 * @description The message of the error RecoverableProcessor throws when a job holds an item that makes it fail.
+	 */
+	private static final String JOB_FAILURE_MESSAGE = 'Simulating a job that fails on one of its items.';
+
+	/**
+	 * @description Number of items a job is given in the tests where a chain runs two full parts.
+	 */
+	private static final Integer TWO_PARTS_OF_ITEMS = 6;
+
+	/**
+	 * @description Number of items a job is given in the test where the finish step waits for the items handed back.
+	 */
+	private static final Integer TWO_PARTS_OF_TWO_ITEMS = 4;
+
+	/**
+	 * @description Job size of two items, so four items run as two parts.
+	 */
+	private static final Integer TWO_ITEMS_PER_JOB = 2;
+
+	/**
+	 * @description The message of the check on the items each job of a run was given.
+	 */
+	private static final String JOB_ITEMS_MESSAGE = 'Expected each job of the run to be given these items, in this order.';
+
+	/**
+	 * @description The items RecoverableProcessor was given, one list for each job, in the order the jobs ran.
+	 */
+	private static final List<List<Object>> ITEMS_GIVEN_TO_EACH_RECOVERABLE_JOB = new List<List<Object>>();
+
+	/**
+	 * @description The items RecoverableProcessor was asked about after a failed job, one list for each time it was asked.
+	 */
+	private static final List<List<Object>> ITEMS_ASKED_ABOUT_AFTER_A_FAILED_JOB = new List<List<Object>>();
+
+	/**
+	 * @description How many times execute had run when the finish step of RecoverableProcessorWithFinish ran, or null
+	 * if the finish step never ran.
+	 */
+	private static Integer executeCountWhenFinishRan;
+
+	/**
 	 * @description The record Ids MockStatefulProcessor had collected when its finish method ran, or null if it never ran.
 	 */
 	private static List<Id> finishSeenIds;
@@ -1885,6 +1982,907 @@ private class UTIL_AsynchronousJobLauncher_TEST
 	}
 
 	/**
+	 * @description Proves that in a chain the items a processor hands back run in the next job, before the items that
+	 * were waiting. Five items run at three items per job. The first job hands back its second item, so the next job is
+	 * given that item first and then the two items that were waiting. No item runs twice and none is lost.
+	 */
+	@IsTest
+	private static void shouldQueueTheItemsAProcessorHandsBackInAChain()
+	{
+		System.runAs(getTestAdmin())
+		{
+			List<Object> items = newTextItems(FULL_PART_AND_SHORT_PART_ITEM_COUNT);
+			RecoverableProcessor processorLogic = new RecoverableProcessor();
+			processorLogic.itemsToHandBack.add(items[1]);
+
+			runRecoverableJob(newRecoverableRequest(items, SHORT_JOB_ITEM_COUNT, IF_Async.AsynchronousExecutionStrategy.CHAINABLE), processorLogic);
+
+			Assert.areEqual
+					(
+							new List<List<Object>>
+							{
+									new List<Object> {items[0], items[1], items[2]},
+									new List<Object> {items[1], items[3], items[4]}
+							},
+							ITEMS_GIVEN_TO_EACH_RECOVERABLE_JOB,
+							JOB_ITEMS_MESSAGE
+					);
+		}
+	}
+
+	/**
+	 * @description Proves that a job of a set queued at once can hand items back too. Six items run as two jobs of
+	 * three, queued at once. One job hands back two items, so one more job is queued, and it is given exactly those two.
+	 */
+	@IsTest
+	private static void shouldQueueTheItemsHandedBackByAJobQueuedAtOnce()
+	{
+		System.runAs(getTestAdmin())
+		{
+			List<Object> items = newTextItems(TWO_PARTS_OF_ITEMS);
+			RecoverableProcessor processorLogic = new RecoverableProcessor();
+			processorLogic.itemsToHandBack.addAll(new List<Object> {items[1], items[2]});
+
+			UTIL_AsynchronousJobLauncher.DTO_AsynchronousJobRequest request =
+					newRecoverableRequest(items, SHORT_JOB_ITEM_COUNT, IF_Async.AsynchronousExecutionStrategy.PARALLEL_QUEUEABLES);
+			runRecoverableJob(request, processorLogic);
+
+			List<Object> itemsHandedBack = new List<Object> {items[1], items[2]};
+			Assert.areEqual
+					(
+							TWO_JOBS_AND_ONE_FOR_ITEMS_HANDED_BACK,
+							ITEMS_GIVEN_TO_EACH_RECOVERABLE_JOB.size(),
+							'Expected the two jobs queued at once and one more job for the items handed back.'
+					);
+			Assert.areEqual(itemsHandedBack, ITEMS_GIVEN_TO_EACH_RECOVERABLE_JOB[2], 'Expected the last job to be given exactly the two items handed back.');
+		}
+	}
+
+	/**
+	 * @description Proves that a step of Batch Apex hands items back by queueing one job for them from inside the step.
+	 * The three items run as one step, which hands back two of them, and one job runs those two.
+	 */
+	@IsTest
+	private static void shouldQueueOneJobForTheItemsHandedBackFromABatchStep()
+	{
+		System.runAs(getTestAdmin())
+		{
+			List<Object> items = newTextItems(SHORT_JOB_ITEM_COUNT);
+			RecoverableProcessor processorLogic = new RecoverableProcessor();
+			processorLogic.itemsToHandBack.addAll(new List<Object> {items[1], items[2]});
+
+			runRecoverableJob(newRecoverableRequest(items, SHORT_JOB_ITEM_COUNT, IF_Async.AsynchronousExecutionStrategy.BATCH), processorLogic);
+
+			Assert.areEqual
+					(
+							new List<List<Object>>
+							{
+									new List<Object> {items[0], items[1], items[2]},
+									new List<Object> {items[1], items[2]}
+							},
+							ITEMS_GIVEN_TO_EACH_RECOVERABLE_JOB,
+							JOB_ITEMS_MESSAGE
+					);
+			Assert.isTrue(findProcessorErrors(HANDED_BACK_ITEMS_LOG_METHOD).isEmpty(), 'Expected no error entry when the job for the items handed back was queued.');
+		}
+	}
+
+	/**
+	 * @description Proves that when a step of Batch Apex hands items back and no job slot is free, no job is queued and
+	 * one error entry lists the items handed back. The step still completes.
+	 */
+	@IsTest
+	private static void shouldLogTheItemsHandedBackWhenABatchStepHasNoFreeJobSlot()
+	{
+		System.runAs(getTestAdmin())
+		{
+			List<Object> items = newTextItems(SHORT_JOB_ITEM_COUNT);
+			RecoverableProcessor processorLogic = new RecoverableProcessor();
+			processorLogic.itemsToHandBack.addAll(new List<Object> {items[1], items[2]});
+			UTIL_AdaptiveAsynchronousProcessor.simulateQueueableLimits = true;
+
+			runRecoverableJob(newRecoverableRequest(items, SHORT_JOB_ITEM_COUNT, IF_Async.AsynchronousExecutionStrategy.BATCH), processorLogic);
+
+			Assert.areEqual(new List<List<Object>> {new List<Object> {items[0], items[1], items[2]}}, ITEMS_GIVEN_TO_EACH_RECOVERABLE_JOB, JOB_ITEMS_MESSAGE);
+			assertOneErrorListingItems(HANDED_BACK_ITEMS_LOG_METHOD, new List<Object> {items[1], items[2]});
+		}
+	}
+
+	/**
+	 * @description Proves that when a step of Batch Apex hands items back and Salesforce refuses the job for them, the
+	 * refusal does not fail the step: one error entry lists the items handed back. The job options carry a stack depth
+	 * Salesforce does not accept, so the job is refused. A batch is started without those options, so only the job for
+	 * the items handed back meets them.
+	 */
+	@IsTest
+	private static void shouldLogTheItemsHandedBackWhenTheirJobIsRefused()
+	{
+		System.runAs(getTestAdmin())
+		{
+			List<Object> items = newTextItems(SHORT_JOB_ITEM_COUNT);
+			RecoverableProcessor processorLogic = new RecoverableProcessor();
+			processorLogic.itemsToHandBack.add(items[0]);
+
+			AsyncOptions invalidOptions = new AsyncOptions();
+			invalidOptions.maximumQueueableStackDepth = -1;
+
+			LOG_Builder.ignoreTestMode = true;
+			UTIL_AsynchronousJobLauncher.DTO_AsynchronousJobRequest request = new UTIL_AsynchronousJobLauncher.DTO_AsynchronousJobRequest(items)
+					.withBatchSize(items.size())
+					.withAsyncOptions(invalidOptions)
+					.withExecutionStrategy(IF_Async.AsynchronousExecutionStrategy.BATCH);
+
+			Test.startTest();
+			UTIL_AsynchronousJobLauncher.process(request, processorLogic);
+			Test.stopTest();
+			Test.getEventBus().deliver();
+
+			Assert.areEqual(new List<List<Object>> {items}, ITEMS_GIVEN_TO_EACH_RECOVERABLE_JOB, JOB_ITEMS_MESSAGE);
+			assertOneErrorListingItems(HANDED_BACK_ITEMS_LOG_METHOD, new List<Object> {items[0]});
+		}
+	}
+
+	/**
+	 * @description Proves that after a failed job the items the processor names run again one in each job, in order.
+	 * A job of three fails because one of its items fails when it shares a job. The processor names all three, so the
+	 * next three jobs are given one item each. The test runs the finalizer of the failed job itself (see
+	 * runFinalizerOfAFailedJob).
+	 */
+	@IsTest
+	private static void shouldRunTheNamedItemsOfAFailedJobOneInEachJob()
+	{
+		System.runAs(getTestAdmin())
+		{
+			List<Object> items = newTextItems(SHORT_JOB_ITEM_COUNT);
+			RecoverableProcessor processorLogic = new RecoverableProcessor();
+			processorLogic.itemThatFailsWithOthers = items[1];
+
+			runFinalizerOfAFailedJob(items, processorLogic, IF_Async.AsynchronousExecutionStrategy.CHAINABLE);
+
+			Assert.areEqual(listJobsWhereEachItemRunsAloneAfterTheFailedJob(items), ITEMS_GIVEN_TO_EACH_RECOVERABLE_JOB, JOB_ITEMS_MESSAGE);
+		}
+	}
+
+	/**
+	 * @description Proves that a failed job of a set queued at once is recovered too. The job of three fails, and the
+	 * processor names all three, so the next three jobs are given one item each. A job queued at once has no waiting
+	 * items. The test runs the finalizer of the failed job itself (see runFinalizerOfAFailedJob).
+	 */
+	@IsTest
+	private static void shouldRunTheNamedItemsOneInEachJobWhenAJobQueuedAtOnceFails()
+	{
+		System.runAs(getTestAdmin())
+		{
+			List<Object> items = newTextItems(SHORT_JOB_ITEM_COUNT);
+			RecoverableProcessor processorLogic = new RecoverableProcessor();
+			processorLogic.itemThatFailsWithOthers = items[1];
+
+			runFinalizerOfAFailedJob(items, processorLogic, IF_Async.AsynchronousExecutionStrategy.PARALLEL_QUEUEABLES);
+
+			Assert.areEqual(listJobsWhereEachItemRunsAloneAfterTheFailedJob(items), ITEMS_GIVEN_TO_EACH_RECOVERABLE_JOB, JOB_ITEMS_MESSAGE);
+		}
+	}
+
+	/**
+	 * @description Proves that a failed job given the BATCH strategy is recovered too. A job that a batch step queues for
+	 * the items handed back carries the settings of the batch, so it has this strategy. The job fails, and the processor
+	 * names all three items, so the next three jobs are given one item each. The test runs the finalizer of the failed job
+	 * itself (see runFinalizerOfAFailedJob).
+	 */
+	@IsTest
+	private static void shouldRunTheNamedItemsOneInEachJobWhenAJobUnderTheBatchStrategyFails()
+	{
+		System.runAs(getTestAdmin())
+		{
+			List<Object> items = newTextItems(SHORT_JOB_ITEM_COUNT);
+			RecoverableProcessor processorLogic = new RecoverableProcessor();
+			processorLogic.itemThatFailsWithOthers = items[1];
+
+			runFinalizerOfAFailedJob(items, processorLogic, IF_Async.AsynchronousExecutionStrategy.BATCH);
+
+			Assert.areEqual(listJobsWhereEachItemRunsAloneAfterTheFailedJob(items), ITEMS_GIVEN_TO_EACH_RECOVERABLE_JOB, JOB_ITEMS_MESSAGE);
+		}
+	}
+
+	/**
+	 * @description Proves the order and the size of the jobs after a failed job in a chain. Six items run at three per
+	 * job, and the first job fails. The processor names its three items. They run first, one in each job. Then the three
+	 * items that were waiting run together, at the job size of the run.
+	 *
+	 * The engine's own job runs inside a job of the test (see runAFailedJobOfTheEngine). In a test, Salesforce refuses a
+	 * job queued from inside another job. So when the test calls the finalizer of the failed job, the engine catches that
+	 * refusal and writes its error entry. The entry lists every item left, in the order the items will run.
+	 */
+	@IsTest
+	private static void shouldRunTheNamedItemsBeforeTheWaitingItemsAndThenTheWaitingItemsAtTheJobSize()
+	{
+		System.runAs(getTestAdmin())
+		{
+			List<Object> items = newTextItems(TWO_PARTS_OF_ITEMS);
+			RecoverableProcessor processorLogic = new RecoverableProcessor();
+			processorLogic.itemThatFailsWithOthers = items[1];
+
+			runAFailedJobOfTheEngine(items, SHORT_JOB_ITEM_COUNT, processorLogic);
+
+			Assert.areEqual
+					(
+							new List<List<Object>>
+							{
+									new List<Object> {items[0], items[1], items[2]},
+									new List<Object> {items[0]},
+									new List<Object> {items[1]},
+									new List<Object> {items[2]},
+									new List<Object> {items[3], items[4], items[5]}
+							},
+							ITEMS_GIVEN_TO_EACH_RECOVERABLE_JOB,
+							JOB_ITEMS_MESSAGE
+					);
+			assertOneErrorListingItems(NEXT_JOB_REFUSED_LOG_METHOD, items);
+		}
+	}
+
+	/**
+	 * @description Proves that the run goes on after an item is dropped. Three items run one in each job, and the first
+	 * item fails in its own job. It is not run again, and the processor is not asked about it. The next two items still
+	 * run, one in each job. The engine's own job runs inside a job of the test (see runAFailedJobOfTheEngine).
+	 */
+	@IsTest
+	private static void shouldGoOnWithTheNextItemsAfterAnItemIsDropped()
+	{
+		System.runAs(getTestAdmin())
+		{
+			List<Object> items = newTextItems(SHORT_JOB_ITEM_COUNT);
+			RecoverableProcessor processorLogic = new RecoverableProcessor();
+			processorLogic.itemThatAlwaysFails = items[0];
+
+			runAFailedJobOfTheEngine(items, ONE_ITEM_PER_JOB, processorLogic);
+
+			Assert.areEqual
+					(
+							new List<List<Object>>
+							{
+									new List<Object> {items[0]},
+									new List<Object> {items[1]},
+									new List<Object> {items[2]}
+							},
+							ITEMS_GIVEN_TO_EACH_RECOVERABLE_JOB,
+							JOB_ITEMS_MESSAGE
+					);
+			Assert.isTrue(ITEMS_ASKED_ABOUT_AFTER_A_FAILED_JOB.isEmpty(), 'Expected the processor not to be asked about an item that failed in its own job.');
+		}
+	}
+
+	/**
+	 * @description Proves that the run goes on when the processor throws an exception while it names the items of a failed
+	 * job. Six items run at three per job, and the first job fails. The answer counts as "no item may run again": one
+	 * error entry lists the three items of the failed job, and the three items that were waiting still run.
+	 *
+	 * The engine's own job runs inside a job of the test (see runAFailedJobOfTheEngine).
+	 */
+	@IsTest
+	private static void shouldGoOnWithTheWaitingItemsWhenNamingTheItemsToRunAgainThrows()
+	{
+		System.runAs(getTestAdmin())
+		{
+			List<Object> items = newTextItems(TWO_PARTS_OF_ITEMS);
+			RecoverableProcessor processorLogic = new RecoverableProcessor();
+			processorLogic.itemThatFailsWithOthers = items[1];
+			processorLogic.shouldFailWhenNamingItemsToRunAgain = true;
+
+			runAFailedJobOfTheEngine(items, SHORT_JOB_ITEM_COUNT, processorLogic);
+
+			Assert.areEqual
+					(
+							new List<List<Object>>
+							{
+									new List<Object> {items[0], items[1], items[2]},
+									new List<Object> {items[3], items[4], items[5]}
+							},
+							ITEMS_GIVEN_TO_EACH_RECOVERABLE_JOB,
+							JOB_ITEMS_MESSAGE
+					);
+			assertOneErrorListingItems(ITEMS_TO_RUN_AGAIN_LOG_METHOD, new List<Object> {items[0], items[1], items[2]});
+		}
+	}
+
+	/**
+	 * @description Proves that a batch step still completes when the processor throws an exception while it says which
+	 * items the step did not run. The answer counts as "no item handed back", so no job is queued, and one error entry
+	 * lists the items of the step.
+	 */
+	@IsTest
+	private static void shouldCompleteTheBatchStepWhenSayingWhichItemsDidNotRunThrows()
+	{
+		System.runAs(getTestAdmin())
+		{
+			List<Object> items = newTextItems(SHORT_JOB_ITEM_COUNT);
+			RecoverableProcessor processorLogic = new RecoverableProcessor();
+			processorLogic.itemsToHandBack.add(items[1]);
+			processorLogic.shouldFailWhenSayingWhichItemsDidNotRun = true;
+
+			runRecoverableJob(newRecoverableRequest(items, SHORT_JOB_ITEM_COUNT, IF_Async.AsynchronousExecutionStrategy.BATCH), processorLogic);
+
+			Assert.areEqual(new List<List<Object>> {items}, ITEMS_GIVEN_TO_EACH_RECOVERABLE_JOB, JOB_ITEMS_MESSAGE);
+			assertOneErrorListingItems(ITEMS_NOT_RUN_LOG_METHOD, items);
+		}
+	}
+
+	/**
+	 * @description Proves that a Queueable job fails when the processor throws an exception while it says which items
+	 * the job did not run. The rules for a failed job then apply.
+	 *
+	 * Six items run at three per job. The first job runs its items, and then the processor throws while it answers. The
+	 * job fails, and the processor is asked which of the three items may run again. It names the second item, so that
+	 * item runs alone, and then the three items that were waiting run.
+	 *
+	 * The engine's own job runs inside a job of the test (see runAFailedJobOfTheEngine).
+	 */
+	@IsTest
+	private static void shouldFailTheJobWhenSayingWhichItemsDidNotRunThrowsInAChain()
+	{
+		System.runAs(getTestAdmin())
+		{
+			List<Object> items = newTextItems(TWO_PARTS_OF_ITEMS);
+			RecoverableProcessor processorLogic = new RecoverableProcessor();
+			processorLogic.shouldFailWhenSayingWhichItemsDidNotRun = true;
+			processorLogic.itemsAllowedToRunAgain = new Set<Object> {items[1]};
+
+			runAFailedJobOfTheEngine(items, SHORT_JOB_ITEM_COUNT, processorLogic);
+
+			List<Object> itemsOfFailedJob = new List<Object> {items[0], items[1], items[2]};
+			Assert.areEqual
+					(
+							new List<List<Object>>
+							{
+									itemsOfFailedJob,
+									new List<Object> {items[1]},
+									new List<Object> {items[3], items[4], items[5]}
+							},
+							ITEMS_GIVEN_TO_EACH_RECOVERABLE_JOB,
+							JOB_ITEMS_MESSAGE
+					);
+			Assert.areEqual
+					(
+							new List<List<Object>> {itemsOfFailedJob},
+							ITEMS_ASKED_ABOUT_AFTER_A_FAILED_JOB,
+							'Expected the processor to be asked which items of the failed job may run again.'
+					);
+			Assert.isTrue(findProcessorErrors(ITEMS_NOT_RUN_LOG_METHOD).isEmpty(), 'Expected the job to fail, not the answer to count as no items.');
+		}
+	}
+
+	/**
+	 * @description Proves that a run ends when a job runs none of its items. Six items run at three per job. The first job
+	 * hands back all three of its items, so they are not queued again: one error entry lists them. The run goes on with
+	 * the three items that were waiting.
+	 */
+	@IsTest
+	private static void shouldNotQueueAgainTheItemsOfAJobThatRanNone()
+	{
+		System.runAs(getTestAdmin())
+		{
+			List<Object> items = newTextItems(TWO_PARTS_OF_ITEMS);
+			RecoverableProcessor processorLogic = new RecoverableProcessor();
+			processorLogic.itemsToHandBack.addAll(new List<Object> {items[0], items[1], items[2]});
+
+			runRecoverableJob(newRecoverableRequest(items, SHORT_JOB_ITEM_COUNT, IF_Async.AsynchronousExecutionStrategy.CHAINABLE), processorLogic);
+
+			Assert.areEqual
+					(
+							new List<List<Object>>
+							{
+									new List<Object> {items[0], items[1], items[2]},
+									new List<Object> {items[3], items[4], items[5]}
+							},
+							ITEMS_GIVEN_TO_EACH_RECOVERABLE_JOB,
+							JOB_ITEMS_MESSAGE
+					);
+			assertOneErrorListingItems(NO_ITEM_RAN_LOG_METHOD, new List<Object> {items[0], items[1], items[2]});
+			Assert.isTrue
+					(
+							findProcessorErrors(NO_ITEM_RAN_LOG_METHOD)[0].Message__c.contains(RecoverableProcessor.class.getName()),
+							'Expected the error entry to name the class of the processor.'
+					);
+		}
+	}
+
+	/**
+	 * @description Proves that the items waiting in a chain are not lost when a job fails. Six items run at three per
+	 * job, and the first job fails. The processor is asked about the three items of the failed job only, names none of
+	 * them, and one more job is queued for the three items that were waiting.
+	 *
+	 * In a test, Salesforce does not run a job that a finalizer queued after a failed job: the test run ends at the
+	 * failure. So the test counts the jobs queued instead of watching the next job run.
+	 */
+	@IsTest
+	private static void shouldKeepTheWaitingItemsOfAChainWhenAJobFails()
+	{
+		System.runAs(getTestAdmin())
+		{
+			List<Object> items = newTextItems(TWO_PARTS_OF_ITEMS);
+			RecoverableProcessor processorLogic = new RecoverableProcessor();
+			processorLogic.itemThatFailsWithOthers = items[1];
+			processorLogic.itemsAllowedToRunAgain = new Set<Object>();
+			Integer jobCountBefore = new SEL_AsyncApexJob().count();
+
+			startRecoverableJob(newRecoverableRequest(items, SHORT_JOB_ITEM_COUNT, IF_Async.AsynchronousExecutionStrategy.CHAINABLE), processorLogic);
+			stopTestExpectingAFailedJob();
+
+			List<Object> itemsOfFailedJob = new List<Object> {items[0], items[1], items[2]};
+			Assert.areEqual(new List<List<Object>> {itemsOfFailedJob}, ITEMS_GIVEN_TO_EACH_RECOVERABLE_JOB, JOB_ITEMS_MESSAGE);
+			Assert.areEqual
+					(
+							new List<List<Object>> {itemsOfFailedJob},
+							ITEMS_ASKED_ABOUT_AFTER_A_FAILED_JOB,
+							'Expected the processor to be asked about the items of the failed job only.'
+					);
+			Assert.areEqual
+					(
+							jobCountBefore + FAILED_JOB_AND_ONE_MORE_JOB,
+							new SEL_AsyncApexJob().count(),
+							'Expected the failed job and one more job for the items that were waiting.'
+					);
+		}
+	}
+
+	/**
+	 * @description Proves that after a failed job only the items the processor names run again. The processor names
+	 * one item of the three, so only that item gets a job. The test runs the finalizer of the failed job itself (see
+	 * runFinalizerOfAFailedJob).
+	 */
+	@IsTest
+	private static void shouldRunAgainOnlyTheItemsTheProcessorNames()
+	{
+		System.runAs(getTestAdmin())
+		{
+			List<Object> items = newTextItems(SHORT_JOB_ITEM_COUNT);
+			RecoverableProcessor processorLogic = new RecoverableProcessor();
+			processorLogic.itemThatFailsWithOthers = items[1];
+			processorLogic.itemsAllowedToRunAgain = new Set<Object> {items[2]};
+
+			runFinalizerOfAFailedJob(items, processorLogic, IF_Async.AsynchronousExecutionStrategy.CHAINABLE);
+
+			Assert.areEqual
+					(
+							new List<List<Object>>
+							{
+									new List<Object> {items[0], items[1], items[2]},
+									new List<Object> {items[2]}
+							},
+							ITEMS_GIVEN_TO_EACH_RECOVERABLE_JOB,
+							JOB_ITEMS_MESSAGE
+					);
+		}
+	}
+
+	/**
+	 * @description Proves that an item that fails in a job of its own is not run again, and that the run goes on with
+	 * the next item.
+	 *
+	 * A job of three fails, and its three items then run one in each job. The second item fails in every job, so its
+	 * own job fails too. The processor is not asked about that item again, and one error entry names that item alone.
+	 *
+	 * In a test, Salesforce does not run a job that a finalizer queued after a failed job: the test run ends at the
+	 * failure. So the item after the dropped one does not run in this test.
+	 */
+	@IsTest
+	private static void shouldDropAnItemThatFailsInAJobOfItsOwn()
+	{
+		System.runAs(getTestAdmin())
+		{
+			List<Object> items = newTextItems(SHORT_JOB_ITEM_COUNT);
+			RecoverableProcessor processorLogic = new RecoverableProcessor();
+			processorLogic.itemThatAlwaysFails = items[1];
+
+			startFinalizerOfAFailedJob(items, processorLogic, IF_Async.AsynchronousExecutionStrategy.CHAINABLE);
+			stopTestExpectingAFailedJob();
+
+			Assert.areEqual
+					(
+							new List<List<Object>>
+							{
+									new List<Object> {items[0], items[1], items[2]},
+									new List<Object> {items[0]},
+									new List<Object> {items[1]}
+							},
+							ITEMS_GIVEN_TO_EACH_RECOVERABLE_JOB,
+							JOB_ITEMS_MESSAGE
+					);
+			Assert.areEqual(new List<List<Object>> {items}, ITEMS_ASKED_ABOUT_AFTER_A_FAILED_JOB, 'Expected the processor to be asked only about the job of three.');
+
+			Integer entriesNamingTheItemAlone = 0;
+			for(LogEntry__c failedJobEntry : findFailedJobErrors())
+			{
+				if(String.valueOf(items[1]).equals(String.valueOf(SEL_LogEntry.parseContextDataForTest(failedJobEntry)?.get(LOG_Engine.CONTEXT_JOB_SCOPE))))
+				{
+					entriesNamingTheItemAlone++;
+				}
+			}
+			Assert.areEqual(1, entriesNamingTheItemAlone, 'Expected one error entry to name the item that failed in a job of its own.');
+		}
+	}
+
+	/**
+	 * @description Proves that the finish step waits for the items handed back. Four items run at two per job. The last
+	 * part hands back its last item, so the finish step does not run in that job. It runs once, after the job that ran
+	 * the item handed back.
+	 */
+	@IsTest
+	private static void shouldCallFinishOnceAfterTheItemsHandedBackHaveRun()
+	{
+		System.runAs(getTestAdmin())
+		{
+			List<Object> items = newTextItems(TWO_PARTS_OF_TWO_ITEMS);
+			RecoverableProcessorWithFinish processorLogic = new RecoverableProcessorWithFinish();
+			processorLogic.itemsToHandBack.add(items[3]);
+
+			runRecoverableJob(newRecoverableRequest(items, TWO_ITEMS_PER_JOB, IF_Async.AsynchronousExecutionStrategy.CHAINABLE), processorLogic);
+
+			Assert.areEqual
+					(
+							new List<List<Object>>
+							{
+									new List<Object> {items[0], items[1]},
+									new List<Object> {items[2], items[3]},
+									new List<Object> {items[3]}
+							},
+							ITEMS_GIVEN_TO_EACH_RECOVERABLE_JOB,
+							JOB_ITEMS_MESSAGE
+					);
+			Assert.areEqual(1, finishCallCount, 'Expected the finish step to run exactly once.');
+			Assert.areEqual
+					(
+							TWO_PARTS_AND_ONE_JOB_FOR_THE_ITEM_HANDED_BACK,
+							executeCountWhenFinishRan,
+							'Expected the finish step to run after the job that ran the item handed back.'
+					);
+		}
+	}
+
+	/**
+	 * @description Proves that the job a batch step queues for the items handed back does not run the finish step, so
+	 * the finish step runs once: the batch runs it when its last step is done.
+	 */
+	@IsTest
+	private static void shouldCallFinishOnceWhenABatchStepHandsItemsBack()
+	{
+		System.runAs(getTestAdmin())
+		{
+			List<Object> items = newTextItems(SHORT_JOB_ITEM_COUNT);
+			RecoverableProcessorWithFinish processorLogic = new RecoverableProcessorWithFinish();
+			processorLogic.itemsToHandBack.add(items[2]);
+
+			runRecoverableJob(newRecoverableRequest(items, SHORT_JOB_ITEM_COUNT, IF_Async.AsynchronousExecutionStrategy.BATCH), processorLogic);
+
+			Assert.areEqual(new List<List<Object>> {items, new List<Object> {items[2]}}, ITEMS_GIVEN_TO_EACH_RECOVERABLE_JOB, JOB_ITEMS_MESSAGE);
+			Assert.areEqual(1, finishCallCount, 'Expected the finish step to run exactly once.');
+		}
+	}
+
+	/**
+	 * @description Proves that a processor without the interface for handing items back is asked neither question. In a
+	 * chain whose first job fails, no next job is queued, and the one error entry names the items of the failed job.
+	 */
+	@IsTest
+	private static void shouldAskNeitherQuestionOfAProcessorWithoutTheInterface()
+	{
+		System.runAs(getTestAdmin())
+		{
+			List<Object> items = newTextItems(TWO_PARTS_OF_ITEMS);
+
+			LOG_Builder.ignoreTestMode = true;
+			UTIL_AsynchronousJobLauncher.DTO_AsynchronousJobRequest request = new UTIL_AsynchronousJobLauncher.DTO_AsynchronousJobRequest(items)
+					.withQueueableJobSize(SHORT_JOB_ITEM_COUNT)
+					.withExecutionStrategy(IF_Async.AsynchronousExecutionStrategy.CHAINABLE);
+
+			Test.startTest();
+			UTIL_AsynchronousJobLauncher.process(request, new MockFailingProcessor());
+			try
+			{
+				Test.stopTest();
+				Assert.fail('Expected the failing job to surface its exception when the chain ends.');
+			}
+			catch(Exception error)
+			{
+				Assert.isInstanceOfType(error, TestException.class, 'Expected the processing error to be thrown, got ' + error);
+			}
+			Test.getEventBus().deliver();
+
+			Assert.areEqual(1, executeCallCounter, 'Expected no job after the job that failed.');
+			List<LogEntry__c> failedJobErrors = findFailedJobErrors();
+			Assert.areEqual(1, failedJobErrors.size(), 'Expected one error entry for the failed job.');
+			Assert.areEqual
+					(
+							String.join(new List<Object> {items[0], items[1], items[2]}, UTIL_String.COMMA),
+							String.valueOf(SEL_LogEntry.parseContextDataForTest(failedJobErrors[0])?.get(LOG_Engine.CONTEXT_JOB_SCOPE)),
+							'Expected the error entry to name the items of the failed job.'
+					);
+		}
+	}
+
+	/**
+	 * @description Proves that what a job hands back before it fails is ignored: after a failed job only the items the
+	 * processor names run again. The job records its third item as handed back and then fails. The processor names
+	 * only the first item, so only the first item runs again. The test runs the finalizer of the failed job itself (see
+	 * runFinalizerOfAFailedJob).
+	 */
+	@IsTest
+	private static void shouldIgnoreAHandBackOfAJobThatFailed()
+	{
+		System.runAs(getTestAdmin())
+		{
+			List<Object> items = newTextItems(SHORT_JOB_ITEM_COUNT);
+			RecoverableProcessor processorLogic = new RecoverableProcessor();
+			processorLogic.itemsToHandBack.add(items[2]);
+			processorLogic.itemThatFailsWithOthers = items[1];
+			processorLogic.itemsAllowedToRunAgain = new Set<Object> {items[0]};
+
+			runFinalizerOfAFailedJob(items, processorLogic, IF_Async.AsynchronousExecutionStrategy.CHAINABLE);
+
+			Assert.areEqual
+					(
+							new List<List<Object>>
+							{
+									new List<Object> {items[0], items[1], items[2]},
+									new List<Object> {items[0]}
+							},
+							ITEMS_GIVEN_TO_EACH_RECOVERABLE_JOB,
+							JOB_ITEMS_MESSAGE
+					);
+		}
+	}
+
+	/**
+	 * @description Builds a request for a processor that can hand items back. The batch size is the number of items, so
+	 * Batch Apex runs one step.
+	 *
+	 * @param items The items to process.
+	 * @param jobSize How many items each Queueable job is given.
+	 * @param strategy The execution strategy to use.
+	 *
+	 * @return The request.
+	 */
+	private static UTIL_AsynchronousJobLauncher.DTO_AsynchronousJobRequest newRecoverableRequest
+			(
+					List<Object> items,
+					Integer jobSize,
+					IF_Async.AsynchronousExecutionStrategy strategy
+			)
+	{
+		return new UTIL_AsynchronousJobLauncher.DTO_AsynchronousJobRequest(items)
+				.withBatchSize(items.size())
+				.withQueueableJobSize(jobSize)
+				.withExecutionStrategy(strategy);
+	}
+
+	/**
+	 * @description Starts a job for a processor that can hand items back, and waits for every job of the run to end.
+	 * When a job of the run fails, the test fails.
+	 *
+	 * @param request The request, from newRecoverableRequest.
+	 * @param processorLogic The processor to run.
+	 */
+	private static void runRecoverableJob(UTIL_AsynchronousJobLauncher.DTO_AsynchronousJobRequest request, RecoverableProcessor processorLogic)
+	{
+		startRecoverableJob(request, processorLogic);
+		stopTestAndDeliverLogEvents();
+	}
+
+	/**
+	 * @description Starts a job for a processor that can hand items back. The test then ends the run itself.
+	 *
+	 * @param request The request, from newRecoverableRequest.
+	 * @param processorLogic The processor to run.
+	 */
+	private static void startRecoverableJob(UTIL_AsynchronousJobLauncher.DTO_AsynchronousJobRequest request, RecoverableProcessor processorLogic)
+	{
+		LOG_Builder.ignoreTestMode = true;
+
+		Test.startTest();
+		UTIL_AsynchronousJobLauncher.process(request, processorLogic);
+	}
+
+	/**
+	 * @description Runs the jobs the test queued and waits for them to end, then delivers the log events. When a job
+	 * fails, the test run gives its error back at this point, and the test fails.
+	 */
+	private static void stopTestAndDeliverLogEvents()
+	{
+		Test.stopTest();
+		Test.getEventBus().deliver();
+	}
+
+	/**
+	 * @description Runs the jobs the test queued and waits for them to end, in a test that expects a job to fail on the
+	 * error of the test processor. The test run gives that error back at this point. The test fails when no job fails.
+	 * It then delivers the log events.
+	 */
+	private static void stopTestExpectingAFailedJob()
+	{
+		try
+		{
+			Test.stopTest();
+			Assert.fail(FAILED_JOB_EXPECTED_MESSAGE);
+		}
+		catch(TestException error)
+		{
+			Assert.areEqual(JOB_FAILURE_MESSAGE, error.getMessage(), 'Expected the job to fail on the error of the test processor.');
+		}
+		Test.getEventBus().deliver();
+	}
+
+	/**
+	 * @description Runs a job that fails and then its finalizer, and waits for every job the finalizer starts. When a job
+	 * that the finalizer queued fails too, the test fails.
+	 *
+	 * @param itemsOfFailedJob The items of the failed job. The job size is set to their number.
+	 * @param processorLogic The processor to run. The items must make it fail.
+	 * @param strategy The strategy of the run the failed job belongs to.
+	 */
+	private static void runFinalizerOfAFailedJob
+			(
+					List<Object> itemsOfFailedJob,
+					RecoverableProcessor processorLogic,
+					IF_Async.AsynchronousExecutionStrategy strategy
+			)
+	{
+		startFinalizerOfAFailedJob(itemsOfFailedJob, processorLogic, strategy);
+		stopTestAndDeliverLogEvents();
+	}
+
+	/**
+	 * @description Runs a job that fails and then its finalizer. The test then waits for the jobs the finalizer starts.
+	 *
+	 * In a test, Salesforce does not run a job that a finalizer queued after a failed job: the test run ends at the
+	 * failure. So this method plays the part of the failed job.
+	 *
+	 * It runs the processor on the items, which fails. It then calls the finalizer of the job engine (code Salesforce
+	 * runs after a Queueable job ends) with a context that says the job failed. When the test stops, the jobs that
+	 * finalizer queues run as usual.
+	 *
+	 * The job is built as a chain and then given the strategy of the run it belongs to. A job queued at once, or queued
+	 * by a batch step, carries the settings of its run, so this is the state such a job has when it fails.
+	 *
+	 * @param itemsOfFailedJob The items of the failed job. The job size is set to their number.
+	 * @param processorLogic The processor to run. The items must make it fail.
+	 * @param strategy The strategy of the run the failed job belongs to.
+	 */
+	private static void startFinalizerOfAFailedJob
+			(
+					List<Object> itemsOfFailedJob,
+					RecoverableProcessor processorLogic,
+					IF_Async.AsynchronousExecutionStrategy strategy
+			)
+	{
+		LOG_Builder.ignoreTestMode = true;
+
+		UTIL_AdaptiveAsynchronousProcessor processor = new UTIL_AdaptiveAsynchronousProcessor(processorLogic);
+		UTIL_AdaptiveAsynchronousProcessor.DTO_ProcessSettings settings = new UTIL_AdaptiveAsynchronousProcessor.DTO_ProcessSettings();
+		settings.executionStrategy = IF_Async.AsynchronousExecutionStrategy.CHAINABLE;
+		settings.queueableJobSize = itemsOfFailedJob.size();
+		processor.configure(settings);
+		Finalizer finalizerOfFailedJob = (Finalizer)processor.initialise(itemsOfFailedJob);
+		settings.executionStrategy = strategy;
+
+		TestException failure;
+		try
+		{
+			processorLogic.execute(new List<Object>(itemsOfFailedJob));
+			Assert.fail('Expected the items to make the processor fail.');
+		}
+		catch(TestException error)
+		{
+			failure = error;
+		}
+
+		Test.startTest();
+		finalizerOfFailedJob.execute(new FailedJobContext(TST_Mock.of(AsyncApexJob.SObjectType).build().Id, failure));
+	}
+
+	/**
+	 * @description Runs the first job of a chain of the job engine, which fails, and then every job after it.
+	 *
+	 * In a test, Salesforce does not run a job that a finalizer queued after a failed job: the test run ends at the
+	 * failure. So the engine's job runs inside a job of the test (see FailingJobRunner), which catches the failure and
+	 * then calls the engine's finalizer with a context that says the job failed.
+	 *
+	 * The engine's job sets aside its waiting items itself, so the finalizer sees them as it does after a real failure.
+	 *
+	 * The test's own job then completes, so Salesforce runs the engine's finalizer once more, as after a job that
+	 * completed, and that finalizer queues the next job. The jobs after it run as usual.
+	 *
+	 * @param items The items of the run.
+	 * @param jobSize How many items each job is given.
+	 * @param processorLogic The processor to run. The first job must fail on it. When a job after the first one fails
+	 * too, the test fails.
+	 */
+	@SuppressWarnings('PMD.KernNoRawEnqueueJob')
+	private static void runAFailedJobOfTheEngine(List<Object> items, Integer jobSize, RecoverableProcessor processorLogic)
+	{
+		LOG_Builder.ignoreTestMode = true;
+
+		UTIL_AdaptiveAsynchronousProcessor processor = new UTIL_AdaptiveAsynchronousProcessor(processorLogic);
+		UTIL_AdaptiveAsynchronousProcessor.DTO_ProcessSettings settings = new UTIL_AdaptiveAsynchronousProcessor.DTO_ProcessSettings();
+		settings.executionStrategy = IF_Async.AsynchronousExecutionStrategy.CHAINABLE;
+		settings.queueableJobSize = jobSize;
+		processor.configure(settings);
+		Queueable engineJob = (Queueable)processor.initialise(items);
+
+		Test.startTest();
+		System.enqueueJob(new FailingJobRunner(engineJob));
+		stopTestAndDeliverLogEvents();
+	}
+
+	/**
+	 * @description Lists the items of each job when the failed job of three items runs first, and then each of its items
+	 * runs again in a job of its own, in order.
+	 *
+	 * @param items The three items of the failed job.
+	 *
+	 * @return The items of each job, in the order the jobs run.
+	 */
+	private static List<List<Object>> listJobsWhereEachItemRunsAloneAfterTheFailedJob(List<Object> items)
+	{
+		return new List<List<Object>>
+		{
+				new List<Object> {items[0], items[1], items[2]},
+				new List<Object> {items[0]},
+				new List<Object> {items[1]},
+				new List<Object> {items[2]}
+		};
+	}
+
+	/**
+	 * @description Finds the error entries written for a job that failed on the error of the test processor.
+	 *
+	 * @return The error entries that name the test processor's exception.
+	 */
+	private static List<LogEntry__c> findFailedJobErrors()
+	{
+		List<LogEntry__c> failedJobErrors = new List<LogEntry__c>();
+		for(LogEntry__c errorEntry : new SEL_LogEntry().findByLogLevel(LoggingLevel.ERROR.name()))
+		{
+			if(TestException.class.getName().equals(errorEntry.ExceptionType__c))
+			{
+				failedJobErrors.add(errorEntry);
+			}
+		}
+		return failedJobErrors;
+	}
+
+	/**
+	 * @description Finds the entries the processor wrote from one location.
+	 *
+	 * @param locationEnd The end of the location, which goes after the processor's class name.
+	 *
+	 * @return The entries written at that location.
+	 */
+	private static List<LogEntry__c> findProcessorErrors(String locationEnd)
+	{
+		String location = UTIL_System.getRuntimeTypeName(new UTIL_AdaptiveAsynchronousProcessor()) + locationEnd;
+		return new SEL_LogEntry().findAllByMethod(location);
+	}
+
+	/**
+	 * @description Checks that the processor wrote one error entry from a location, and that the entry lists the items.
+	 *
+	 * @param locationEnd The end of the location, which goes after the processor's class name.
+	 * @param expectedItems The items the entry should list, in order.
+	 */
+	private static void assertOneErrorListingItems(String locationEnd, List<Object> expectedItems)
+	{
+		List<LogEntry__c> errors = findProcessorErrors(locationEnd);
+		Assert.areEqual(1, errors.size(), 'Expected one error entry written from ' + locationEnd + '.');
+		Assert.areEqual(LoggingLevel.ERROR.name(), errors[0].LogLevel__c, 'Expected the entry to be an error.');
+		Assert.areEqual
+				(
+						String.join(expectedItems, UTIL_String.COMMA),
+						String.valueOf(SEL_LogEntry.parseContextDataForTest(errors[0])?.get(LOG_Engine.CONTEXT_JOB_SCOPE)),
+						'Expected the error entry to list these items, in this order.'
+				);
+	}
+
+	/**
 	 * @description Builds a list of random plain-text items.
 	 *
 	 * @param numberOfItems How many items to build.
@@ -1982,6 +2980,252 @@ private class UTIL_AsynchronousJobLauncher_TEST
 			executeWasCalled = true;
 			executionWasQueueable = System.isQueueable();
 			ITEMS_PROCESSED_BY_MOCK_PROCESSOR.addAll(items);
+		}
+	}
+
+	/**
+	 * @description A processor that can hand items back and name the items of a failed job that may run again. A test
+	 * says which items it hands back, which item makes a job fail, and which items it names after a failed job. It keeps
+	 * the items of every job it runs.
+	 */
+	private virtual class RecoverableProcessor implements IF_Async.Processable, IF_Async.Recoverable
+	{
+		/**
+		 * @description The items this processor hands back, each only the first time a job is given it.
+		 */
+		public final Set<Object> itemsToHandBack = new Set<Object>();
+
+		/**
+		 * @description The items this processor has handed back so far, so that it hands each one back only once.
+		 */
+		private final Set<Object> itemsHandedBack = new Set<Object>();
+
+		/**
+		 * @description The items the last job handed back, which getItemsNotRun gives to the job engine.
+		 */
+		private List<Object> itemsNotRun = new List<Object>();
+
+		/**
+		 * @description An item that makes a job fail when the job holds other items too, or null for none.
+		 */
+		public Object itemThatFailsWithOthers;
+
+		/**
+		 * @description An item that makes every job that holds it fail, or null for none.
+		 */
+		public Object itemThatAlwaysFails;
+
+		/**
+		 * @description The items this processor names to run again after a failed job, or null to name every item.
+		 */
+		public Set<Object> itemsAllowedToRunAgain;
+
+		/**
+		 * @description True to make the next call of getItemsNotRun throw an exception. It throws only once.
+		 */
+		public Boolean shouldFailWhenSayingWhichItemsDidNotRun = false;
+
+		/**
+		 * @description True to make getItemsToRunAgain throw an exception.
+		 */
+		public Boolean shouldFailWhenNamingItemsToRunAgain = false;
+
+		/**
+		 * @description Keeps the items of the job, records the items to hand back, and fails when the job holds an item
+		 * that makes it fail.
+		 *
+		 * @param items The items of the current job.
+		 */
+		public void execute(List<Object> items)
+		{
+			executeCallCounter++;
+			ITEMS_GIVEN_TO_EACH_RECOVERABLE_JOB.add(new List<Object>(items));
+
+			itemsNotRun = new List<Object>();
+			for(Object item : items)
+			{
+				if(itemsToHandBack.contains(item) && !itemsHandedBack.contains(item))
+				{
+					itemsHandedBack.add(item);
+					itemsNotRun.add(item);
+				}
+			}
+
+			if(items.contains(itemThatAlwaysFails) || (items.size() > 1 && items.contains(itemThatFailsWithOthers)))
+			{
+				throw new TestException(JOB_FAILURE_MESSAGE);
+			}
+		}
+
+		/**
+		 * @description Gives the job engine the items the last job handed back.
+		 *
+		 * @param items The items the job was given.
+		 *
+		 * @return The items the job handed back.
+		 */
+		public List<Object> getItemsNotRun(List<Object> items)
+		{
+			if(shouldFailWhenSayingWhichItemsDidNotRun)
+			{
+				shouldFailWhenSayingWhichItemsDidNotRun = false;
+				throw new TestException('Simulating a processor that fails while it says which items a job did not run.');
+			}
+			return itemsNotRun;
+		}
+
+		/**
+		 * @description Names the items of the failed job that may run again: every item, or only those the test allows.
+		 *
+		 * @param items The items the failed job was given.
+		 *
+		 * @return The items that may run again.
+		 */
+		public List<Object> getItemsToRunAgain(List<Object> items)
+		{
+			ITEMS_ASKED_ABOUT_AFTER_A_FAILED_JOB.add(new List<Object>(items));
+			if(shouldFailWhenNamingItemsToRunAgain)
+			{
+				throw new TestException('Simulating a processor that fails while it names the items to run again.');
+			}
+			List<Object> itemsToRunAgain = new List<Object>();
+			for(Object item : items)
+			{
+				if(itemsAllowedToRunAgain == null || itemsAllowedToRunAgain.contains(item))
+				{
+					itemsToRunAgain.add(item);
+				}
+			}
+			return itemsToRunAgain;
+		}
+	}
+
+	/**
+	 * @description A processor that can hand items back and also has a finish step. The finish step counts its calls and
+	 * keeps how many jobs had run when it was called.
+	 */
+	private class RecoverableProcessorWithFinish extends RecoverableProcessor implements IF_Async.Finishable
+	{
+		/**
+		 * @description Counts the call and keeps how many times execute had run.
+		 *
+		 * @param context The context the job gives the finish step.
+		 */
+		public void finish(Database.BatchableContext context)
+		{
+			finishCallCount++;
+			executeCountWhenFinishRan = executeCallCounter;
+		}
+	}
+
+	/**
+	 * @description A job of the test that runs a job of the job engine inside it. When the engine's job fails, it catches
+	 * the failure and calls the engine's finalizer with a context that says the job failed. See runAFailedJobOfTheEngine.
+	 * It attaches no finalizer of its own, because the engine's job attaches the engine's finalizer to this job.
+	 */
+	@SuppressWarnings('PMD.QueueableWithoutFinalizer')
+	private class FailingJobRunner implements Queueable
+	{
+		/**
+		 * @description The engine's job, which is also its finalizer.
+		 */
+		private final Queueable engineJob;
+
+		/**
+		 * @description Keeps the engine's job.
+		 *
+		 * @param engineJob The engine's job, from initialise.
+		 */
+		private FailingJobRunner(Queueable engineJob)
+		{
+			this.engineJob = engineJob;
+		}
+
+		/**
+		 * @description Runs the engine's job. When it fails, calls the engine's finalizer as Salesforce does after a failed
+		 * job.
+		 *
+		 * @param context The context of this job, which the engine's job uses as its own.
+		 */
+		public void execute(QueueableContext context)
+		{
+			try
+			{
+				engineJob.execute(context);
+			}
+			catch(TestException failure)
+			{
+				((Finalizer)engineJob).execute(new FailedJobContext(context.getJobId(), failure));
+			}
+		}
+	}
+
+	/**
+	 * @description The context a test gives the finalizer of the job engine to say that the job failed on an error
+	 * nothing caught. Salesforce gives a finalizer this context after a real job fails.
+	 */
+	private class FailedJobContext implements FinalizerContext
+	{
+		/**
+		 * @description The Id of the job that failed.
+		 */
+		private final Id jobId;
+
+		/**
+		 * @description The error the job failed on.
+		 */
+		private final Exception failure;
+
+		/**
+		 * @description Keeps the job Id and the error the job failed on.
+		 *
+		 * @param jobId The Id of the job that failed.
+		 * @param failure The error the job failed on.
+		 */
+		private FailedJobContext(Id jobId, Exception failure)
+		{
+			this.jobId = jobId;
+			this.failure = failure;
+		}
+
+		/**
+		 * @description Gives the Id of the job that failed.
+		 *
+		 * @return The job Id.
+		 */
+		public Id getAsyncApexJobId()
+		{
+			return jobId;
+		}
+
+		/**
+		 * @description Gives the request Id of the failed job. The test does not use it.
+		 *
+		 * @return Always null.
+		 */
+		public String getRequestId()
+		{
+			return null;
+		}
+
+		/**
+		 * @description Says that the job failed on an error nothing caught.
+		 *
+		 * @return Always UNHANDLED_EXCEPTION.
+		 */
+		public ParentJobResult getResult()
+		{
+			return ParentJobResult.UNHANDLED_EXCEPTION;
+		}
+
+		/**
+		 * @description Gives the error the job failed on.
+		 *
+		 * @return The error.
+		 */
+		public Exception getException()
+		{
+			return failure;
 		}
 	}
 

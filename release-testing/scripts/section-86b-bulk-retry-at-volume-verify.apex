@@ -11,28 +11,36 @@
  *          no call succeeded, so none was resolved.
  *   86b-3. The 20 issues held back (one of each request marked External System May Have Acted) all stay Open, and the
  *          job logged no "may already have processed" warning: they were never handed to it.
- *   86b-4. The 10 issues whose record has a call in progress all stay Open, the job's warnings about a call still in
- *          progress add up to 10 (one warning per Queueable that held any of them), and that call is still Processing.
+ *   86b-4. The 5 issues whose record has a call in progress all stay Open, the job's warnings about a call still in
+ *          progress add up to 5 (one warning per Queueable that held any of them), and that call is still Processing.
  *   86b-5. The jobs: as many Queueables as section 86 expected (14 at the default job size of 20), all Completed with no
- *          error, none Failed or Aborted, and no call or replay deferred because the callout budget ran out.
+ *          error, none Failed or Aborted, and no call deferred because the callout budget ran out (a replay that stops is
+ *          handed on; 86c-1 proves it ran).
  *   86b-6. No call was refused before it left the org: no "refused before it left the org" warning for the service.
  *          What it can show: a call that the platform refused for unsaved work earlier in its transaction. What it
  *          cannot show on its own: with an org cache, the circuit breaker is usually open by the time the Queueable that
  *          holds the busy requests sends its calls, so those calls are refused by the breaker and never reach the send
  *          point. The check is weak there; without an org cache every call reaches the send point and the check is
  *          strong. The warning the job logs before it sends is a Publish Immediately event, which leaves no unsaved work.
+ *   86b-7. No inbound replay ran in a job that sent a call. The job puts every outbound request first, so one Queueable
+ *          holds both kinds (the eighth: 15 outbound and 5 inbound requests). It sent its calls, and their records are
+ *          there (86b-1 counts one call per request). It handed its 5 inbound requests back to run in a new job, with one
+ *          warning that names the reason: "this job sent outbound calls". The warnings with that reason are exactly one
+ *          and count exactly 5, so the job replayed none of its inbound requests and no other job handed one back.
  * Then it prints the PERF_ROW lines for section 86: issuesSelected, callsSent (the calls the job made, one per
  * request), jobsRun, wallMsToDrain (the first job created to the last job finished) and issuesPerMinute (issues queued
  * per minute of that time). With an org cache it also prints the circuit breaker's count, for information only: the
  * Queueables run side by side and share the count through the cache with no lock, so the number is not exact.
- * If a job is still running, or a call still waits for its retry (up to two minutes past its time), the script prints
- * SECTION86 PENDING, deletes nothing, and is run again 30 seconds later.
+ * If a job is still running (a job section 86 queued, or a later job of the same run that took requests handed back),
+ * or a call still waits for its retry (up to two minutes past its time), the script prints SECTION86 PENDING, deletes
+ * nothing, and is run again 30 seconds later.
  *
- * Expected: 7 passed, 0 failed (86b-1 to 86b-6 and 86b-cleanup).
+ * Expected: 8 passed, 0 failed (86b-1 to 86b-7 and 86b-cleanup).
  *
  * Cleanup (only once nothing is pending): resets the circuit breaker, deletes every RetryLive call and issue (the seeded
  * ones, the ones the failed calls logged, the call in progress), the busy Foobar and the job's warnings, then proves by
- * query that none is left. The handoff Foobar stays for section 86c. The RetryLive log entries (the reset writes one,
+ * query that none of them is left. The handoff Foobar stays for section 86c, and section 86c deletes the job's warnings
+ * that land after this script. The RetryLive log entries (the reset writes one,
  * landing after this transaction) are deleted by section-84-outbound-retry-live-log-cleanup.apex, run after 86c.
  *
  * Prerequisites (the same as section 86):
@@ -63,6 +71,8 @@ final String OPEN_CALL_PATTERN = '%still in progress%';
 final String MAY_HAVE_ACTED_PATTERN = '%may already have processed%';
 final String DEFERRED_PATTERN = '%callout budget exhausted%';
 final String REFUSED_PATTERN = '%refused before it left the org%';
+// The reason the job gives when it hands inbound requests back because it sent calls.
+final String SENT_CALLS_TEXT = 'this job sent outbound calls';
 final String SEND_LOCATION = SERVICE_GET + '/sendRequest';
 final String CIRCUIT_OPEN_TEXT = System.Label.kern.OutboundCall_CircuitOpen.substringBefore('{0}');
 final String LAUNCHER_CLASS = 'UTIL_AdaptiveAsynchronousProcessor';
@@ -77,7 +87,7 @@ final Set<String> JOB_ENDED = new Set<String> {'Completed', 'Failed', 'Aborted'}
 final Integer EXPECTED_CALLS = 150;
 final Integer EXPECTED_PAIR_ISSUES = 300;
 final Integer EXPECTED_HELD_ISSUES = 20;
-final Integer EXPECTED_BUSY_ISSUES = 10;
+final Integer EXPECTED_BUSY_ISSUES = 5;
 // A call still at Retry this long after its time is past waiting: the flow did not send it, which 86b-1 then reports.
 final Integer FLOW_GRACE_SECONDS = 120;
 final Boolean IS_CACHE_ALLOCATED = kern.UTIL_Cache.isOrgAllocated();
@@ -93,16 +103,28 @@ Long finishedAtMs = Long.valueOf(String.valueOf(handoff.get('finishedAtMs')));
 Integer expectedJobs = Integer.valueOf(String.valueOf(handoff.get('expectedJobs')));
 Integer selectedCount = Integer.valueOf(String.valueOf(handoff.get('selectedCount')));
 Integer queuedCount = Integer.valueOf(String.valueOf(handoff.get('queuedCount')));
-// The bulk job's Queueables are all created in section 86's own transaction; the flow's retries start later jobs of the
-// same class, so only the jobs created inside that transaction count.
+Integer inboundInMixedJob = Integer.valueOf(String.valueOf(handoff.get('inboundInMixedJob')));
+// Section 86's Queueables are all saved together when its transaction ends. A later job of the same class (a request
+// handed back, a stop-and-continue job, a flow retry) only comes after a job has run: at least 2 seconds later on the
+// 1.13.0-3 run. So only the jobs created within 1 second of the first one count.
 Datetime windowStart = Datetime.newInstance(startedAtMs).addSeconds(-2);
 Datetime windowEnd = Datetime.newInstance(finishedAtMs).addSeconds(5);
 
-List<AsyncApexJob> jobs = [SELECT Id, Status, CreatedDate, CompletedDate, NumberOfErrors, ExtendedStatus FROM AsyncApexJob
+List<AsyncApexJob> windowJobs = [SELECT Id, Status, CreatedDate, CompletedDate, NumberOfErrors, ExtendedStatus FROM AsyncApexJob
 		WHERE ApexClass.Name = :LAUNCHER_CLASS AND ApexClass.NamespacePrefix = :PACKAGE_NAMESPACE AND JobType = 'Queueable'
-		AND CreatedById = :UserInfo.getUserId() AND CreatedDate >= :windowStart AND CreatedDate <= :windowEnd];
+		AND CreatedById = :UserInfo.getUserId() AND CreatedDate >= :windowStart AND CreatedDate <= :windowEnd ORDER BY CreatedDate];
+List<AsyncApexJob> jobs = new List<AsyncApexJob>();
+for(AsyncApexJob job : windowJobs)
+{
+	if(job.CreatedDate <= windowJobs[0].CreatedDate.addSeconds(1))
+	{
+		jobs.add(job);
+	}
+}
 Boolean areJobsDone = jobs.size() >= expectedJobs;
-for(AsyncApexJob job : jobs)
+// The later jobs of the run (requests handed back, the flow's retries) are created after that transaction; wait for them too.
+for(AsyncApexJob job : [SELECT Status FROM AsyncApexJob WHERE ApexClass.Name = :LAUNCHER_CLASS AND ApexClass.NamespacePrefix = :PACKAGE_NAMESPACE
+		AND JobType = 'Queueable' AND CreatedById = :UserInfo.getUserId() AND CreatedDate >= :windowStart])
 {
 	areJobsDone = areJobsDone && JOB_ENDED.contains(job.Status);
 }
@@ -127,6 +149,8 @@ else
 			WHERE kern__ClassMethod__c LIKE :PROCESSOR_LOCATION_PATTERN AND CreatedDate >= :windowStart];
 	Integer openCallSkips = 0;
 	Integer mayHaveActedSkips = 0;
+	Integer sentCallsWarnings = 0;
+	Integer sentCallsHandedBack = 0;
 	for(kern__LogEntry__c warning : processorWarnings)
 	{
 		String message = warning.kern__ShortMessage__c ?? '';
@@ -139,6 +163,11 @@ else
 		else if(message.contains('may already have processed'))
 		{
 			mayHaveActedSkips += count;
+		}
+		else if(message.contains(SENT_CALLS_TEXT))
+		{
+			sentCallsWarnings++;
+			sentCallsHandedBack += count;
 		}
 	}
 
@@ -276,6 +305,20 @@ else
 		System.debug('SECTION86 FAIL 86b-6: ' + refusedWarnings + ' "refused before it left the org" warnings for ' + SERVICE_GET);
 	}
 
+	// 86b-7: the one job that held both kinds sent its calls and handed all its inbound requests back, once.
+	if(sentCallsWarnings == 1 && sentCallsHandedBack == inboundInMixedJob)
+	{
+		pass++;
+		System.debug('SECTION86 PASS 86b-7: no inbound replay ran in a job that sent a call: the one job that held both kinds sent its calls and '
+				+ 'handed its ' + sentCallsHandedBack + ' inbound issues on to a new job, with one warning');
+	}
+	else
+	{
+		fail++;
+		System.debug('SECTION86 FAIL 86b-7: expected one "' + SENT_CALLS_TEXT + '" warning for ' + inboundInMixedJob + ' inbound issues; got '
+				+ sentCallsWarnings + ' warnings for ' + sentCallsHandedBack + ' issues');
+	}
+
 	if(IS_CACHE_ALLOCATED)
 	{
 		kern.UTIL_CircuitBreaker.Metrics metrics = kern.UTIL_CircuitBreaker.monitor(SERVICE_GET).getMetrics();
@@ -303,7 +346,8 @@ else
 	Integer callsLeft = [SELECT COUNT() FROM kern__ApiCall__c WHERE kern__ServiceName__c LIKE :ROW_PATTERN OR kern__URL__c LIKE :ROW_PATTERN];
 	Integer issuesLeft = [SELECT COUNT() FROM kern__ApiIssue__c WHERE kern__ServiceName__c LIKE :ROW_PATTERN];
 	Integer foobarsLeft = [SELECT COUNT() FROM kern__Foobar__c WHERE Name LIKE :ROW_PATTERN AND Name != :HANDOFF_NAME];
-	Integer warningsLeft = [SELECT COUNT() FROM kern__LogEntry__c WHERE kern__ClassMethod__c LIKE :PROCESSOR_LOCATION_PATTERN AND CreatedDate >= :windowStart];
+	// Only the warnings read above: a job that replays inbound requests may still write one, and section 86c deletes it.
+	Integer warningsLeft = [SELECT COUNT() FROM kern__LogEntry__c WHERE Id IN :processorWarnings];
 	if(callsLeft + issuesLeft + foobarsLeft + warningsLeft == 0)
 	{
 		pass++;

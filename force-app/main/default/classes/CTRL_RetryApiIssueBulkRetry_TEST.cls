@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * @description Tests for the bulk retry of selected API issues: every test schedules through
+ * @description Tests for the bulk retry of selected API issues. Most tests schedule through
  * CTRL_RetryApiIssue.scheduleBulkRetryOfIssues inside Test.startTest() and Test.stopTest(), so the job runs as the platform
- * runs it, and asserts what the job sent and what it left open.
+ * runs it, and assert what the job sent and what it left open.
+ *
+ * The tests of what one job does before its limits run out run the job's processor (FailureReplayProcessor) directly. They
+ * then ask it the two questions the job engine asks: which items it did not run, and which items of a failed job may run
+ * again. Their inbound handler (LimitUsingInbound) uses the share of a limit that the test sets.
  *
  * @see CTRL_RetryApiIssue
  * @see CTRL_RetryApiIssue_TEST
@@ -11,9 +15,9 @@
  *
  * @group Controllers
  *
- * @date October 2026, November 2026
+ * @date October 2026, December 2026
  */
-@SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs, PMD.CyclomaticComplexity')
+@SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs, PMD.CognitiveComplexity, PMD.CyclomaticComplexity, PMD.NcssCount, PMD.NcssTypeCount')
 @IsTest(seeAllData=false isParallel=false)
 private class CTRL_RetryApiIssueBulkRetry_TEST
 {
@@ -112,6 +116,193 @@ private class CTRL_RetryApiIssueBulkRetry_TEST
 	 * @description Company name of the user without the permission, a Standard User who holds no Kern permission set.
 	 */
 	private static final String USER_WITHOUT_RETRY_PERMISSION_COMPANY = 'CTRL_RetryApiIssueBulkRetry_TEST-no-permission';
+
+	/**
+	 * @description The inbound service of the tests that measure the job's limits: its handler uses the share of a limit
+	 * that the test sets.
+	 */
+	private static final String LIMIT_USING_SERVICE_NAME = LimitUsingInbound.class.getName();
+
+	/**
+	 * @description The share of the DML statement limit that one replay of the handler uses, so that two replays fit in
+	 * one job and a third does not. With the work the framework does for each replay, one replay uses a little more.
+	 */
+	private static final Decimal DML_STATEMENT_SHARE_FOR_TWO_REPLAYS = 0.32;
+
+	/**
+	 * @description The share of the query limit that one replay of the handler uses, so that two replays fit in one job
+	 * and a third does not.
+	 */
+	private static final Decimal QUERY_SHARE_FOR_TWO_REPLAYS = 0.36;
+
+	/**
+	 * @description How much CPU time, in milliseconds, the bulk retry job keeps back for its work after the last replay.
+	 * It is the same amount the job uses (CTRL_RetryApiIssue keeps back 2,000 ms, in a constant the test cannot read).
+	 */
+	private static final Integer JOB_CPU_TIME_RESERVE_MILLISECONDS = 2000;
+
+	/**
+	 * @description The number of the replay that uses CPU time in the CPU time test. This replay counts until less CPU time
+	 * is left than the job keeps back. Every other replay uses none.
+	 */
+	private static final Integer CPU_TIME_USING_REPLAY_NUMBER = 2;
+
+	/**
+	 * @description How many inbound issues the CPU time test selects: more than the two the job replays before it stops.
+	 */
+	private static final Integer CPU_TIME_TEST_ISSUE_COUNT = 6;
+
+	/**
+	 * @description The words the CPU time test adds to its messages when the org started the CPU time count again between
+	 * two replays, so a failure shows that the test checked only the outcome of each issue.
+	 */
+	private static final String CPU_TIME_COUNT_STARTED_AGAIN_NOTE = ' (the CPU time count started again between replays, so only the outcome of each issue was checked)';
+
+	/**
+	 * @description How many DML statements are left when the job's first replay starts, in the test that proves the first
+	 * replay always runs. It is fewer than the job keeps back for its own work after the replays, and enough for one
+	 * replay of a handler that saves nothing.
+	 */
+	private static final Integer DML_STATEMENTS_LEFT_BEFORE_THE_FIRST_REPLAY = 9;
+
+	/**
+	 * @description How many inbound issues the tests of a stop before the DML statement or query limit replay: two fit in
+	 * one job, the third does not.
+	 */
+	private static final Integer LIMIT_TEST_ISSUE_COUNT = 3;
+
+	/**
+	 * @description How many replays fit in one job in the tests of a stop before the DML statement, query or CPU time
+	 * limit.
+	 */
+	private static final Integer REPLAYS_IN_ONE_JOB = 2;
+
+	/**
+	 * @description How many cheap inbound replays the test of a selection that one job can finish runs.
+	 */
+	private static final Integer CHEAP_REPLAY_COUNT = 5;
+
+	/**
+	 * @description The words of the job's log entry when it hands issues back to run in a new job.
+	 */
+	private static final String HAND_BACK_PHRASE = 'continue in a new job';
+
+	/**
+	 * @description The words of the entry about a new job when the job sent outbound calls.
+	 */
+	private static final String SENT_CALLS_PHRASE = 'sent outbound calls';
+
+	/**
+	 * @description The words of the entry about a new job when too few DML statements are left.
+	 */
+	private static final String DML_STATEMENTS_PHRASE = 'DML statements';
+
+	/**
+	 * @description The words of the entry about a new job when too few queries are left.
+	 */
+	private static final String QUERIES_PHRASE = 'queries';
+
+	/**
+	 * @description The words of the entry about a new job when too little CPU time is left.
+	 */
+	private static final String CPU_TIME_PHRASE = 'CPU time';
+
+	/**
+	 * @description How the entry starts that names the requests of a failed job that run again, when it counts one issue.
+	 */
+	private static final String RUN_AGAIN_ENTRY_START = '1 inbound API issue(s) of a failed job run again';
+
+	/**
+	 * @description How the entry starts that says issues continue in a new job, when it counts one issue.
+	 */
+	private static final String ONE_ISSUE_HANDED_BACK_START = '1 API issue(s) ' + HAND_BACK_PHRASE;
+
+	/**
+	 * @description The job size of the test of a mixed selection that runs as a chain of jobs.
+	 */
+	private static final Integer CHAIN_JOB_SIZE = 3;
+
+	/**
+	 * @description How many inbound issues the test of a mixed selection in a chain of jobs selects.
+	 */
+	private static final Integer CHAIN_INBOUND_ISSUE_COUNT = 2;
+
+	/**
+	 * @description How many outbound issues the test of a mixed selection in a chain of jobs selects.
+	 */
+	private static final Integer CHAIN_OUTBOUND_ISSUE_COUNT = 5;
+
+	/**
+	 * @description How many jobs the chain of the mixed selection needs: one sends three calls, one sends two calls and
+	 * hands back one inbound request, and one replays the two inbound requests.
+	 */
+	private static final Integer CHAIN_JOB_COUNT = 3;
+
+	/**
+	 * @description The job type of a Queueable job, as the platform records it.
+	 */
+	private static final String QUEUEABLE_JOB_TYPE = 'Queueable';
+
+	/**
+	 * @description A job size an administrator could set in BatchSize__c that is above the largest job size the save
+	 * statement limit allows, so the bulk retry must lower it.
+	 */
+	private static final Integer CONFIGURED_JOB_SIZE_ABOVE_THE_CAP = 100;
+
+	/**
+	 * @description How many jobs one request more than the largest job size needs: one full job and one job with the
+	 * request left over.
+	 */
+	private static final Integer JOBS_FOR_ONE_REQUEST_MORE_THAN_THE_CAP = 2;
+
+	/**
+	 * @description The fewest save statements (DML statements) a job of the largest job size must leave of the 150 one
+	 * transaction may use.
+	 */
+	private static final Integer MINIMUM_SPARE_SAVE_STATEMENTS = 10;
+
+	/**
+	 * @description The character the long address path of a call is filled with.
+	 */
+	private static final String PATH_FILL_CHARACTER = 'x';
+
+	/**
+	 * @description The character an address path starts with, after the address of the named credential.
+	 */
+	private static final String PATH_START = '/';
+
+	/**
+	 * @description The save statements (DML statements) one call costs on the path that saves the most: it resolves its
+	 * issue and keeps its address in a file. Each of its 3 saves costs 2 save statements, one to mark the point the save
+	 * can go back to and one for the write. Measured, not read from code.
+	 */
+	private static final Integer SAVE_STATEMENTS_FOR_ONE_CALL_WITH_A_FILE = 6;
+
+	/**
+	 * @description The share of the DML statement limit that each replay of LimitUsingInbound uses. A test sets it.
+	 */
+	private static Decimal dmlStatementShare = 0;
+
+	/**
+	 * @description The share of the query limit that each replay of LimitUsingInbound uses. A test sets it.
+	 */
+	private static Decimal queryShare = 0;
+
+	/**
+	 * @description The number of the replay of LimitUsingInbound that counts until less CPU time is left than the job keeps
+	 * back. A test sets it; 0 means no replay uses CPU time.
+	 */
+	private static Integer cpuTimeUsingReplayNumber = 0;
+
+	/**
+	 * @description What LimitUsingInbound read from the CPU time limit in each replay, in the order of the replays.
+	 */
+	private static final List<CpuTimeReading> CPU_TIME_READINGS = new List<CpuTimeReading>();
+
+	/**
+	 * @description How many times LimitUsingInbound has run a replay in this test.
+	 */
+	private static Integer handlerReplayCount = 0;
 
 	/**
 	 * @description Creates two Standard Users: one who holds the Kern API Issue Resolver permission set, and one who
@@ -276,9 +467,21 @@ private class CTRL_RetryApiIssueBulkRetry_TEST
 	 */
 	private static void assertStatus(Set<Id> issueIds, String expectedStatus)
 	{
+		assertStatus(issueIds, expectedStatus, '');
+	}
+
+	/**
+	 * @description Asserts the status of every given issue, and adds the given details to the message of a failure.
+	 *
+	 * @param issueIds The issues to check
+	 * @param expectedStatus The status each must have
+	 * @param details Text added to the end of the message when the check fails
+	 */
+	private static void assertStatus(Set<Id> issueIds, String expectedStatus, String details)
+	{
 		for(ApiIssue__c issue : (List<ApiIssue__c>)new SEL_ApiIssue().findById(issueIds))
 		{
-			Assert.areEqual(expectedStatus, issue.Status__c, 'Expected issue ' + issue.Id + ' to be ' + expectedStatus);
+			Assert.areEqual(expectedStatus, issue.Status__c, 'Expected issue ' + issue.Id + ' to be ' + expectedStatus + details);
 		}
 	}
 
@@ -362,8 +565,18 @@ private class CTRL_RetryApiIssueBulkRetry_TEST
 	 */
 	private static void useJobSizeBelowTheDuplicateCount()
 	{
+		useJobSize(JOB_SIZE_BELOW_DUPLICATE_COUNT);
+	}
+
+	/**
+	 * @description Sets how many requests each job of the bulk retry holds.
+	 *
+	 * @param jobSize How many requests each job holds
+	 */
+	private static void useJobSize(Integer jobSize)
+	{
 		SEL_AsynchronousJobSetting.mockedSetting = (AsynchronousJobSetting__mdt)TST_Builder.of(AsynchronousJobSetting__mdt.SObjectType)
-				.withOverride(AsynchronousJobSetting__mdt.BatchSize__c, JOB_SIZE_BELOW_DUPLICATE_COUNT)
+				.withOverride(AsynchronousJobSetting__mdt.BatchSize__c, jobSize)
 				.withoutInsertion(true)
 				.build();
 	}
@@ -1089,9 +1302,22 @@ private class CTRL_RetryApiIssueBulkRetry_TEST
 	 */
 	private static ApiIssue__c newInboundIssue()
 	{
+		return newInboundIssue(INBOUND_SERVICE_NAME);
+	}
+
+	/**
+	 * @description Saves an open inbound issue made by hand for the given service: it links to no call and holds the
+	 * request in its own fields. Each issue has its own body, so no two issues are the same request.
+	 *
+	 * @param serviceName The inbound service the request was made to
+	 *
+	 * @return The saved issue
+	 */
+	private static ApiIssue__c newInboundIssue(String serviceName)
+	{
 		return (ApiIssue__c)TST_Builder.of(ApiIssue__c.SObjectType)
 				.withOverride(ApiIssue__c.Direction__c, SEL_ApiIssue.DIRECTION_INBOUND)
-				.withOverride(ApiIssue__c.ServiceName__c, INBOUND_SERVICE_NAME)
+				.withOverride(ApiIssue__c.ServiceName__c, serviceName)
 				.withOverride(ApiIssue__c.Status__c, SEL_ApiIssue.STATUS_OPEN)
 				.withOverride(ApiIssue__c.RequestPath__c, INBOUND_REQUEST_PATH)
 				.withOverride(ApiIssue__c.RequestMethod__c, INBOUND_REQUEST_METHOD)
@@ -1170,5 +1396,835 @@ private class CTRL_RetryApiIssueBulkRetry_TEST
 						refusal.ShortMessage__c.contains(CTRL_RetryApiIssue.RETRY_API_ISSUE_CUSTOM_PERMISSION_NAME),
 						'Expected the warning to name the permission, got ' + refusal.ShortMessage__c
 				);
+	}
+
+	/**
+	 * @description A job that holds one outbound request and two inbound requests sends the outbound call and resolves its
+	 * issue, but replays neither inbound request. It hands back exactly the two inbound requests to run in a new job, and
+	 * logs why.
+	 *
+	 * A replay saves data and can fail the job, and a failed job would undo the record of a call that already left the org.
+	 */
+	@IsTest
+	private static void shouldReplayNoInboundIssueInAJobThatSentOutboundCalls()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		registerSetting(new Map<SObjectField, Object>());
+		registerLimitUsingSetting();
+		ApiIssue__c outboundIssue = newOpenIssue();
+		insertIssues(new List<ApiIssue__c> {outboundIssue});
+		List<ApiIssue__c> inboundIssues = insertLimitUsingIssues(2);
+		List<Object> items = toItems(new List<ApiIssue__c> {outboundIssue, inboundIssues.get(0), inboundIssues.get(1)});
+		Integer callCountBefore = countCalls(SERVICE_NAME);
+		CTRL_RetryApiIssue.FailureReplayProcessor processor = new CTRL_RetryApiIssue.FailureReplayProcessor();
+
+		runJob(processor, items);
+
+		Assert.areEqual(callCountBefore + 1, countCalls(SERVICE_NAME), 'Expected the outbound call to be sent');
+		assertStatus(outboundIssue.Id, SEL_ApiIssue.STATUS_RESOLVED);
+		Assert.areEqual(0, handlerReplayCount, 'Expected no inbound replay in a job that sent an outbound call');
+		assertStatus(UTIL_SObject.extractIds(inboundIssues), SEL_ApiIssue.STATUS_OPEN);
+		Assert.areEqual(UTIL_SObject.extractIds(inboundIssues), collectIssueIds(processor.getItemsNotRun(items)), 'Expected exactly the two inbound requests back');
+		String handBackMessage = findHandBackMessage();
+		Assert.isTrue(handBackMessage.contains(SENT_CALLS_PHRASE), 'Expected the entry to name the outbound calls, got ' + handBackMessage);
+	}
+
+	/**
+	 * @description Each replay of the handler uses about a third of the DML statement limit. The job replays two issues and
+	 * resolves them.
+	 *
+	 * Before the third replay, fewer DML statements are left than the largest replay used plus what the job keeps back.
+	 * So the job stops without a limit error and hands the third issue back to run in a new job.
+	 */
+	@IsTest
+	private static void shouldStopBeforeTheDmlStatementsRunOut()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		dmlStatementShare = DML_STATEMENT_SHARE_FOR_TWO_REPLAYS;
+
+		String handBackMessage = runJobThatStopsAfterTwoReplays();
+
+		Assert.isTrue(handBackMessage.contains(DML_STATEMENTS_PHRASE), 'Expected the entry to name the DML statements, got ' + handBackMessage);
+	}
+
+	/**
+	 * @description Each replay of the handler uses about a third of the query limit. The job replays two issues, then stops
+	 * before the queries run out and hands the third issue back to run in a new job.
+	 */
+	@IsTest
+	private static void shouldStopBeforeTheQueriesRunOut()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		queryShare = QUERY_SHARE_FOR_TWO_REPLAYS;
+
+		String handBackMessage = runJobThatStopsAfterTwoReplays();
+
+		Assert.isTrue(handBackMessage.contains(QUERIES_PHRASE), 'Expected the entry to name the queries, got ' + handBackMessage);
+	}
+
+	/**
+	 * @description The first replay of the handler uses no CPU time. The second counts until less CPU time is left than
+	 * the job keeps back for its work after the last replay.
+	 *
+	 * In most orgs the CPU time adds up over the whole job. There the job must stop before the third replay, whatever CPU
+	 * limit the test gets. The test does not depend on the speed of the org.
+	 *
+	 * There the job resolves the first two issues and hands the other four back, still open, to run in a new job. Its log
+	 * entry names the CPU time. Only this part of the test proves that the job stops before the CPU time runs out.
+	 *
+	 * In the org that runs the tests of a package build, the CPU time count has been seen to start again between two
+	 * replays of the same job. There the test cannot make the job stop.
+	 *
+	 * So when a replay starts with less CPU time used than the replay before it ended with, the test checks only what holds
+	 * however the org counts. Each replayed issue is Resolved, each other issue is Open and handed back, and together they
+	 * are all six issues.
+	 *
+	 * The job logged one entry about a new job if it handed issues back, none if not, and no error. In both branches the
+	 * job ran to its end, so no limit error was thrown. Only the CPU time readings of the platform decide the branch, never
+	 * a value the job sets.
+	 *
+	 * Every message of the test lists what the handler read from the CPU time limit in each replay, so a failure in
+	 * another org shows how that org counted the CPU time and which branch ran.
+	 */
+	@IsTest
+	private static void shouldStopBeforeTheCpuTimeRunsOut()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		cpuTimeUsingReplayNumber = CPU_TIME_USING_REPLAY_NUMBER;
+		registerLimitUsingSetting();
+		List<ApiIssue__c> issues = insertLimitUsingIssues(CPU_TIME_TEST_ISSUE_COUNT);
+		List<Object> items = toItems(issues);
+		CTRL_RetryApiIssue.FailureReplayProcessor processor = new CTRL_RetryApiIssue.FailureReplayProcessor();
+
+		runJob(processor, items);
+
+		String readings = describeCpuTimeReadings();
+		if(isCpuTimeCarriedOverToTheNextReplay())
+		{
+			assertJobStoppedBeforeTheCpuTimeRanOut(issues, items, processor, readings);
+		}
+		else
+		{
+			assertEveryIssueReplayedOrHandedBack(issues, items, processor, CPU_TIME_COUNT_STARTED_AGAIN_NOTE + readings);
+		}
+	}
+
+	/**
+	 * @description The first replay of a job always runs, so every job makes progress. Here fewer DML statements are left
+	 * when the job starts than the job keeps back for its own work after the replays. The first issue is still replayed
+	 * and resolved; the second is handed back to run in a new job.
+	 */
+	@IsTest
+	private static void shouldAlwaysRunTheFirstReplayOfAJob()
+	{
+		registerLimitUsingSetting();
+		List<ApiIssue__c> issues = insertLimitUsingIssues(2);
+		List<Object> items = toItems(issues);
+		CTRL_RetryApiIssue.FailureReplayProcessor processor = new CTRL_RetryApiIssue.FailureReplayProcessor();
+
+		System.runAs(getUserWithApiIssueResolverPermissionSet())
+		{
+			Test.startTest();
+			useDmlStatements(UTIL_Limits.dmlStatements().remaining() - DML_STATEMENTS_LEFT_BEFORE_THE_FIRST_REPLAY);
+			processor.execute(items);
+			Test.stopTest();
+		}
+
+		Assert.areEqual(1, handlerReplayCount, 'Expected the first replay to run');
+		assertStatus(issues.get(0).Id, SEL_ApiIssue.STATUS_RESOLVED);
+		assertStatus(issues.get(1).Id, SEL_ApiIssue.STATUS_OPEN);
+		Assert.areEqual(new Set<Id> {issues.get(1).Id}, collectIssueIds(processor.getItemsNotRun(items)), 'Expected the second issue back');
+	}
+
+	/**
+	 * @description Five cheap replays fit in one job: all five issues are resolved, nothing is handed back, and the job
+	 * logs no entry about issues that continue in a new job. A selection that one job can finish is replayed in that job,
+	 * and nothing is handed back.
+	 */
+	@IsTest
+	private static void shouldReplayEveryIssueWhenOneJobCanFinish()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		registerLimitUsingSetting();
+		List<ApiIssue__c> issues = insertLimitUsingIssues(CHEAP_REPLAY_COUNT);
+		List<Object> items = toItems(issues);
+		CTRL_RetryApiIssue.FailureReplayProcessor processor = new CTRL_RetryApiIssue.FailureReplayProcessor();
+
+		runJob(processor, items);
+
+		Assert.areEqual(CHEAP_REPLAY_COUNT, handlerReplayCount, 'Expected every issue to be replayed');
+		assertStatus(UTIL_SObject.extractIds(issues), SEL_ApiIssue.STATUS_RESOLVED);
+		Assert.isTrue(processor.getItemsNotRun(items).isEmpty(), 'Expected nothing to be handed back');
+		for(LogEntry__c entry : new SEL_LogEntry().findAllByMethod(PROCESSOR_LOG_LOCATION))
+		{
+			Assert.isFalse(entry.ShortMessage__c.contains(HAND_BACK_PHRASE), 'Expected no entry about a new job, got ' + entry.ShortMessage__c);
+		}
+	}
+
+	/**
+	 * @description After a failed job, only the inbound requests whose issues are still Open may run again. The job held
+	 * an outbound request, an Open inbound request, an inbound request whose issue was resolved in the meantime, and an
+	 * inbound request marked as possibly processed by the remote system.
+	 *
+	 * An outbound call may already have left the org, and the other two must not run again. So only the Open inbound
+	 * request is named, as the item the job was given, and the job logs one entry that counts one issue.
+	 */
+	@IsTest
+	private static void shouldNameOnlyOpenInboundRequestsToRunAgain()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		ApiIssue__c outboundIssue = newOpenIssue();
+		insertIssues(new List<ApiIssue__c> {outboundIssue});
+		List<ApiIssue__c> inboundIssues = insertLimitUsingIssues(3);
+		ApiIssue__c resolvedIssue = inboundIssues.get(1);
+		resolvedIssue.Status__c = SEL_ApiIssue.STATUS_RESOLVED;
+		ApiIssue__c flaggedIssue = inboundIssues.get(2);
+		flaggedIssue.ExternalSystemMayHaveActed__c = true;
+		updateIssues(new List<ApiIssue__c> {resolvedIssue, flaggedIssue});
+		List<Object> items = toItems(new List<ApiIssue__c> {outboundIssue, inboundIssues.get(0), resolvedIssue, flaggedIssue});
+		List<Object> itemsToRunAgain;
+
+		System.runAs(getUserWithApiIssueResolverPermissionSet())
+		{
+			Test.startTest();
+			itemsToRunAgain = new CTRL_RetryApiIssue.FailureReplayProcessor().getItemsToRunAgain(items);
+			Test.stopTest();
+		}
+
+		Assert.areEqual(1, itemsToRunAgain.size(), 'Expected only one request to be named');
+		Assert.areEqual(items.get(1), itemsToRunAgain.get(0), 'Expected the Open inbound request, as the item the job was given');
+		List<LogEntry__c> entries = new SEL_LogEntry().findAllByMethod(PROCESSOR_LOG_LOCATION);
+		Assert.areEqual(1, entries.size(), 'Expected one entry about the requests that run again');
+		Assert.isTrue(entries.get(0).ShortMessage__c.startsWith(RUN_AGAIN_ENTRY_START), 'Expected the entry to count one issue, got ' + entries.get(0).ShortMessage__c);
+	}
+
+	/**
+	 * @description A later job checks the Retry API Issue permission as the first job does. The first job runs as the
+	 * resolver: it replays two issues and hands the third back. The second job runs on the same processor, given that
+	 * third issue, as a user without the permission. It replays nothing, leaves the issue Open and hands nothing back.
+	 */
+	@IsTest
+	private static void shouldRefuseALaterJobToAUserWithoutThePermission()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		dmlStatementShare = DML_STATEMENT_SHARE_FOR_TWO_REPLAYS;
+		registerLimitUsingSetting();
+		List<ApiIssue__c> issues = insertLimitUsingIssues(LIMIT_TEST_ISSUE_COUNT);
+		List<Object> items = toItems(issues);
+		CTRL_RetryApiIssue.FailureReplayProcessor processor = new CTRL_RetryApiIssue.FailureReplayProcessor();
+		List<Object> itemsLeft;
+
+		runJob(processor, items);
+		itemsLeft = processor.getItemsNotRun(items);
+		System.runAs(getUserWithoutRetryPermission())
+		{
+			processor.execute(itemsLeft);
+		}
+
+		Assert.areEqual(new Set<Id> {issues.get(2).Id}, collectIssueIds(itemsLeft), 'Expected the first job to hand back the third issue');
+		Assert.areEqual(REPLAYS_IN_ONE_JOB, handlerReplayCount, 'Expected no replay in the job of the user without the permission');
+		assertStatus(issues.get(2).Id, SEL_ApiIssue.STATUS_OPEN);
+		Assert.isTrue(processor.getItemsNotRun(itemsLeft).isEmpty(), 'Expected the second job to hand nothing back');
+	}
+
+	/**
+	 * @description A selection of three issues, of which one job can replay two, is finished by two jobs with no failure.
+	 * The test runs the jobs the way the job engine does: the first job between Test.startTest() and Test.stopTest(),
+	 * then a second job on the same processor, given the items the first job handed back. Every issue ends Resolved.
+	 */
+	@IsTest
+	private static void shouldResolveEveryIssueOfASelectionOneJobCannotFinish()
+	{
+		dmlStatementShare = DML_STATEMENT_SHARE_FOR_TWO_REPLAYS;
+		registerLimitUsingSetting();
+		List<ApiIssue__c> issues = insertLimitUsingIssues(LIMIT_TEST_ISSUE_COUNT);
+		List<Object> items = toItems(issues);
+		CTRL_RetryApiIssue.FailureReplayProcessor processor = new CTRL_RetryApiIssue.FailureReplayProcessor();
+		List<Object> itemsLeft;
+		List<Object> itemsLeftAfterTheSecondJob;
+
+		System.runAs(getUserWithApiIssueResolverPermissionSet())
+		{
+			Test.startTest();
+			processor.execute(items);
+			itemsLeft = processor.getItemsNotRun(items);
+			Test.stopTest();
+			processor.execute(itemsLeft);
+			itemsLeftAfterTheSecondJob = processor.getItemsNotRun(itemsLeft);
+		}
+
+		Assert.areEqual(LIMIT_TEST_ISSUE_COUNT - REPLAYS_IN_ONE_JOB, itemsLeft.size(), 'Expected the first job to hand back the issue it could not replay');
+		Assert.isTrue(itemsLeftAfterTheSecondJob.isEmpty(), 'Expected the second job to hand nothing back');
+		Assert.areEqual(LIMIT_TEST_ISSUE_COUNT, handlerReplayCount, 'Expected every issue to be replayed once');
+		assertStatus(UTIL_SObject.extractIds(issues), SEL_ApiIssue.STATUS_RESOLVED);
+	}
+
+	/**
+	 * @description A selection of two inbound and five outbound issues, the inbound issues first, runs as a chain of jobs
+	 * of three requests each. The job engine runs every job of the chain at Test.stopTest().
+	 *
+	 * When the jobs are built, every outbound request comes before every inbound one. So the first job sends three calls.
+	 * The second job sends the last two calls and hands back the one inbound request it holds. The third job replays both
+	 * inbound requests.
+	 *
+	 * Only one job hands an inbound request back, the selection takes three jobs, and every issue ends Resolved.
+	 *
+	 * With the inbound requests first, every job that still held an outbound request would hand the same two inbound
+	 * requests back again, and the selection would take six jobs.
+	 */
+	@IsTest
+	private static void shouldSendEveryOutboundRequestBeforeTheInboundRequests()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		useJobSize(CHAIN_JOB_SIZE);
+		UTIL_AdaptiveAsynchronousProcessor.simulateQueueableLimits = true;
+		registerSetting(new Map<SObjectField, Object>());
+		registerLimitUsingSetting();
+		List<ApiIssue__c> inboundIssues = insertLimitUsingIssues(CHAIN_INBOUND_ISSUE_COUNT);
+		List<ApiIssue__c> outboundIssues = new List<ApiIssue__c>();
+		for(Integer count = 0; count < CHAIN_OUTBOUND_ISSUE_COUNT; count++)
+		{
+			outboundIssues.add(newOpenIssue());
+		}
+		Set<Id> issueIds = UTIL_SObject.extractIds(inboundIssues);
+		issueIds.addAll(insertIssues(outboundIssues));
+		Integer callCountBefore = countCalls(SERVICE_NAME);
+
+		scheduleAs(getUserWithApiIssueResolverPermissionSet(), issueIds);
+
+		Assert.areEqual(CHAIN_JOB_COUNT, countQueueableJobs(), 'Expected the selection to take three jobs');
+		Assert.areEqual(callCountBefore + CHAIN_OUTBOUND_ISSUE_COUNT, countCalls(SERVICE_NAME), 'Expected one call for each outbound request');
+		Assert.areEqual(CHAIN_INBOUND_ISSUE_COUNT, handlerReplayCount, 'Expected each inbound request to be replayed once');
+		String handBackMessage = findHandBackMessage();
+		Assert.isTrue(handBackMessage.startsWith(ONE_ISSUE_HANDED_BACK_START), 'Expected one inbound request handed back once, got ' + handBackMessage);
+		Assert.isTrue(handBackMessage.contains(SENT_CALLS_PHRASE), 'Expected the entry to name the outbound calls, got ' + handBackMessage);
+		assertStatus(issueIds, SEL_ApiIssue.STATUS_RESOLVED);
+	}
+
+	/**
+	 * @description With BatchSize__c set to 100, a selection of one outbound request more than the largest job size runs
+	 * as two jobs: one full job, and one job with the request left over. One job of all the requests could pass the
+	 * Salesforce limit of 150 save statements.
+	 */
+	@IsTest
+	private static void shouldSplitTheSelectionIntoJobsNoLargerThanTheSaveStatementCap()
+	{
+		useJobSize(CONFIGURED_JOB_SIZE_ABOVE_THE_CAP);
+		registerSetting(new Map<SObjectField, Object>());
+		List<ApiIssue__c> issues = new List<ApiIssue__c>();
+		for(Integer count = 0; count <= FLOW_CallApiAsync.MAXIMUM_JOB_SIZE_FOR_SAVE_STATEMENTS; count++)
+		{
+			issues.add(newOpenIssue());
+		}
+		Set<Id> issueIds = insertIssues(issues);
+
+		scheduleAs(getUserWithApiIssueResolverPermissionSet(), issueIds);
+
+		Integer jobCount = countQueueableJobs();
+		Assert.areEqual(JOBS_FOR_ONE_REQUEST_MORE_THAN_THE_CAP, jobCount, 'Expected one full job and one job with the request left over, got ' + jobCount + ' jobs');
+	}
+
+	/**
+	 * @description A Retry Selected job of the largest job size, on the path that saves the most, leaves at least 10 of
+	 * the 150 save statements one transaction may use, and one more call would leave fewer than 10. So the largest job
+	 * size is the largest size that leaves 10. Every call succeeds and resolves its issue. Every call also keeps its
+	 * address in a file, because the address is longer than the URL field holds. Then the job marks the issues Resolved.
+	 *
+	 * The circuit breaker (which stops calling a failing system for a while) is off, so every call is sent. The test runs
+	 * the job's processor directly, because the queued job adds no save of its own around it.
+	 */
+	@IsTest
+	private static void shouldLeaveTenSaveStatementsInARetrySelectedJobAtTheCap()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		registerSettingWithALongAddress();
+		API_MockFactory.forService(SERVICE_NAME).body(UTIL_String.EMPTY_JSON_RESPONSE).statusCode(API_Base.HTTP_OK).register();
+		List<ApiIssue__c> issues = new List<ApiIssue__c>();
+		for(Integer count = 0; count < FLOW_CallApiAsync.MAXIMUM_JOB_SIZE_FOR_SAVE_STATEMENTS; count++)
+		{
+			issues.add(newOpenIssue());
+		}
+		Set<Id> issueIds = insertIssues(issues);
+		List<Object> items = toItems(issues);
+		CTRL_RetryApiIssue.FailureReplayProcessor processor = new CTRL_RetryApiIssue.FailureReplayProcessor();
+		Integer statementsLeft;
+		Integer fileCount;
+
+		System.runAs(getUserWithApiIssueResolverPermissionSet())
+		{
+			Test.startTest();
+			processor.execute(items);
+			statementsLeft = UTIL_Limits.dmlStatements().remaining();
+			Test.stopTest();
+			fileCount = new SEL_ContentVersion().findByFirstPublishLocationId(UTIL_SObject.extractIds(new SEL_ApiCall().findByServiceName(SERVICE_NAME))).size();
+		}
+
+		Assert.isTrue(statementsLeft >= MINIMUM_SPARE_SAVE_STATEMENTS, 'Expected at least ' + MINIMUM_SPARE_SAVE_STATEMENTS + ' save statements left, got ' + statementsLeft);
+		Assert.isTrue(
+				statementsLeft - SAVE_STATEMENTS_FOR_ONE_CALL_WITH_A_FILE < MINIMUM_SPARE_SAVE_STATEMENTS,
+				'Expected one more call to leave fewer than ' + MINIMUM_SPARE_SAVE_STATEMENTS + ' save statements, got ' + statementsLeft + ' left before it'
+		);
+		Assert.areEqual(FLOW_CallApiAsync.MAXIMUM_JOB_SIZE_FOR_SAVE_STATEMENTS, fileCount, 'Expected one file for the address of each call');
+		assertStatus(issueIds, SEL_ApiIssue.STATUS_RESOLVED);
+	}
+
+	/**
+	 * @description Registers the setting of the service whose calls succeed with an address path longer than the URL field
+	 * of a call holds, so each call keeps its address in a file. Resolve Issues and Retry Issues are on, and the circuit
+	 * breaker is off.
+	 */
+	private static void registerSettingWithALongAddress()
+	{
+		ApiSetting__mdt setting = new SEL_ApiSetting().findByClassName(SERVICE_NAME);
+		setting.EndpointPath__c = PATH_START + PATH_FILL_CHARACTER.repeat(SEL_ApiCall.URL_LENGTH);
+		setting.ResolveIssues__c = true;
+		setting.RetryIssues__c = true;
+		setting.CircuitBreakerEnabled__c = false;
+		TST_Mock.register(ApiSetting__mdt.SObjectType, setting);
+	}
+
+	/**
+	 * @description Counts the Queueable jobs of this test: each job of a chain is one.
+	 *
+	 * @return How many Queueable jobs ran or wait to run
+	 */
+	private static Integer countQueueableJobs()
+	{
+		return new SEL_AsyncApexJob().findByField(AsyncApexJob.JobType, QUEUEABLE_JOB_TYPE).size();
+	}
+
+	/**
+	 * @description Runs a job of three issues for the handler, with the share of a limit the test set, and asserts that the
+	 * job replayed and resolved two and hands back the third. The job ran to its end, so no limit error was thrown.
+	 *
+	 * @return The one log entry message that says the third issue continues in a new job
+	 */
+	private static String runJobThatStopsAfterTwoReplays()
+	{
+		registerLimitUsingSetting();
+		List<ApiIssue__c> issues = insertLimitUsingIssues(LIMIT_TEST_ISSUE_COUNT);
+		List<Object> items = toItems(issues);
+		CTRL_RetryApiIssue.FailureReplayProcessor processor = new CTRL_RetryApiIssue.FailureReplayProcessor();
+
+		runJob(processor, items);
+
+		Assert.areEqual(REPLAYS_IN_ONE_JOB, handlerReplayCount, 'Expected two replays in the job');
+		assertStatus(new Set<Id> {issues.get(0).Id, issues.get(1).Id}, SEL_ApiIssue.STATUS_RESOLVED);
+		assertStatus(issues.get(2).Id, SEL_ApiIssue.STATUS_OPEN);
+		Assert.areEqual(new Set<Id> {issues.get(2).Id}, collectIssueIds(processor.getItemsNotRun(items)), 'Expected the third issue back');
+		return findHandBackMessage();
+	}
+
+	/**
+	 * @description Finds the job's log entry that says how many issues continue in a new job, and asserts that the job
+	 * logged exactly one such entry.
+	 *
+	 * @return The message of that entry
+	 */
+	private static String findHandBackMessage()
+	{
+		return findHandBackMessage('');
+	}
+
+	/**
+	 * @description Finds the job's log entry that says how many issues continue in a new job, and asserts that the job
+	 * logged exactly one such entry. Adds the given details to the message of a failure.
+	 *
+	 * @param details Text added to the end of the message when the check fails
+	 *
+	 * @return The message of that entry
+	 */
+	private static String findHandBackMessage(String details)
+	{
+		List<String> handBackMessages = findHandBackMessages();
+		Assert.areEqual(1, handBackMessages.size(), 'Expected one entry about a new job, got ' + handBackMessages + details);
+		return handBackMessages.get(0);
+	}
+
+	/**
+	 * @description Finds the job's log entries that say how many issues continue in a new job.
+	 *
+	 * @return The message of each such entry, in the order the selector returns them
+	 */
+	private static List<String> findHandBackMessages()
+	{
+		List<String> handBackMessages = new List<String>();
+		for(LogEntry__c entry : new SEL_LogEntry().findAllByMethod(PROCESSOR_LOG_LOCATION))
+		{
+			if(entry.ShortMessage__c.contains(HAND_BACK_PHRASE))
+			{
+				handBackMessages.add(entry.ShortMessage__c);
+			}
+		}
+		return handBackMessages;
+	}
+
+	/**
+	 * @description Checks whether the platform carried the CPU time count from each replay of the job to the next. For
+	 * each two replays in a row, it compares the CPU time used when the earlier replay ended its own work with the CPU time
+	 * used when the later replay started its own work. Only the platform sets these readings.
+	 *
+	 * @return True when no replay started with less CPU time used than the replay before it ended with, or when fewer than
+	 * two replays ran (then the test checks the stop, and that check fails and shows why)
+	 */
+	private static Boolean isCpuTimeCarriedOverToTheNextReplay()
+	{
+		for(Integer index = 1; index < CPU_TIME_READINGS.size(); index++)
+		{
+			if(CPU_TIME_READINGS.get(index).usedBefore < CPU_TIME_READINGS.get(index - 1).usedAfter)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * @description Asserts that the job of the CPU time test stopped before the CPU time ran out. It replayed and resolved
+	 * the first two issues, handed the other four back, still Open, and logged one entry that names the CPU time.
+	 *
+	 * @param issues The six issues of the job, in the order the job replays them
+	 * @param items The items the job was given
+	 * @param processor The processor that ran the job
+	 * @param readings The CPU time readings of the job, added to the end of every message
+	 */
+	private static void assertJobStoppedBeforeTheCpuTimeRanOut(
+			List<ApiIssue__c> issues,
+			List<Object> items,
+			CTRL_RetryApiIssue.FailureReplayProcessor processor,
+			String readings
+	)
+	{
+		Assert.areEqual(REPLAYS_IN_ONE_JOB, handlerReplayCount, 'Expected exactly two replays in the job' + readings);
+		Set<Id> replayedIssueIds = new Set<Id>();
+		Set<Id> handedBackIssueIds = new Set<Id>();
+		for(Integer index = 0; index < issues.size(); index++)
+		{
+			if(index < REPLAYS_IN_ONE_JOB)
+			{
+				replayedIssueIds.add(issues.get(index).Id);
+			}
+			else
+			{
+				handedBackIssueIds.add(issues.get(index).Id);
+			}
+		}
+		assertStatus(replayedIssueIds, SEL_ApiIssue.STATUS_RESOLVED, readings);
+		assertStatus(handedBackIssueIds, SEL_ApiIssue.STATUS_OPEN, readings);
+		Assert.areEqual(
+				handedBackIssueIds,
+				collectIssueIds(processor.getItemsNotRun(items)),
+				'Expected the job to hand back the four issues it did not replay' + readings
+		);
+		String handBackMessage = findHandBackMessage(readings);
+		Assert.isTrue(handBackMessage.contains(CPU_TIME_PHRASE), 'Expected the entry to name the CPU time, got ' + handBackMessage + readings);
+	}
+
+	/**
+	 * @description Asserts what holds after a job however the org counts the CPU time. Each issue the handler replayed is
+	 * Resolved. Each issue it did not replay is Open and was handed back to run in a new job. Together they are every
+	 * issue of the job.
+	 *
+	 * The job logged one entry about a new job when it handed issues back, and none when it did not. It logged no error,
+	 * and it ran to its end, so no limit error was thrown.
+	 *
+	 * @param issues The issues of the job, in the order the job replays them
+	 * @param items The items the job was given
+	 * @param processor The processor that ran the job
+	 * @param details Text added to the end of every message
+	 */
+	private static void assertEveryIssueReplayedOrHandedBack(
+			List<ApiIssue__c> issues,
+			List<Object> items,
+			CTRL_RetryApiIssue.FailureReplayProcessor processor,
+			String details
+	)
+	{
+		Set<Id> handedBackIssueIds = collectIssueIds(processor.getItemsNotRun(items));
+		Assert.areEqual(issues.size(), handlerReplayCount + handedBackIssueIds.size(), 'Expected every issue to be replayed or handed back' + details);
+		Set<Id> replayedIssueIds = new Set<Id>();
+		Set<Id> notReplayedIssueIds = new Set<Id>();
+		for(Integer index = 0; index < issues.size(); index++)
+		{
+			if(index < handlerReplayCount)
+			{
+				replayedIssueIds.add(issues.get(index).Id);
+			}
+			else
+			{
+				notReplayedIssueIds.add(issues.get(index).Id);
+			}
+		}
+		assertStatus(replayedIssueIds, SEL_ApiIssue.STATUS_RESOLVED, details);
+		assertStatus(notReplayedIssueIds, SEL_ApiIssue.STATUS_OPEN, details);
+		Assert.areEqual(notReplayedIssueIds, handedBackIssueIds, 'Expected the job to hand back every issue it did not replay' + details);
+		Integer expectedHandBackEntryCount = handedBackIssueIds.isEmpty() ? 0 : 1;
+		List<String> handBackMessages = findHandBackMessages();
+		Assert.areEqual(
+				expectedHandBackEntryCount,
+				handBackMessages.size(),
+				'Expected ' + expectedHandBackEntryCount + ' entry about a new job, got ' + handBackMessages + details
+		);
+		List<LogEntry__c> errorEntries = new SEL_LogEntry().findByLogLevel(LOG_Engine.LEVEL_ERROR);
+		Assert.isTrue(errorEntries.isEmpty(), 'Expected no error entry, got ' + errorEntries + details);
+	}
+
+	/**
+	 * @description Registers, through the test mock, the inbound setting of the handler that uses the share of a limit the
+	 * test sets, with Log Issues and Retry Issues on and the switches that would change the outcome off.
+	 */
+	private static void registerLimitUsingSetting()
+	{
+		TST_Factory.newInboundApiSetting
+				(
+						LIMIT_USING_SERVICE_NAME,
+						INBOUND_ROUTE_PATH,
+						INBOUND_ROUTE_PRIORITY,
+						new Map<SObjectField, Object>
+						{
+								ApiSetting__mdt.LogIssues__c => true,
+								ApiSetting__mdt.RetryIssues__c => true,
+								ApiSetting__mdt.ResolveIssues__c => false,
+								ApiSetting__mdt.IdempotencyEnabled__c => false,
+								ApiSetting__mdt.MockingEnabled__c => false
+						}
+				);
+	}
+
+	/**
+	 * @description Saves open inbound issues for the handler that uses the share of a limit the test sets.
+	 *
+	 * @param issueCount How many issues to save
+	 *
+	 * @return The saved issues, in the order they were saved
+	 */
+	private static List<ApiIssue__c> insertLimitUsingIssues(Integer issueCount)
+	{
+		List<ApiIssue__c> issues = new List<ApiIssue__c>();
+		for(Integer count = 0; count < issueCount; count++)
+		{
+			issues.add(newInboundIssue(LIMIT_USING_SERVICE_NAME));
+		}
+		return issues;
+	}
+
+	/**
+	 * @description Saves changes to issues.
+	 *
+	 * @param issues The issues to save
+	 */
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	private static void updateIssues(List<ApiIssue__c> issues)
+	{
+		DML_Builder.newTransaction().withSystemMode().doUpdate(issues).execute();
+	}
+
+	/**
+	 * @description Turns issues into the items the bulk retry job holds: one group of issue ids for each issue, as the
+	 * launcher builds them for issues logged for different requests.
+	 *
+	 * @param issues The issues, each its own request
+	 *
+	 * @return One group of issue ids for each issue, in the order of the issues
+	 */
+	private static List<Object> toItems(List<ApiIssue__c> issues)
+	{
+		List<Object> items = new List<Object>();
+		for(ApiIssue__c issue : issues)
+		{
+			items.add(new List<Id> {issue.Id});
+		}
+		return items;
+	}
+
+	/**
+	 * @description Collects the issue ids that the given items of the job hold.
+	 *
+	 * @param items Groups of issue ids, as the job holds them
+	 *
+	 * @return Every issue id the items hold
+	 */
+	private static Set<Id> collectIssueIds(List<Object> items)
+	{
+		Set<Id> issueIds = new Set<Id>();
+		for(Object item : items)
+		{
+			issueIds.addAll((List<Id>)item);
+		}
+		return issueIds;
+	}
+
+	/**
+	 * @description Runs one job of the processor on the items, as the test user who holds the Kern API Issue Resolver
+	 * permission set, between Test.startTest() and Test.stopTest().
+	 *
+	 * @param processor The processor that runs the job
+	 * @param items The groups of issue ids the job holds
+	 */
+	private static void runJob(CTRL_RetryApiIssue.FailureReplayProcessor processor, List<Object> items)
+	{
+		System.runAs(getUserWithApiIssueResolverPermissionSet())
+		{
+			Test.startTest();
+			processor.execute(items);
+			Test.stopTest();
+		}
+	}
+
+	/**
+	 * @description Works out how many units a share of a limit is.
+	 *
+	 * @param limitCheck The limit
+	 * @param share The share of the limit, from 0 to 1
+	 *
+	 * @return The number of units, rounded down
+	 */
+	private static Integer findShareOfLimit(UTIL_Limits.LimitCheck limitCheck, Decimal share)
+	{
+		return (limitCheck.maximum() * share).intValue();
+	}
+
+	/**
+	 * @description Uses up the given number of DML statements, or one more, by saving test records one at a time. The
+	 * trigger of the test records is turned off, so a save uses no query.
+	 *
+	 * @param statementCount How many DML statements to use
+	 */
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	private static void useDmlStatements(Integer statementCount)
+	{
+		Integer targetCount = UTIL_Limits.dmlStatements().used() + statementCount;
+		TRG_Base.bypass(Foobar__c.SObjectType);
+		while(UTIL_Limits.dmlStatements().used() < targetCount)
+		{
+			DML_Builder.newTransaction().withSystemMode().doInsert(TST_Builder.of(Foobar__c.SObjectType).withoutInsertion().build()).execute();
+		}
+	}
+
+	/**
+	 * @description Uses up the given number of queries, each one a read of an issue id that names no issue.
+	 *
+	 * @param queryCount How many queries to use
+	 */
+	private static void useQueries(Integer queryCount)
+	{
+		Integer targetCount = UTIL_Limits.soqlQueries().used() + queryCount;
+		while(UTIL_Limits.soqlQueries().used() < targetCount)
+		{
+			new SEL_ApiIssue().findById(UTIL_Random.randomId(ApiIssue__c.SObjectType));
+		}
+	}
+
+	/**
+	 * @description Uses up CPU time by counting until less CPU time is left than the given amount.
+	 *
+	 * @param milliseconds How much CPU time, in milliseconds, may be left at most when it stops
+	 *
+	 * @return How many times it counted
+	 */
+	private static Integer useCpuTimeUntilLessIsLeftThan(Integer milliseconds)
+	{
+		Integer roundCount = 0;
+		while(UTIL_Limits.cpuTime().remaining() >= milliseconds)
+		{
+			roundCount++;
+		}
+		return roundCount;
+	}
+
+	/**
+	 * @description Lists what LimitUsingInbound read from the CPU time limit in each replay, as text to add to the end of a
+	 * test's messages.
+	 *
+	 * @return The readings of every replay, one after the other
+	 */
+	private static String describeCpuTimeReadings()
+	{
+		List<String> descriptions = new List<String>();
+		for(Integer index = 0; index < CPU_TIME_READINGS.size(); index++)
+		{
+			descriptions.add('replay ' + (index + 1) + ': ' + CPU_TIME_READINGS.get(index).describe());
+		}
+		return ' (CPU time read inside the job, in ms; ' + String.join(descriptions, '; ') + ')';
+	}
+
+	/**
+	 * @description What LimitUsingInbound read from the CPU time limit in one replay: the limit, the time used before and
+	 * after its own work, and the time left after it.
+	 */
+	private inherited sharing class CpuTimeReading
+	{
+		/**
+		 * @description The CPU time limit of the job, in milliseconds.
+		 */
+		private final Integer maximum = UTIL_Limits.cpuTime().maximum();
+
+		/**
+		 * @description The CPU time the job had used when the replay started its own work, in milliseconds.
+		 */
+		private final Integer usedBefore = UTIL_Limits.cpuTime().used();
+
+		/**
+		 * @description The CPU time the job had used when the replay ended its own work, in milliseconds.
+		 */
+		private Integer usedAfter;
+
+		/**
+		 * @description The CPU time left when the replay ended its own work, in milliseconds.
+		 */
+		private Integer remainingAfter;
+
+		/**
+		 * @description How many times the replay counted to use up CPU time. It is 0 for a replay that uses none.
+		 */
+		private Integer roundCount = 0;
+
+		/**
+		 * @description Reads the CPU time used and left now, at the end of the replay's own work.
+		 */
+		private void readAfter()
+		{
+			usedAfter = UTIL_Limits.cpuTime().used();
+			remainingAfter = UTIL_Limits.cpuTime().remaining();
+		}
+
+		/**
+		 * @description Describes the reading as text.
+		 *
+		 * @return The limit, the time used before and after, the time left after, and how many times the replay counted
+		 */
+		private String describe()
+		{
+			return 'limit ' + maximum + ', used before ' + usedBefore + ', used after ' + usedAfter + ', left after ' + remainingAfter + ', counted ' + roundCount;
+		}
+	}
+
+	/**
+	 * @description An inbound handler for the tests that measure the job's limits. Each replay counts itself, then uses the
+	 * share of the DML statement limit and the query limit that the test set.
+	 *
+	 * The replay whose number the test set for the CPU time counts until less CPU time is left than the job keeps back.
+	 * Each replay records what it read from the CPU time limit. It declares no constructor, because the framework creates
+	 * it by its name.
+	 */
+	public inherited sharing class LimitUsingInbound extends API_Inbound
+	{
+		/**
+		 * @description Counts the replay, then uses the shares of the limits that the test set, and records what it read
+		 * from the CPU time limit.
+		 */
+		public override void processRequest()
+		{
+			handlerReplayCount++;
+			CpuTimeReading reading = new CpuTimeReading();
+			useDmlStatements(findShareOfLimit(UTIL_Limits.dmlStatements(), dmlStatementShare));
+			useQueries(findShareOfLimit(UTIL_Limits.soqlQueries(), queryShare));
+			if(handlerReplayCount == cpuTimeUsingReplayNumber)
+			{
+				reading.roundCount = useCpuTimeUntilLessIsLeftThan(JOB_CPU_TIME_RESERVE_MILLISECONDS);
+			}
+			reading.readAfter();
+			CPU_TIME_READINGS.add(reading);
+		}
 	}
 }

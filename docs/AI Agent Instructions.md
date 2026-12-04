@@ -543,6 +543,8 @@ public with sharing class TRG_StampIndustryChange extends kern.TRG_Base implemen
 
 (Pairing by positional index — `newRecords[i]` vs `oldRecords[i]` — also works; the two lists are aligned.) The `triggerNew` / `triggerOld` / `triggerOldMap` accessors on `kern.TRG_Base` are convenience getters that read live `Trigger.*` context and are **null outside a running trigger** — an action that reads them cannot be unit-tested by direct handler invocation (the test pattern below), so pair from the method parameters instead.
 
+When the field change is the only condition, an entry formula on the action record can replace the `if`: see **Run an action only when a field changes** below.
+
 ### Custom Metadata Configuration (REQUIRED)
 
 **A trigger handler will NOT execute without these records.** Always generate them alongside the handler class.
@@ -600,12 +602,44 @@ Optional on TriggerAction (omit unless needed):
 | `kern__RequiredFeatureFlag__c`           | —                | Run this action ONLY while the named `FeatureFlag__mdt` is on.                                                                                                                                                                                              |
 | `kern__AllowRecursion__c`                | `true`           | Re-entrancy guard, NOT a once-per-transaction guard. Uncheck to skip the action while an earlier run of it is still in progress (its own DML re-firing the same trigger). It still runs for separate, later operations in the same transaction.             |
 | `kern__AllowNonSelfInitiated__c`         | `true`           | Uncheck to skip the action when another trigger, not the original DML, caused this execution.                                                                                                                                                               |
-| `kern__EntryCriteriaFormula__c`          | —                | Formula gate — the action runs only for records where it evaluates true.                                                                                                                                                                                    |
-| `kern__EntryCriteriaContextClassName__c` | —                | Class implementing `kern.UTIL_FormulaFilter.INT_SObjectFormulaEvaluationContext`. Required for CUSTOM objects only — Account, Campaign, Case, Contact, Event, Lead, Opportunity, Task, User, `kern__ApiCall__c` and `kern__ApiIssue__c` resolve automatically. |
+| `kern__EntryCriteriaFormula__c`          | —                | Formula gate: the action runs only for records where it is true. A formula that gives no answer (null) on a blank field counts as not true. For a field change, see **Run an action only when a field changes** below.                                      |
+| `kern__EntryCriteriaContextClassName__c` | —                | Implements `kern.UTIL_FormulaFilter.INT_SObjectFormulaEvaluationContext`. Leave blank on Account, Campaign, Case, Contact, Event, Lead, Opportunity, Task, User, `kern__ApiCall__c`, `kern__ApiIssue__c`; every other object needs it.                      |
 | `kern__FailureAction__c`                 | `LogAndContinue` | `LogAndContinue` or `BlockDml` when the action throws.                                                                                                                                                                                                      |
 | `kern__PerformanceThresholdMs__c`        | —                | Threshold for this action (ms); wins over the trigger setting's. Logs even when `LogSetting__c.EnableTriggerPerformanceLogging__c` is off.                                                                                                                  |
 | `kern__ForcePerformanceLogging__c`       | `false`          | Log every run of this action, even when `LogSetting__c.EnableTriggerPerformanceLogging__c` is off.                                                                                                                                                          |
 | `kern__SuppressPerformanceLogging__c`    | `false`          | Never log this action's timing, even when Force is also ticked.                                                                                                                                                                                             |
+
+**Run an action only when a field changes.** Set `kern__Event__c` to an update event (`Before Update` or `After Update`):
+the action then never runs on insert. In `kern__EntryCriteriaFormula__c`, compare `newRecord` with `oldRecord`, for example
+`TEXT(newRecord.Industry) <> TEXT(oldRecord.Industry)`. The action is given only the records whose Industry changed. When
+no record matches, it is still called, with empty lists, so write it to do nothing then. Wrap a picklist in `TEXT()`
+before you compare it. On Account and the other objects the `kern__EntryCriteriaContextClassName__c` row names, leave
+that field blank: no context class is needed. `ISCHANGED`, `PRIORVALUE` and `ISNEW` cannot be used: a formula that uses
+one is refused when the action runs, and the save fails with that error. A comparison of a date field or a date and time
+field gives no answer (null) when either value is blank, and so do `CONTAINS()` and `BEGINS()` on a blank field. No answer
+counts as not true: the action does not run for that record, the save goes through, and nothing is logged. So
+`newRecord.CloseDate <> oldRecord.CloseDate` does not run the action when the date is filled for the first time or
+cleared; `OR(ISBLANK(newRecord.CloseDate) <> ISBLANK(oldRecord.CloseDate), newRecord.CloseDate <> oldRecord.CloseDate)`
+does. For "does not contain", write `OR(ISBLANK(newRecord.Name), NOT(CONTAINS(newRecord.Name, "x")))`. On insert
+`oldRecord` is null, so on an action record with an insert event the formula above is true for every record with
+Industry set, and the action runs. A formula can tell an insert from an update: `ISBLANK(oldRecord.Id)` is true on
+insert and false on an update. When a field change is the only condition, use this formula, not a flow or an `if` in the
+action class. The record, for the class `TRG_AccountIndustryChanged` (which implements
+`kern.IF_Trigger.AfterUpdate`):
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomMetadata xmlns="http://soap.sforce.com/2006/04/metadata" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+    <label>Account Industry Changed - After Update</label>
+    <protected>false</protected>
+    <values><field>kern__ApexClassName__c</field><value xsi:type="xsd:string">TRG_AccountIndustryChanged</value></values>
+    <values><field>kern__Event__c</field><value xsi:type="xsd:string">After Update</value></values>
+    <values><field>kern__Order__c</field><value xsi:type="xsd:double">100.0</value></values>
+    <values><field>kern__TriggerSetting__c</field><value xsi:type="xsd:string">Account</value></values>
+    <values><field>kern__Description__c</field><value xsi:type="xsd:string">Gets only the Accounts whose Industry changed on update</value></values>
+    <values><field>kern__EntryCriteriaFormula__c</field><value xsi:type="xsd:string">TEXT(newRecord.Industry) &lt;&gt; TEXT(oldRecord.Industry)</value></values>
+</CustomMetadata>
+```
 
 **Copy-paste XML reference** (TriggerAction — required fields only; add optional fields from the table above as needed):
 
@@ -707,6 +741,24 @@ transaction via `kern.TRG_Base.setBypassReason(String)` and it attaches to every
 resolver are framework-internal — `public`, not `global` — and drive the declarative `FLOW_BypassTrigger` invocable; subscribers do not call them directly.)
 
 The object and action sets are independent — `clearAllBypasses()` does not clear action bypasses, and vice versa.
+
+### Custom Validations (ValidationRule__mdt)
+
+A KernDX validation rule runs on save through a trigger action whose `kern__ApexClassName__c` is `TRG_ExecuteValidationRules`.
+Its message, `kern__ErrorMessage__c`, can show a Custom Label:
+
+- `{!$Label.MyLabel}` is filled with the label's text in the user's language.
+- `{!$Label.ns__MyLabel}` is filled from a label of a managed package with the namespace `ns`.
+- A label that does not exist stays in the message as written, and the log gets one warning that names it.
+- A merge field inside the label's own text (a label whose text holds `{!newRecord.Name}`) is not read as a merge field:
+  KernDX fills only the merge fields written in `kern__ErrorMessage__c`. (If the same merge field also comes after the
+  label in `kern__ErrorMessage__c`, its copy in the label is filled too.) Keep merge fields in `kern__ErrorMessage__c`,
+  beside the label: `{!$Label.AccountPhoneRequired} {!newRecord.Name}`.
+- A standard Salesforce validation rule accepts `{!$Label.X}` in its message but shows it as written: it does not fill
+  the label.
+
+Put any message text a user reads in a Custom Label. Example `kern__ErrorMessage__c` value: `{!$Label.AccountPhoneRequired}`.
+Full guide: [Custom Labels in Error Messages](Validation%20-%20Guide.md#custom-labels-in-error-messages).
 
 ### Trigger Test Pattern
 
@@ -1079,8 +1131,8 @@ public with sharing class FLOW_CreateAccount
 `@InvocableMethod` with Category/Label/Description | `kern.DML_Builder` for DML | Method takes `List<DTO_Request>`, returns `void` or `List<DTO_Response>`
 
 **Shipped action you may call:** `kern.FLOW_RetryApiIssues.retryApiIssues` (Flow label **Retry API Issues**, category **Api Callouts**) runs the failed calls of
-the API issues you pass again, in one background job. Pass exactly one `kern.FLOW_RetryApiIssues.DTO_Request` with `apiIssueIds` (`List<String>`); it answers
-one `DTO_Response` with `jobId`, `queuedCount`, `success` and `message`. The running user needs the Retry API Issue permission, or nothing is queued.
+the API issues you pass again, in background jobs. Pass exactly one `kern.FLOW_RetryApiIssues.DTO_Request` with `apiIssueIds` (`List<String>`); it answers
+one `DTO_Response` with `jobId`, `queuedCount`, `success` and `message`. `jobId` is the first job only; read each issue's Status to see what was resolved. The running user needs the Retry API Issue permission, or nothing is queued.
 
 ### Flow Test Pattern
 
@@ -1318,6 +1370,8 @@ Extend `kern.DTO_JsonBase` + `@JsonAccess(serializable='always' deserializable='
 `kern.UTIL_FeatureFlag.isEnabled(flagName)` | `kern.UTIL_TypeResolver` | `kern.UTIL_String` | `kern.UTIL_Date` | `kern.UTIL_List` | `kern.UTIL_Map` |
 `kern.UTIL_SObject` | `kern.UTIL_Email` | `kern.UTIL_Random` | `kern.UTIL_SObjectDescribe` (request-cached describe wrapper — `getDescribe(sObjectType)` **or `getDescribe(String objectApiName)`** — BOTH return a `kern.UTIL_SObjectDescribe` instance (the wrapper itself, NOT a native `Schema.DescribeSObjectResult`); the String overload returns null for an unknown/blank name, resolving an object API name to the wrapper WITHOUT raw `Schema.getGlobalDescribe()`. On the returned wrapper call `.getField(name)` (namespace-aware by default), `.getFieldDescribe(name)`
 returns cached `DescribeFieldResult` with `isUpdateable`/`isCreateable`; static `getCachedFieldDescribe(SObjectField)` / `getCachedFieldName(SObjectField)` for token-keyed lookups;
+static `getRecordTypeByDeveloperName(SObjectType, String)` returns the record type's Id, matched without regard to case, or null when none matches (or the
+type is null or the name blank); check `isRecordTypeAvailable(SObjectType, String)` before you stamp `RecordTypeId` on a record;
 never use raw `Schema.getGlobalDescribe()` / `fields.getMap()` from package code — namespace handling is the trap that bites)
 
 **The roster above is a selection, not the whole surface** — other pillars in this document cover `kern.UTIL_AsyncChain`, `kern.UTIL_HttpClient`,

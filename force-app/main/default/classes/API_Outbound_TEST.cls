@@ -6,16 +6,19 @@
  * An "unkeyed" POST or PATCH is one sent without an Idempotency-Key header. With no key, the external system cannot tell
  * a repeat from a new request, so sending it again could do the work twice.
  *
+ * Tests of this class save the org's one encryption key row when a save keeps a hidden value, so they do not run in
+ * parallel with other tests.
+ *
  * @see API_Outbound
  *
  * @author Jason van Beukering
  *
  * @group Web Services
  *
- * @date April 2026, November 2026
+ * @date April 2026, December 2026
  */
 @SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs,PMD.CognitiveComplexity,PMD.CyclomaticComplexity,PMD.NcssCount,PMD.NcssTypeCount')
-@IsTest(seeAllData=false isParallel=true)
+@IsTest(seeAllData=false isParallel=false)
 public class API_Outbound_TEST
 {
 	/**
@@ -180,6 +183,102 @@ public class API_Outbound_TEST
 	private static final String PLATFORM_SUMMARY_PHRASE = 'First exception on row';
 
 	/**
+	 * @description A 16-digit Visa test number that passes the card check, which the shipped card rule hides.
+	 */
+	private static final String VISA_TEST_CARD = '4111111111111111';
+
+	/**
+	 * @description The name of the request parameter that holds the card number in the masking test.
+	 */
+	private static final String CARD_PARAMETER_NAME = 'note';
+
+	/**
+	 * @description A length longer than the request parameters field holds (131,072 characters), so the handler masks
+	 * the parameters itself before the save.
+	 */
+	private static final Integer LONGER_THAN_THE_PARAMETERS_FIELD = 140000;
+
+	/**
+	 * @description A 16-digit number that fails the card check (its last digit is wrong), so the shipped card rule leaves
+	 * it as it is.
+	 */
+	private static final String FAILING_CHECK_TEST_CARD = '4111111111111112';
+
+	/**
+	 * @description The name of a request parameter that the shipped secret-key rule hides by its name.
+	 */
+	private static final String SECRET_PARAMETER_NAME = 'password';
+
+	/**
+	 * @description How many minutes in the past the retry time of a call at Retry lies, so the call is due.
+	 */
+	private static final Integer MINUTES_SINCE_THE_RETRY_TIME = -5;
+
+	/**
+	 * @description How many retries a call at Retry has already used before the test runs it.
+	 */
+	private static final Integer RETRIES_ALREADY_USED = 1;
+
+	/**
+	 * @description How many clean calls the test that counts queries hands to the asynchronous action, one at a time: a
+	 * first call, a call that carries its Reusable Data Protection field and a call read without it.
+	 */
+	private static final Integer CALLS_HANDED_TO_THE_ACTION = 3;
+
+	/**
+	 * @description The handler the kept-value tests send through: a POST that sends the value of its password parameter
+	 * as the request body, so a test can see which value was sent.
+	 */
+	private static final String KEPT_VALUE_SERVICE_NAME = API_Outbound_TEST.SecretSendingOutbound.class.getName();
+
+	/**
+	 * @description A second 16-digit Visa test number that passes the card check, for a second payment of the same
+	 * record with another card.
+	 */
+	private static final String OTHER_VISA_TEST_CARD = '4012888888881881';
+
+	/**
+	 * @description The title, without its file extension, of the file that holds a call's request parameters.
+	 */
+	private static final String REQUEST_PARAMETERS_FILE_TITLE = 'RequestParameters';
+
+	/**
+	 * @description How many days ago a kept value was first kept, so the days it can be used for have passed.
+	 */
+	private static final Integer EXPIRED_FIRST_MOMENT_DAYS_FROM_NOW = -(SVC_EncryptedValue.RETENTION_DAYS + 1);
+
+	/**
+	 * @description The company name of the test user who holds the API Issue Resolver permission set, and so may use Retry
+	 * Selected on an issue.
+	 */
+	private static final String API_ISSUE_RESOLVER_USER_COMPANY = 'API_Outbound_TEST-resolver';
+
+	/**
+	 * @description How many kept calls the list test sends in one run of the dispatcher. A run that sends 100 calls stops
+	 * on the limit of 150 save statements in one transaction, because the dispatcher saves the records of each call on
+	 * their own, about two statements a call. So the test sends the largest list that fits under that limit.
+	 */
+	private static final Integer KEPT_CALLS_IN_ONE_RUN = 70;
+
+	/**
+	 * @description How many times the life of one request uses Retry Selected on the issue of the first send. Each run
+	 * fails.
+	 */
+	private static final Integer RETRY_SELECTED_RUNS = 2;
+
+	/**
+	 * @description How many issues the request of the first card has before it succeeds in the life of one request: the
+	 * issue of the first send and one issue for each Retry Selected run that failed.
+	 */
+	private static final Integer ISSUES_OF_THE_FIRST_CARD = 1 + RETRY_SELECTED_RUNS;
+
+	/**
+	 * @description How many times the life of one request reaches the external system: the first sends of the two cards,
+	 * the two Retry Selected runs and the send that succeeds.
+	 */
+	private static final Integer SENDS_IN_THE_LIFE_OF_ONE_REQUEST = 5;
+
+	/**
 	 * @description Saves the call rows the saved-row tests dispatch, in their own transaction. Then each test's callout
 	 * happens before anything in the test writes.
 	 *
@@ -192,10 +291,18 @@ public class API_Outbound_TEST
 	 *
 	 * An issue holds the Triggering Record ID exactly as the failed call held it. So an issue of a 15-character value
 	 * holds the same 15 characters, not the 18-character form of a record Id.
+	 *
+	 * It also saves a user who holds the API Issue Resolver permission set, for the test that uses Retry Selected. The
+	 * user is saved as the running user in a block of its own, because the platform refuses a save of a user and of
+	 * other records in one step.
 	 */
 	@TestSetup
 	private static void insertTheSavedCallRowsTheTestsDispatch()
 	{
+		System.runAs(new User(Id = UserInfo.getUserId()))
+		{
+			TST_Factory.newUserWithPermissionSet(SEL_Profile.PROFILE_STANDARD_USER, API_ISSUE_RESOLVER_USER_COMPANY, CTRL_RetryApiIssue.API_ISSUE_RESOLVER_PERMISSION_SET_NAME);
+		}
 		insertARowTheScheduledRetryRuns(SavedRowOutbound.class.getName(), null);
 		insertARowTheScheduledRetryRuns(SavedKeySettingPostOutbound.class.getName(), UTIL_Random.randomName());
 		insertARowTheScheduledRetryRuns(SavedRowFailingOutbound.class.getName(), null);
@@ -1736,6 +1843,787 @@ public class API_Outbound_TEST
 	}
 
 	/**
+	 * @description Tests that the issue of a failed call carries `Masked` when the call's request parameters were masked
+	 * in memory before the call was saved. The parameters are longer than their field and hold a card number, so the
+	 * handler masks them itself and sets the call's Reusable Data Protection field. The issue is built from that call in
+	 * memory: the issue the call's failure writes says `Masked`, and so does an issue built again from the same call.
+	 *
+	 * @see API_Outbound.buildOutboundFailureRecord
+	 */
+	@IsTest
+	private static void shouldCarryMaskedToTheIssueOfACallMaskedInMemory()
+	{
+		String serviceName = BadRequestOutbound.class.getName();
+		registerRetryingSetting(serviceName);
+		registerShippedRuleOn(ApiCall__c.RequestParameters__c, SEL_MaskingRule.RULE_MASK_PAYMENT_CARD);
+		API_MockFactory.forService(serviceName).body(UTIL_String.EMPTY_JSON_RESPONSE).statusCode(API_Base.HTTP_BAD_REQUEST).register();
+		String parameterValue = VISA_TEST_CARD + ' ' + 'p'.repeat(LONGER_THAN_THE_PARAMETERS_FIELD);
+
+		Test.startTest();
+		API_Base handler = API_Dispatcher.execute(TST_Factory.newOutboundApiCall(serviceName, UserInfo.getUserId(), CARD_PARAMETER_NAME, parameterValue));
+		Test.stopTest();
+
+		ApiIssue__c rebuiltIssue = API_Outbound.buildOutboundFailureRecord(handler.apiCall, UTIL_Random.randomName());
+		Assert.isFalse(rebuiltIssue.RequestParameters__c.contains(VISA_TEST_CARD), 'Expected the issue to copy the masked parameters');
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, rebuiltIssue.ReusableDataProtection__c,
+				'Expected an issue built from the call in memory to read Masked, got ' + rebuiltIssue.ReusableDataProtection__c);
+		List<ApiIssue__c> storedIssues = new SEL_ApiIssue().query
+				.addField(ApiIssue__c.ReusableDataProtection__c)
+				.condition(ApiIssue__c.ServiceName__c).equals(serviceName)
+				.toList();
+		Assert.areEqual(1, storedIssues.size(), 'Expected one issue, got ' + storedIssues.size());
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, storedIssues[0].ReusableDataProtection__c, 'Expected the stored issue to read Masked, got '
+				+ storedIssues[0].ReusableDataProtection__c);
+	}
+
+	/**
+	 * @description A queued call whose saved parameters hold a hidden card number is not sent. The save masks the number
+	 * and marks the call `Masked`. The shipped flow Invoke Outbound Api Call then hands the saved record to the
+	 * asynchronous action, and the job runs the call.
+	 *
+	 * The call ends Aborted with no retry time and the same retry count, and its error says why it was not sent. Its
+	 * stored parameters, its Reusable Data Protection field and its blank Idempotency-Key stay as they were, so no key is
+	 * made from the masked parameters. The service logs issues, so one issue says the same and reads `Masked`. Keeping is
+	 * switched off, so the value is only masked.
+	 */
+	@IsTest
+	private static void shouldNotSendAQueuedCallWhoseSavedParametersHoldAHiddenValue()
+	{
+		String serviceName = API_PostExample.class.getName();
+		registerShippedRuleOn(ApiCall__c.RequestParameters__c, SEL_MaskingRule.RULE_MASK_PAYMENT_CARD);
+		TST_Factory.newDisabledFeatureFlag(SVC_EncryptedValue.FLAG_KEEP_HIDDEN_VALUES_FOR_REUSE);
+		API_MockFactory.forService(serviceName).body(UTIL_String.EMPTY_JSON_RESPONSE).statusCode(API_Base.HTTP_OK).register();
+
+		Test.startTest();
+		ApiCall__c beforeTheRun = readEveryField(insertPostExampleCall(SEL_ApiCall.STATUS_QUEUED, API_PostExample.PARAMETER_NAME, VISA_TEST_CARD).Id);
+		Test.stopTest();
+
+		assertSavedWithAHiddenValue(beforeTheRun);
+		Assert.isNull(beforeTheRun.IdempotencyKey__c, 'Expected the queued call to have no Idempotency-Key, got ' + beforeTheRun.IdempotencyKey__c);
+		assertRefusedForAHiddenValue(beforeTheRun);
+	}
+
+	/**
+	 * @description A call at Retry whose saved parameters hold a hidden card number is not sent either. The call is read
+	 * back with every field, as the flow Retry Outbound Api Call holds it, and handed to the asynchronous action, as that
+	 * flow does. It ends as a queued call does: Aborted, with the reason, and its stored values unchanged. Keeping is
+	 * switched off, so the value is only masked.
+	 */
+	@IsTest
+	private static void shouldNotSendARetriedCallWhoseSavedParametersHoldAHiddenValue()
+	{
+		String serviceName = API_PostExample.class.getName();
+		registerShippedRuleOn(ApiCall__c.RequestParameters__c, SEL_MaskingRule.RULE_MASK_PAYMENT_CARD);
+		TST_Factory.newDisabledFeatureFlag(SVC_EncryptedValue.FLAG_KEEP_HIDDEN_VALUES_FOR_REUSE);
+		API_MockFactory.forService(serviceName).body(UTIL_String.EMPTY_JSON_RESPONSE).statusCode(API_Base.HTTP_OK).register();
+		ApiCall__c beforeTheRun = readEveryField(insertPostExampleCall(SEL_ApiCall.STATUS_RETRY, API_PostExample.PARAMETER_NAME, VISA_TEST_CARD).Id);
+		assertSavedWithAHiddenValue(beforeTheRun);
+
+		Test.startTest();
+		FLOW_CallApiAsync.invokeApiCallAsynchronously(new List<ApiCall__c> {beforeTheRun});
+		Test.stopTest();
+
+		assertRefusedForAHiddenValue(beforeTheRun);
+	}
+
+	/**
+	 * @description A queued call whose card number a masking rule hides, with keeping switched on, is sent with its real
+	 * value through the shipped flow.
+	 *
+	 * The save masks the number and keeps the real parameters encrypted, so the call says Encrypted. The shipped flow
+	 * Invoke Outbound Api Call then hands the saved record to the asynchronous action, and the background job sends the
+	 * call.
+	 *
+	 * The request the service received carries the card number. The stored call ends Completed and says Masked, its
+	 * parameters show only the mask, and its encrypted field is empty.
+	 */
+	@IsTest
+	private static void sendsAKeptQueuedCallThroughTheShippedFlow()
+	{
+		registerTheKeptValueService(API_Base.HTTP_OK);
+
+		Test.startTest();
+		Id callId = TST_Builder.of(ApiCall__c.SObjectType).withOverrides(buildCallFields(KEPT_VALUE_SERVICE_NAME, SEL_ApiCall.STATUS_QUEUED,
+				new Map<String, String> {SECRET_PARAMETER_NAME => VISA_TEST_CARD})).build().Id;
+		ApiCall__c beforeTheRun = readStoredHiddenValueFields(callId);
+		Test.stopTest();
+
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED, beforeTheRun.ReusableDataProtection__c, 'Expected the saved call to say Encrypted');
+		Assert.isFalse(beforeTheRun.RequestParameters__c.contains(VISA_TEST_CARD), 'Expected the saved parameters to hold the mask');
+		assertSentFromTheKeptValueAndEnded(callId);
+	}
+
+	/**
+	 * @description A call at Retry whose card number a masking rule hides, with keeping switched on, is sent with its
+	 * real value.
+	 *
+	 * The call is read back with every field, as the flow Retry Outbound Api Call holds it, and handed to the
+	 * asynchronous action, as that flow does. The action saves the call at Retrying, and the background job sends it.
+	 *
+	 * Before the job runs, the stored call is at Retrying, still says Encrypted, and its encrypted text has not changed.
+	 * The request the service received carries the card number. The stored call ends Completed and says Masked, its
+	 * parameters show only the mask, and its encrypted field is empty.
+	 */
+	@IsTest
+	private static void sendsAKeptRetryCallAsTheRetryFlowHandsItOver()
+	{
+		registerTheKeptValueService(API_Base.HTTP_OK);
+		ApiCall__c keptCall = insertKeptCall(VISA_TEST_CARD);
+		String encryptedTextBeforeTheAction = keptCall.HiddenRequestParameters__c;
+
+		Test.startTest();
+		FLOW_CallApiAsync.invokeApiCallAsynchronously(new List<ApiCall__c> {keptCall});
+		assertRetryingAndStillKept(keptCall.Id, encryptedTextBeforeTheAction);
+		Test.stopTest();
+
+		assertSentFromTheKeptValueAndEnded(keptCall.Id);
+	}
+
+	/**
+	 * @description A call at Retry whose card number a masking rule hides, with keeping switched on, is sent with its
+	 * real value even when it is handed over without the two fields of its kept value.
+	 *
+	 * The call is read back through the API call selector, which leaves out the Reusable Data Protection field and the
+	 * encrypted field, and handed to the asynchronous action. The action reads both fields from the stored row before it
+	 * saves the call at Retrying, and the background job sends it.
+	 *
+	 * The request the service received carries the card number. The stored call ends Completed and says Masked, its
+	 * parameters show only the mask, and its encrypted field is empty.
+	 */
+	@IsTest
+	private static void sendsAKeptRetryCallHandedOverWithoutItsKeptValueFields()
+	{
+		registerTheKeptValueService(API_Base.HTTP_OK);
+		ApiCall__c keptCall = insertKeptCall(VISA_TEST_CARD);
+		ApiCall__c callWithoutKeptValueFields = (ApiCall__c)new SEL_ApiCall().findById(keptCall.Id);
+		Set<String> loadedFields = callWithoutKeptValueFields.getPopulatedFieldsAsMap().keySet();
+		Assert.isFalse(loadedFields.contains(UTIL_SObjectDescribe.getCachedFieldName(ApiCall__c.ReusableDataProtection__c)),
+				'Expected the selector to leave out the Reusable Data Protection field');
+		Assert.isFalse(loadedFields.contains(UTIL_SObjectDescribe.getCachedFieldName(ApiCall__c.HiddenRequestParameters__c)),
+				'Expected the selector to leave out the encrypted field');
+
+		Test.startTest();
+		FLOW_CallApiAsync.invokeApiCallAsynchronously(new List<ApiCall__c> {callWithoutKeptValueFields});
+		Test.stopTest();
+
+		assertSentFromTheKeptValueAndEnded(keptCall.Id);
+	}
+
+	/**
+	 * @description The check for a hidden value comes before the handler's own validation. A handler that overrides
+	 * performValidation() to accept every call still does not send a call whose saved parameters hold a hidden value.
+	 */
+	@IsTest
+	private static void shouldNotSendAHiddenValueWhenAHandlerOverridesValidation()
+	{
+		String serviceName = ValidationSkippingOutbound.class.getName();
+		registerRetryingSetting(serviceName);
+		API_MockFactory.forService(serviceName).body(UTIL_String.EMPTY_JSON_RESPONSE).statusCode(API_Base.HTTP_OK).register();
+		ApiCall__c beforeTheRun = readEveryField(insertMaskedCall(serviceName).Id);
+
+		Test.startTest();
+		API_Dispatcher.execute(beforeTheRun);
+		Test.stopTest();
+
+		assertRefusedForAHiddenValue(beforeTheRun);
+	}
+
+	/**
+	 * @description A saved call handed straight to the dispatcher is refused for a hidden value as the other entries refuse
+	 * it: no request, Aborted, no retry time, the same retry count and the reason as its first error line.
+	 *
+	 * Its issue is built from the call the framework loaded, and it reads `Masked` too. The issue's parameters are the masked
+	 * parameters of the call, and its first error line says why the call was not sent.
+	 */
+	@IsTest
+	private static void shouldCarryMaskedFromARefusedCallToItsIssue()
+	{
+		String serviceName = API_PostExample.class.getName();
+		registerShippedRuleOn(ApiCall__c.RequestParameters__c, SEL_MaskingRule.RULE_MASK_PAYMENT_CARD);
+		API_MockFactory.forService(serviceName).body(UTIL_String.EMPTY_JSON_RESPONSE).statusCode(API_Base.HTTP_OK).register();
+		ApiCall__c beforeTheRun = readEveryField(insertPostExampleCall(SEL_ApiCall.STATUS_FAILED, API_PostExample.PARAMETER_NAME, VISA_TEST_CARD).Id);
+		assertSavedWithAHiddenValue(beforeTheRun);
+
+		Test.startTest();
+		API_Dispatcher.execute(beforeTheRun);
+		Test.stopTest();
+
+		assertRefusedForAHiddenValue(beforeTheRun);
+		ApiIssue__c issue = readTheOneIssue(serviceName);
+		Assert.areEqual(beforeTheRun.RequestParameters__c, issue.RequestParameters__c, 'Expected the issue to hold the masked parameters of the call');
+	}
+
+	/**
+	 * @description What worked before still works: a call whose stored response held a hidden value, and whose
+	 * parameters are clean, is retried and sent. A value hidden in the logged response does not mark the call.
+	 */
+	@IsTest
+	private static void shouldStillRetryACallWhoseResponseAloneHeldAHiddenValue()
+	{
+		String serviceName = API_PostExample.class.getName();
+		registerShippedRuleOn(ApiCall__c.Response__c, SEL_MaskingRule.RULE_MASK_PAYMENT_CARD);
+		API_MockFactory.forService(serviceName).body(UTIL_String.EMPTY_JSON_RESPONSE).statusCode(API_Base.HTTP_OK).register();
+		Map<SObjectField, Object> fields = buildPostExampleCallFields(SEL_ApiCall.STATUS_RETRY, API_PostExample.PARAMETER_NAME, UTIL_Random.randomName());
+		fields.put(ApiCall__c.Response__c, VISA_TEST_CARD);
+		ApiCall__c storedCall = readEveryField(TST_Builder.of(ApiCall__c.SObjectType).withOverrides(fields).build().Id);
+		Assert.isFalse(storedCall.Response__c.contains(VISA_TEST_CARD), 'Expected the stored response to be masked');
+		Assert.isNull(storedCall.ReusableDataProtection__c, 'Expected the call not to be marked, got ' + storedCall.ReusableDataProtection__c);
+
+		Test.startTest();
+		API_Dispatcher.execute(storedCall);
+		Test.stopTest();
+
+		Assert.areEqual(1, API_MockFactory.getInvocationCount(serviceName), 'Expected the call to be sent once');
+		SEL_ApiCall.assertServiceCompleted(serviceName);
+	}
+
+	/**
+	 * @description A clean queued call goes through the shipped flow as before. Its parameter holds a 16-digit number that
+	 * fails the card check, so the card rule hides nothing, the call is not marked, and it is sent and ends Completed.
+	 */
+	@IsTest
+	private static void shouldSendACleanQueuedCallThroughTheShippedFlow()
+	{
+		String serviceName = API_PostExample.class.getName();
+		registerShippedRuleOn(ApiCall__c.RequestParameters__c, SEL_MaskingRule.RULE_MASK_PAYMENT_CARD);
+		API_MockFactory.forService(serviceName).body(UTIL_String.EMPTY_JSON_RESPONSE).statusCode(API_Base.HTTP_OK).register();
+
+		Test.startTest();
+		ApiCall__c beforeTheRun = readEveryField(insertPostExampleCall(SEL_ApiCall.STATUS_QUEUED, API_PostExample.PARAMETER_NAME, FAILING_CHECK_TEST_CARD).Id);
+		Test.stopTest();
+
+		Assert.isTrue(beforeTheRun.RequestParameters__c.contains(FAILING_CHECK_TEST_CARD), 'Expected the number to be stored as it is');
+		Assert.isNull(beforeTheRun.ReusableDataProtection__c, 'Expected the call not to be marked, got ' + beforeTheRun.ReusableDataProtection__c);
+		Assert.areEqual(1, API_MockFactory.getInvocationCount(serviceName), 'Expected the call to be sent once');
+		SEL_ApiCall.assertServiceCompleted(serviceName);
+	}
+
+	/**
+	 * @description A clean call at Retry, read back with every field and handed to the asynchronous action as the flow
+	 * Retry Outbound Api Call hands it, is sent and ends Completed. The call carries its Reusable Data Protection field, so
+	 * reading that field again costs no query: the same action given a clean call read without the field costs exactly one
+	 * query more. A first action runs before both, so the settings each action reads are already cached.
+	 */
+	@IsTest
+	private static void shouldSendACleanRetryCallAsTheRetryFlowHandsItOver()
+	{
+		String serviceName = API_PostExample.class.getName();
+		API_MockFactory.forService(serviceName).body(UTIL_String.EMPTY_JSON_RESPONSE).statusCode(API_Base.HTTP_OK).register();
+		ApiCall__c firstCall = readEveryField(insertPostExampleCall(SEL_ApiCall.STATUS_RETRY, API_PostExample.PARAMETER_NAME, UTIL_Random.randomName()).Id);
+		ApiCall__c callWithTheField = readEveryField(insertPostExampleCall(SEL_ApiCall.STATUS_RETRY, API_PostExample.PARAMETER_NAME, UTIL_Random.randomName()).Id);
+		Id callWithoutTheFieldId = insertPostExampleCall(SEL_ApiCall.STATUS_RETRY, API_PostExample.PARAMETER_NAME, UTIL_Random.randomName()).Id;
+		ApiCall__c callWithoutTheField = (ApiCall__c)new SEL_ApiCall().findById(callWithoutTheFieldId);
+
+		Test.startTest();
+		FLOW_CallApiAsync.invokeApiCallAsynchronously(new List<ApiCall__c> {firstCall});
+		Integer queriesBefore = UTIL_Limits.soqlQueries().used();
+		FLOW_CallApiAsync.invokeApiCallAsynchronously(new List<ApiCall__c> {callWithTheField});
+		Integer queriesWithTheField = UTIL_Limits.soqlQueries().used() - queriesBefore;
+		queriesBefore = UTIL_Limits.soqlQueries().used();
+		FLOW_CallApiAsync.invokeApiCallAsynchronously(new List<ApiCall__c> {callWithoutTheField});
+		Integer queriesWithoutTheField = UTIL_Limits.soqlQueries().used() - queriesBefore;
+		Test.stopTest();
+
+		Assert.areEqual(queriesWithTheField + 1, queriesWithoutTheField, 'Expected only the call read without the field to cost one query more, got '
+				+ queriesWithTheField + ' and ' + queriesWithoutTheField);
+		Assert.areEqual(CALLS_HANDED_TO_THE_ACTION, API_MockFactory.getInvocationCount(serviceName), 'Expected each call to be sent once');
+		Assert.areEqual(CALLS_HANDED_TO_THE_ACTION, SEL_ApiCall.assertServiceCompleted(serviceName).size(), 'Expected every call to end Completed');
+	}
+
+	/**
+	 * @description What worked before still works: code saves a call whose parameter named password holds a value, and
+	 * then sends the call from the same record in memory. The save masks the stored row and marks it `Masked`, but the
+	 * record in memory still holds the real value and a blank field. The framework goes by the record it is handed, so the
+	 * call is sent with the real value. Keeping is switched off, so the value is only masked.
+	 */
+	@IsTest
+	private static void shouldSendTheRealValueFromTheCopyInMemoryAfterTheSaveMaskedIt()
+	{
+		String serviceName = SecretSendingOutbound.class.getName();
+		registerRetryingSetting(serviceName);
+		registerShippedRuleOn(ApiCall__c.RequestParameters__c, SEL_MaskingRule.RULE_MASK_SECRET_KEYS);
+		TST_Factory.newDisabledFeatureFlag(SVC_EncryptedValue.FLAG_KEEP_HIDDEN_VALUES_FOR_REUSE);
+		API_MockFactory.forService(serviceName).body(UTIL_String.EMPTY_JSON_RESPONSE).statusCode(API_Base.HTTP_OK).register();
+		String secretValue = UTIL_Random.randomName();
+		ApiCall__c callInMemory = (ApiCall__c)TST_Builder.of(ApiCall__c.SObjectType)
+				.withOverrides(buildCallFields(serviceName, SEL_ApiCall.STATUS_BATCHED, new Map<String, String> {SECRET_PARAMETER_NAME => secretValue}))
+				.build();
+		ApiCall__c storedCall = readEveryField(callInMemory.Id);
+		Assert.isFalse(storedCall.RequestParameters__c.contains(secretValue), 'Expected the stored parameters to be masked');
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, storedCall.ReusableDataProtection__c, 'Expected the stored row to read Masked');
+		Assert.isTrue(callInMemory.RequestParameters__c.contains(secretValue), 'Expected the record in memory to hold the real value');
+		Assert.isNull(callInMemory.ReusableDataProtection__c, 'Expected the record in memory to have a blank field');
+
+		Test.startTest();
+		API_Dispatcher.execute(callInMemory);
+		Test.stopTest();
+
+		Assert.areEqual(1, API_MockFactory.getInvocationCount(serviceName), 'Expected the call to be sent once');
+		Assert.isTrue(API_MockFactory.lastRequestContains(serviceName, secretValue), 'Expected the request sent to carry the real value');
+	}
+
+	/**
+	 * @description The save of a call changes the stored row, never the call the handler holds in memory. A kept call
+	 * (one whose real parameters were kept encrypted on the record) is sent and ends Completed. The save of a call at its
+	 * end empties its encrypted field and makes it say Masked on the stored row. The handler's call in memory still says
+	 * Encrypted and still holds the encrypted text it was given.
+	 */
+	@IsTest
+	private static void theHandlersCallIsNotChangedByItsOwnSave()
+	{
+		registerTheKeptValueService(API_Base.HTTP_OK);
+		ApiCall__c keptCall = insertKeptCall(VISA_TEST_CARD);
+		String encryptedTextBeforeTheRun = keptCall.HiddenRequestParameters__c;
+
+		Test.startTest();
+		API_Base handler = API_Dispatcher.execute(keptCall);
+		Test.stopTest();
+
+		ApiCall__c storedCall = readStoredHiddenValueFields(keptCall.Id);
+		Assert.areEqual(SEL_ApiCall.STATUS_COMPLETED, storedCall.Status__c, 'Expected the call to end Completed, got ' + storedCall.Status__c);
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, storedCall.ReusableDataProtection__c, 'Expected the stored row to say Masked');
+		Assert.isNull(storedCall.HiddenRequestParameters__c, 'Expected the encrypted field of the stored row to be empty');
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED, handler.apiCall.ReusableDataProtection__c,
+				'Expected the call in memory to still say Encrypted');
+		Assert.areEqual(encryptedTextBeforeTheRun, handler.apiCall.HiddenRequestParameters__c, 'Expected the call in memory to keep its encrypted text');
+	}
+
+	/**
+	 * @description A kept call is sent with its real value: the request body holds the card number. The stored call
+	 * still shows the mask, never the card number.
+	 */
+	@IsTest
+	private static void sendsTheRealValueOfAKeptCall()
+	{
+		registerTheKeptValueService(API_Base.HTTP_OK);
+		ApiCall__c keptCall = insertKeptCall(VISA_TEST_CARD);
+
+		Test.startTest();
+		API_Dispatcher.execute(keptCall);
+		Test.stopTest();
+
+		Assert.isTrue(API_MockFactory.lastRequestContains(KEPT_VALUE_SERVICE_NAME, VISA_TEST_CARD), 'Expected the request sent to carry the real card number');
+		ApiCall__c storedCall = readStoredHiddenValueFields(keptCall.Id);
+		Assert.areEqual(SEL_ApiCall.STATUS_COMPLETED, storedCall.Status__c, 'Expected the call to end Completed, got ' + storedCall.Status__c);
+		Assert.isFalse(storedCall.RequestParameters__c.contains(VISA_TEST_CARD), 'Expected the stored parameters to show the mask');
+	}
+
+	/**
+	 * @description After a kept call is sent, the handler writes the stored mask back, not the parameters it sent. The
+	 * external system asks to be called later, so the call stays at Retry: it still says Encrypted, and its parameters
+	 * and its encrypted text are the ones it was saved with, so the save did not keep the value again.
+	 */
+	@IsTest
+	private static void writesTheMaskBackAfterAKeptSend()
+	{
+		registerTheKeptValueService(API_Base.HTTP_SERVICE_UNAVAILABLE);
+		ApiCall__c keptCall = insertKeptCall(VISA_TEST_CARD);
+		String maskBeforeTheRun = keptCall.RequestParameters__c;
+		String encryptedTextBeforeTheRun = keptCall.HiddenRequestParameters__c;
+
+		Test.startTest();
+		API_Dispatcher.execute(keptCall);
+		Test.stopTest();
+
+		ApiCall__c storedCall = readStoredHiddenValueFields(keptCall.Id);
+		Assert.areEqual(SEL_ApiCall.STATUS_RETRY, storedCall.Status__c, 'Expected the call to wait for its next retry, got ' + storedCall.Status__c);
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED, storedCall.ReusableDataProtection__c, 'Expected the call to still say Encrypted');
+		Assert.areEqual(maskBeforeTheRun, storedCall.RequestParameters__c, 'Expected the stored mask to be written back');
+		Assert.areEqual(encryptedTextBeforeTheRun, storedCall.HiddenRequestParameters__c, 'Expected the encrypted text to stay as it was saved');
+	}
+
+	/**
+	 * @description The file Kern makes for the request parameters of a kept call holds the mask, never the parameters it
+	 * sent. The test asks for a file for every payload. The call stays at Retry and still says Encrypted: making the file
+	 * did not mark it Masked.
+	 */
+	@IsTest
+	private static void putsTheMaskInTheLongPayloadFile()
+	{
+		registerTheKeptValueService(API_Base.HTTP_SERVICE_UNAVAILABLE);
+		ApiCall__c keptCall = insertKeptCall(VISA_TEST_CARD);
+		String maskBeforeTheRun = keptCall.RequestParameters__c;
+		API_Base.simulateStoreToFile = true;
+
+		Test.startTest();
+		API_Dispatcher.execute(keptCall);
+		Test.stopTest();
+
+		String fileText;
+		for(ContentVersion version : new SEL_ContentVersion().findByFirstPublishLocationId(keptCall.Id))
+		{
+			fileText = version.Title.startsWith(REQUEST_PARAMETERS_FILE_TITLE) ? version.VersionData.toString() : fileText;
+		}
+		Assert.areEqual(maskBeforeTheRun, fileText, 'Expected the request parameters file to hold the mask');
+		ApiCall__c storedCall = readStoredHiddenValueFields(keptCall.Id);
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED, storedCall.ReusableDataProtection__c, 'Expected the call to still say Encrypted');
+	}
+
+	/**
+	 * @description The issue of a kept call that failed gets the three fields the call started with: the mask, Encrypted
+	 * and the encrypted text. The call ends Failed, so its own save empties its encrypted field and makes it say Masked;
+	 * the issue keeps its own encrypted text.
+	 */
+	@IsTest
+	private static void givesTheIssueTheFieldsTheCallStartedWith()
+	{
+		registerTheKeptValueService(API_Base.HTTP_BAD_REQUEST);
+		ApiCall__c keptCall = insertKeptCall(VISA_TEST_CARD);
+		String maskBeforeTheRun = keptCall.RequestParameters__c;
+		String encryptedTextBeforeTheRun = keptCall.HiddenRequestParameters__c;
+
+		Test.startTest();
+		API_Dispatcher.execute(keptCall);
+		Test.stopTest();
+
+		ApiCall__c storedCall = readStoredHiddenValueFields(keptCall.Id);
+		Assert.areEqual(SEL_ApiCall.STATUS_FAILED, storedCall.Status__c, 'Expected the call to end Failed, got ' + storedCall.Status__c);
+		Assert.isNull(storedCall.HiddenRequestParameters__c, 'Expected the encrypted field of the failed call to be emptied');
+		ApiIssue__c issue = readTheOneIssueWithHiddenValueFields(KEPT_VALUE_SERVICE_NAME);
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED, issue.ReusableDataProtection__c, 'Expected the issue to say Encrypted');
+		Assert.areEqual(maskBeforeTheRun, issue.RequestParameters__c, 'Expected the issue to hold the mask');
+		Assert.areEqual(encryptedTextBeforeTheRun, issue.HiddenRequestParameters__c, 'Expected the issue to hold the encrypted text the call started with');
+	}
+
+	/**
+	 * @description The issue of a call sent from memory that failed is built from the call: it gets the parameters the
+	 * handler serialised and a blank Reusable Data Protection field, and its own save hides the card number and keeps
+	 * the real parameters encrypted on the issue, with their keyed fingerprint.
+	 */
+	@IsTest
+	private static void keepsTheIssueOfAFirstSendFromMemory()
+	{
+		registerTheKeptValueService(API_Base.HTTP_BAD_REQUEST);
+		String realParameters = buildKeptValueParameters(VISA_TEST_CARD);
+
+		Test.startTest();
+		API_Dispatcher.execute(TST_Factory.newOutboundApiCall(KEPT_VALUE_SERVICE_NAME, UserInfo.getUserId(), new Map<String, String> {SECRET_PARAMETER_NAME => VISA_TEST_CARD}));
+		Test.stopTest();
+
+		ApiIssue__c issue = readTheOneIssueWithHiddenValueFields(KEPT_VALUE_SERVICE_NAME);
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED, issue.ReusableDataProtection__c, 'Expected the issue to say Encrypted');
+		Assert.isFalse(issue.RequestParameters__c.contains(VISA_TEST_CARD), 'Expected the issue to hold the mask');
+		SVC_EncryptedValue.OpeningResult opened = SVC_EncryptedValue.openKeptValue(issue.HiddenRequestParameters__c, issue, ApiIssue__c.RequestParameters__c,
+				SVC_EncryptedValue.readKey());
+		Assert.areEqual(SVC_EncryptedValue.OpeningOutcome.OPENED, opened.outcome, 'Expected the kept value of the issue to open');
+		Assert.areEqual(realParameters, opened.keptValue.realText, 'Expected the issue to keep the parameters the handler serialised');
+		Assert.areEqual(SVC_EncryptedValue.buildRequestFingerprint(realParameters), issue.RequestParametersHash__c, 'Expected the keyed fingerprint');
+	}
+
+	/**
+	 * @description The issue of a kept call that failed gets the keyed fingerprint of the parameters the handler sent
+	 * (the text it serialised, before the mask was written back), never the plain hash of the mask.
+	 */
+	@IsTest
+	private static void givesTheIssueOfAKeptCallTheKeyedFingerprint()
+	{
+		registerTheKeptValueService(API_Base.HTTP_BAD_REQUEST);
+		ApiCall__c keptCall = insertKeptCall(VISA_TEST_CARD);
+		String expectedFingerprint = SVC_EncryptedValue.buildRequestFingerprint(buildKeptValueParameters(VISA_TEST_CARD));
+
+		Test.startTest();
+		API_Dispatcher.execute(keptCall);
+		Test.stopTest();
+
+		Assert.isNotNull(expectedFingerprint, 'Expected the org to have a key, so a keyed fingerprint can be made');
+		ApiIssue__c issue = readTheOneIssueWithHiddenValueFields(KEPT_VALUE_SERVICE_NAME);
+		Assert.areEqual(expectedFingerprint, issue.RequestParametersHash__c, 'Expected the keyed fingerprint of the parameters sent');
+	}
+
+	/**
+	 * @description An issue that says Encrypted gets no fingerprint when the handler did not read the real text. Here
+	 * two kept calls fail without it: one whose period ended, so it is refused at the read, and one whose handler throws
+	 * before it reads its call. Both issues say Encrypted and have a blank fingerprint, never the plain hash of the mask.
+	 */
+	@IsTest
+	private static void leavesTheFingerprintBlankWithoutTheRealText()
+	{
+		String throwingServiceName = ThrowsBeforeReadingOutbound.class.getName();
+		registerTheKeptValueService(API_Base.HTTP_OK);
+		ApiCall__c expiredCall = insertKeptCall(VISA_TEST_CARD);
+		makeThePeriodEnd(expiredCall, buildKeptValueParameters(VISA_TEST_CARD));
+		ApiCall__c unreadCall = insertKeptCall(throwingServiceName, UserInfo.getUserId(), VISA_TEST_CARD);
+
+		Test.startTest();
+		API_Dispatcher.execute(new List<ApiCall__c> {expiredCall, unreadCall});
+		Test.stopTest();
+
+		for(String serviceName : new List<String> {KEPT_VALUE_SERVICE_NAME, throwingServiceName})
+		{
+			ApiIssue__c issue = readTheOneIssueWithHiddenValueFields(serviceName);
+			Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED, issue.ReusableDataProtection__c, 'Expected the issue of ' + serviceName
+					+ ' to say Encrypted');
+			Assert.isNull(issue.RequestParametersHash__c, 'Expected no fingerprint on the issue of ' + serviceName + ', got ' + issue.RequestParametersHash__c);
+		}
+	}
+
+	/**
+	 * @description An issue that only says Masked keeps the fingerprint it had before: the plain hash of the parameters
+	 * it holds. The call was refused, because a rule hid a value that was not kept.
+	 */
+	@IsTest
+	private static void keepsThePlainFingerprintForAMaskedIssue()
+	{
+		registerTheKeptValueService(API_Base.HTTP_OK);
+		ApiCall__c maskedCall = readEveryField(insertMaskedCall(KEPT_VALUE_SERVICE_NAME).Id);
+
+		Test.startTest();
+		API_Dispatcher.execute(maskedCall);
+		Test.stopTest();
+
+		ApiIssue__c issue = readTheOneIssueWithHiddenValueFields(KEPT_VALUE_SERVICE_NAME);
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, issue.ReusableDataProtection__c, 'Expected the issue to say Masked');
+		Assert.areEqual(API_Outbound.buildRequestParametersHash(maskedCall.RequestParameters__c), issue.RequestParametersHash__c, 'Expected the plain fingerprint');
+	}
+
+	/**
+	 * @description A kept call that succeeds closes the open issues of the same request whichever fingerprint they hold:
+	 * the plain one or the keyed one, both made from the parameters it sent. The call's Triggering Record ID is a record
+	 * Id, so the issues are found by that Id.
+	 */
+	@IsTest
+	private static void closesTheIssuesOfTheSameRequestByEitherFingerprint()
+	{
+		registerTheKeptValueService(API_Base.HTTP_OK);
+		ApiCall__c keptCall = insertKeptCall(VISA_TEST_CARD);
+		String realParameters = buildKeptValueParameters(VISA_TEST_CARD);
+		List<ApiIssue__c> issues = insertOpenIssues(UserInfo.getUserId(), new List<Object>
+		{
+				API_Outbound.buildRequestParametersHash(realParameters), SVC_EncryptedValue.buildRequestFingerprint(realParameters)
+		});
+
+		Test.startTest();
+		API_Dispatcher.execute(keptCall);
+		Test.stopTest();
+
+		assertOnlyTheseIssuesStayOpen(issues, new Set<Integer>());
+	}
+
+	/**
+	 * @description A kept call whose Triggering Record ID is a record Id in its short form of 15 characters closes the
+	 * open issues of the same request by either fingerprint, both those that hold the 18-character form of the Id and
+	 * those that hold the same 15 characters.
+	 */
+	@IsTest
+	private static void closesTheIssuesOfTheSameRequestByEitherFingerprintForAShortRecordId()
+	{
+		registerTheKeptValueService(API_Base.HTTP_OK);
+		String fullRecordId = UserInfo.getUserId();
+		String shortRecordId = fullRecordId.left(SEL_ApiCall.SHORT_RECORD_ID_LENGTH);
+		ApiCall__c keptCall = insertKeptCall(KEPT_VALUE_SERVICE_NAME, shortRecordId, VISA_TEST_CARD);
+		String realParameters = buildKeptValueParameters(VISA_TEST_CARD);
+		String plainFingerprint = API_Outbound.buildRequestParametersHash(realParameters);
+		String keyedFingerprint = SVC_EncryptedValue.buildRequestFingerprint(realParameters);
+		List<ApiIssue__c> issues = new List<ApiIssue__c>();
+		issues.addAll(insertOpenIssues(shortRecordId, new List<Object> {plainFingerprint, keyedFingerprint}));
+		issues.addAll(insertOpenIssues(fullRecordId, new List<Object> {keyedFingerprint}));
+
+		Test.startTest();
+		API_Dispatcher.execute(keptCall);
+		Test.stopTest();
+
+		assertOnlyTheseIssuesStayOpen(issues, new Set<Integer>());
+	}
+
+	/**
+	 * @description Two payments of one record, with two different cards, have two different keyed fingerprints. The
+	 * kept call of the first card succeeds and closes its own issue; the issue of the second card stays open, unsent.
+	 */
+	@IsTest
+	private static void leavesTheIssueOfAnotherHiddenValueOpen()
+	{
+		registerTheKeptValueService(API_Base.HTTP_OK);
+		ApiCall__c keptCall = insertKeptCall(VISA_TEST_CARD);
+		List<ApiIssue__c> issues = insertOpenIssues(UserInfo.getUserId(), new List<Object>
+		{
+				SVC_EncryptedValue.buildRequestFingerprint(buildKeptValueParameters(VISA_TEST_CARD)),
+				SVC_EncryptedValue.buildRequestFingerprint(buildKeptValueParameters(OTHER_VISA_TEST_CARD))
+		});
+
+		Test.startTest();
+		API_Dispatcher.execute(keptCall);
+		Test.stopTest();
+
+		assertOnlyTheseIssuesStayOpen(issues, new Set<Integer> {1});
+	}
+
+	/**
+	 * @description In an org with no key, a call that succeeds looks up only the plain fingerprint of its parameters. A
+	 * keyed fingerprint it cannot make is left out, never looked up as blank: the issue of the same record with no
+	 * fingerprint stays open. Nothing in the test hides a value, so no key is made.
+	 */
+	@IsTest
+	private static void looksUpOnlyThePlainFingerprintWithoutAKey()
+	{
+		registerTheResolvingServiceWithoutRules();
+		String parameterValue = UTIL_Random.randomName();
+		List<ApiIssue__c> issues = insertOpenIssues(UserInfo.getUserId(), new List<Object>
+		{
+				API_Outbound.buildRequestParametersHash(buildKeptValueParameters(parameterValue)), null
+		});
+
+		Test.startTest();
+		API_Dispatcher.execute(TST_Factory.newOutboundApiCall(KEPT_VALUE_SERVICE_NAME, UserInfo.getUserId(), new Map<String, String> {SECRET_PARAMETER_NAME => parameterValue}));
+		Test.stopTest();
+
+		Assert.isNull(SVC_EncryptedValue.readKey(), 'Expected the org to have no key');
+		SEL_ApiCall.assertServiceCompleted(KEPT_VALUE_SERVICE_NAME);
+		assertOnlyTheseIssuesStayOpen(issues, new Set<Integer> {1});
+	}
+
+	/**
+	 * @description A call with no parameters that succeeds closes the open issue of the same record and service that
+	 * has no fingerprint, as before.
+	 */
+	@IsTest
+	private static void closesAnIssueWithNoFingerprintOnASuccessWithNoParameters()
+	{
+		registerTheResolvingServiceWithoutRules();
+		List<ApiIssue__c> issues = insertOpenIssues(UserInfo.getUserId(), new List<Object> {null});
+
+		Test.startTest();
+		API_Dispatcher.execute(TST_Factory.newOutboundApiCall(KEPT_VALUE_SERVICE_NAME, UserInfo.getUserId()));
+		Test.stopTest();
+
+		assertOnlyTheseIssuesStayOpen(issues, new Set<Integer>());
+	}
+
+	/**
+	 * @description A list of kept calls (calls whose card number a masking rule hid, with the real parameters kept
+	 * encrypted on the call) is sent in one run of the dispatcher. Each call is sent from its real value and ends
+	 * Completed. The save at the end of each call empties its encrypted field and makes it say Masked, and its stored
+	 * parameters still show the mask.
+	 *
+	 * The list is the largest that fits in one transaction (see KEPT_CALLS_IN_ONE_RUN), not the 100 calls one background
+	 * job may send. This test runs with Resolve Issues off. The save of this test makes the org's encryption key. In the
+	 * transaction that made the key, the key is read from the database each time it is needed, so each call that also
+	 * closes issues costs three queries. This many such calls would pass the limit of 100 queries. The life of one
+	 * request proves that a success closes issues.
+	 */
+	@IsTest
+	private static void sendsAListOfKeptCallsFromTheirRealValues()
+	{
+		registerTheKeptValueService(API_Base.HTTP_OK, new Map<SObjectField, Object> {ApiSetting__mdt.ResolveIssues__c => false});
+		Map<SObjectField, Object> fields = buildCallFields(KEPT_VALUE_SERVICE_NAME, SEL_ApiCall.STATUS_RETRY,
+				new Map<String, String> {SECRET_PARAMETER_NAME => VISA_TEST_CARD});
+		Set<Id> callIds = UTIL_SObject.extractIds(TST_Builder.of(ApiCall__c.SObjectType).withCount(KEPT_CALLS_IN_ONE_RUN).withOverrides(fields).buildList());
+		List<ApiCall__c> keptCalls = readEveryField(callIds);
+
+		Test.startTest();
+		API_Dispatcher.execute(keptCalls);
+		Test.stopTest();
+
+		Assert.areEqual(KEPT_CALLS_IN_ONE_RUN, API_MockFactory.getInvocationCount(KEPT_VALUE_SERVICE_NAME), 'Expected every kept call to be sent once');
+		Assert.isTrue(API_MockFactory.lastRequestContains(KEPT_VALUE_SERVICE_NAME, VISA_TEST_CARD), 'Expected the request sent to carry the real card number');
+		List<ApiCall__c> storedCalls = readStoredHiddenValueFields(callIds);
+		Assert.areEqual(KEPT_CALLS_IN_ONE_RUN, storedCalls.size(), 'Expected every call to be found');
+		for(ApiCall__c storedCall : storedCalls)
+		{
+			Assert.areEqual(SEL_ApiCall.STATUS_COMPLETED, storedCall.Status__c, 'Expected every call to end Completed, got ' + storedCall.Status__c);
+			Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, storedCall.ReusableDataProtection__c, 'Expected every call to say Masked at its end');
+			Assert.isNull(storedCall.HiddenRequestParameters__c, 'Expected the encrypted field of every call to be emptied at its end');
+			Assert.isFalse(storedCall.RequestParameters__c.contains(VISA_TEST_CARD), 'Expected the stored parameters of every call to show the mask');
+		}
+	}
+
+	/**
+	 * @description The life of one payment whose card number a masking rule hides, from its first send to its success.
+	 *
+	 * 1. The first send fails. Its issue keeps the real parameters encrypted, with a fingerprint made with the org's key
+	 *    from the parameters as the issue's save received them.
+	 * 2. Retry Selected of that issue fails, twice. Each new call is sent from the kept value. Each logs an issue whose
+	 *    fingerprint the handler makes with the org's key from the parameters it sent. Those are the same parameters, so
+	 *    all three issues of the payment have the same fingerprint.
+	 * 3. The same payment is sent again from its source and succeeds. It closes every open issue of the payment, and the
+	 *    save that closes an issue empties its encrypted field and makes it say Masked.
+	 *
+	 * A second payment of the same record with another card fails at its first send too. Its issue has another
+	 * fingerprint, so it stays open with its kept value.
+	 *
+	 * The platform refuses a callout after the test has saved a record in the same part of the test. So the first sends
+	 * run inside the test's limits block, the two Retry Selected runs in the background jobs that run when the block
+	 * ends, and the send that succeeds after the block.
+	 *
+	 * The block runs as a user with the API Issue Resolver permission set, because Retry Selected and its background
+	 * jobs need it. The payments are for a record no other call of the test names, because a background job of Retry
+	 * Selected skips a request while another call for its record is still in progress.
+	 */
+	@IsTest
+	private static void closesEveryIssueOfOneRequestAtTheEndOfItsLife()
+	{
+		registerTheKeptValueService(API_Base.HTTP_BAD_REQUEST, new Map<SObjectField, Object> {ApiSetting__mdt.RetryIssues__c => true});
+		User resolver = new SEL_User().findByCompanyName(API_ISSUE_RESOLVER_USER_COMPANY);
+		Id paymentRecordId = UTIL_Random.randomId(Foobar__c.SObjectType);
+
+		String firstCardFingerprint;
+		String otherCardFingerprint;
+
+		System.runAs(resolver)
+		{
+			Test.startTest();
+			API_Dispatcher.execute(new List<ApiCall__c> {newKeptValueCall(paymentRecordId, VISA_TEST_CARD), newKeptValueCall(paymentRecordId, OTHER_VISA_TEST_CARD)});
+			firstCardFingerprint = SVC_EncryptedValue.buildRequestFingerprint(buildKeptValueParameters(VISA_TEST_CARD));
+			otherCardFingerprint = SVC_EncryptedValue.buildRequestFingerprint(buildKeptValueParameters(OTHER_VISA_TEST_CARD));
+			Assert.areNotEqual(firstCardFingerprint, otherCardFingerprint, 'Expected the two cards to give two fingerprints');
+			ApiIssue__c firstIssue = findTheOneIssueWithFingerprint(firstCardFingerprint);
+			Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED, firstIssue.ReusableDataProtection__c, 'Expected the first issue to say Encrypted');
+			for(Integer run = 1; run <= RETRY_SELECTED_RUNS; run++)
+			{
+				Integer queuedCount = CTRL_RetryApiIssue.scheduleBulkRetryOfIssues(new Set<Id> {firstIssue.Id}).queuedCount;
+				Assert.areEqual(1, queuedCount, 'Expected Retry Selected run ' + run + ' to queue the first issue, got ' + queuedCount);
+			}
+			Test.stopTest();
+		}
+
+		List<ApiIssue__c> firstCardIssues = findIssuesWithFingerprint(firstCardFingerprint);
+		Assert.areEqual(ISSUES_OF_THE_FIRST_CARD, firstCardIssues.size(), 'Expected each failed send of the first card to log an issue with the same fingerprint');
+		for(ApiIssue__c issue : firstCardIssues)
+		{
+			Assert.areEqual(SEL_ApiIssue.STATUS_OPEN, issue.Status__c, 'Expected every issue of the first card to be open before the success');
+			Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED, issue.ReusableDataProtection__c, 'Expected every issue of the first card to say Encrypted');
+		}
+		API_MockFactory.forService(KEPT_VALUE_SERVICE_NAME).body(UTIL_String.EMPTY_JSON_RESPONSE).statusCode(API_Base.HTTP_OK).register();
+		API_Dispatcher.execute(newKeptValueCall(paymentRecordId, VISA_TEST_CARD));
+
+		Assert.areEqual(SENDS_IN_THE_LIFE_OF_ONE_REQUEST, API_MockFactory.getInvocationCount(KEPT_VALUE_SERVICE_NAME), 'Expected every send to reach the service');
+		Assert.isTrue(API_MockFactory.lastRequestContains(KEPT_VALUE_SERVICE_NAME, VISA_TEST_CARD), 'Expected the last request sent to carry the real card number');
+		List<ApiIssue__c> closedIssues = findIssuesWithFingerprint(firstCardFingerprint);
+		Assert.areEqual(ISSUES_OF_THE_FIRST_CARD, closedIssues.size(), 'Expected the read to return every issue of the first card');
+		for(ApiIssue__c issue : closedIssues)
+		{
+			Assert.areEqual(SEL_ApiIssue.STATUS_RESOLVED, issue.Status__c, 'Expected the success to close every issue of the first card');
+			Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, issue.ReusableDataProtection__c, 'Expected every closed issue to say Masked');
+			Assert.isNull(issue.HiddenRequestParameters__c, 'Expected the encrypted field of every closed issue to be emptied');
+		}
+		ApiIssue__c otherIssue = findTheOneIssueWithFingerprint(otherCardFingerprint);
+		Assert.areEqual(SEL_ApiIssue.STATUS_OPEN, otherIssue.Status__c, 'Expected the issue of the other card to stay open');
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED, otherIssue.ReusableDataProtection__c, 'Expected the issue of the other card to say Encrypted');
+		Assert.isNotNull(otherIssue.HiddenRequestParameters__c, 'Expected the issue of the other card to keep its encrypted parameters');
+	}
+
+	/**
+	 * @description A kept call whose period has ended is not sent. It ends Aborted, and its error says the kept value
+	 * can no longer be used (the label HiddenValue_NoLongerUsableReason), not that no real value is stored.
+	 */
+	@IsTest
+	private static void abortsAKeptCallPastItsPeriodWithTheSecondMessage()
+	{
+		registerTheKeptValueService(API_Base.HTTP_OK);
+		ApiCall__c keptCall = insertKeptCall(VISA_TEST_CARD);
+		makeThePeriodEnd(keptCall, buildKeptValueParameters(VISA_TEST_CARD));
+
+		Test.startTest();
+		API_Dispatcher.execute(keptCall);
+		Test.stopTest();
+
+		Assert.areEqual(0, API_MockFactory.getInvocationCount(KEPT_VALUE_SERVICE_NAME), 'Expected no request to reach the service');
+		ApiCall__c storedCall = readEveryField(keptCall.Id);
+		Assert.areEqual(SEL_ApiCall.STATUS_ABORTED, storedCall.Status__c, 'Expected the call to end Aborted, got ' + storedCall.Status__c);
+		String expectedText = String.format(System.Label.OutboundCall_HiddenValueNotSent, new List<Object> {System.Label.HiddenValue_NoLongerUsableReason});
+		Assert.areEqual(expectedText, storedCall.ErrorMessages__c.split(UTIL_String.LF)[0], 'Expected the first error line to give the second message');
+	}
+
+	/**
 	 * @description With issue logging off, an outbound call that fails gets no issue, wherever it fails. A handler that
 	 * throws before the send fails inside the dispatcher's error handling, where the issue record is the only place that
 	 * checks the setting. A call the external system refuses with 400 fails in the handler's own save. The refused call is
@@ -2673,6 +3561,494 @@ public class API_Outbound_TEST
 				ApiSetting__mdt.RetryBackoffSeconds__c => RETRY_BACKOFF_SECONDS,
 				ApiSetting__mdt.LogIssues__c => true
 		});
+	}
+
+	/**
+	 * @description Switches masking on, switches on the setting that keeps a hidden value encrypted, and registers a
+	 * masking target on one field of the API call or the API issue, whose rule is a copy of a shipped rule built in the
+	 * test.
+	 *
+	 * So neither the org's own rules nor its own feature flag records decide the result. A test that needs keeping off
+	 * turns it off after this call.
+	 *
+	 * @param field The API call or API issue field the target names.
+	 * @param ruleName The developer name of the shipped rule to copy.
+	 */
+	private static void registerShippedRuleOn(SObjectField field, String ruleName)
+	{
+		TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+		TST_Factory.newFeatureFlag(SVC_EncryptedValue.FLAG_KEEP_HIDDEN_VALUES_FOR_REUSE);
+		String objectName = UTIL_SObjectDescribe.getObjectNameFromType(UTIL_SObjectDescribe.getCachedFieldDescribe(field).getSObjectType());
+		TST_Mock.of(MaskingTarget__mdt.SObjectType)
+				.withOverride(MaskingTarget__mdt.IsActive__c, true)
+				.withOverride(MaskingTarget__mdt.SObjectType__c, objectName)
+				.withOverride(MaskingTarget__mdt.Field__c, objectName + UTIL_String.DOT + UTIL_SObjectDescribe.getCachedFieldName(field))
+				.withOverride(MaskingTarget__mdt.Rule__c, MaskingRules_TEST.buildShippedRuleCopy(ruleName))
+				.build();
+	}
+
+	/**
+	 * @description Reads a saved call back with every field of the object, as a record-triggered flow holds its record.
+	 *
+	 * @param callId The Id of the call.
+	 *
+	 * @return The call as it is stored.
+	 */
+	private static ApiCall__c readEveryField(Id callId)
+	{
+		return readEveryField(new Set<Id> {callId})[0];
+	}
+
+	/**
+	 * @description Reads saved calls back with every field of the object, in one query (see readEveryField for one
+	 * call).
+	 *
+	 * The fields are named one by one, from the object's full field list. A query that selects all fields leaves out each
+	 * field the running user cannot read, and the user a package build runs its tests as cannot read the package's own
+	 * fields. The selector reads in system mode, so every named field is returned.
+	 *
+	 * @param callIds The Ids of the calls.
+	 *
+	 * @return The calls as they are stored.
+	 */
+	private static List<ApiCall__c> readEveryField(Set<Id> callIds)
+	{
+		return new SEL_ApiCall().query
+				.fields(UTIL_SObjectDescribe.getObjectFieldMap(ApiCall__c.SObjectType).values())
+				.condition(ApiCall__c.Id).isIn(new List<Id>(callIds))
+				.toList();
+	}
+
+	/**
+	 * @description Builds the field values of an outbound call with one request parameter, never sent by this test. A
+	 * call at Retry also gets a retry time in the past and one retry already used, as a call the scheduled retry runs.
+	 *
+	 * @param serviceName The handler class the call names.
+	 * @param status The status of the call.
+	 * @param valueByParameterName The request parameter, its value by its name.
+	 *
+	 * @return The field values, by field.
+	 */
+	private static Map<SObjectField, Object> buildCallFields(String serviceName, String status, Map<String, String> valueByParameterName)
+	{
+		ApiCall__c newCall = TST_Factory.newOutboundApiCall(serviceName, UserInfo.getUserId(), valueByParameterName);
+		Boolean isAtRetry = status == SEL_ApiCall.STATUS_RETRY;
+		return new Map<SObjectField, Object>
+		{
+				ApiCall__c.ServiceName__c => serviceName,
+				ApiCall__c.Direction__c => SEL_ApiCall.TYPE_OUTBOUND,
+				ApiCall__c.TriggeringRecordId__c => UserInfo.getUserId(),
+				ApiCall__c.RequestParameters__c => newCall.RequestParameters__c,
+				ApiCall__c.Status__c => status,
+				ApiCall__c.Retries__c => isAtRetry ? RETRIES_ALREADY_USED : 0,
+				ApiCall__c.NextRetry__c => isAtRetry ? Datetime.now().addMinutes(MINUTES_SINCE_THE_RETRY_TIME) : null
+		};
+	}
+
+	/**
+	 * @description Builds the field values of an outbound call of the example service with one request parameter (see
+	 * buildCallFields).
+	 *
+	 * @param status The status of the call.
+	 * @param parameterName The name of the request parameter.
+	 * @param parameterValue The value of the request parameter.
+	 *
+	 * @return The field values, by field.
+	 */
+	private static Map<SObjectField, Object> buildPostExampleCallFields(String status, String parameterName, String parameterValue)
+	{
+		return buildCallFields(API_PostExample.class.getName(), status, new Map<String, String> {parameterName => parameterValue});
+	}
+
+	/**
+	 * @description Saves an outbound call of the example service with one request parameter, through its trigger, so the
+	 * masking targets of the test apply. A call saved at Queued is handed to the asynchronous action by the shipped flow
+	 * Invoke Outbound Api Call.
+	 *
+	 * @param status The status of the call.
+	 * @param parameterName The name of the request parameter.
+	 * @param parameterValue The value of the request parameter.
+	 *
+	 * @return The call as it was given to the save.
+	 */
+	private static ApiCall__c insertPostExampleCall(String status, String parameterName, String parameterValue)
+	{
+		return (ApiCall__c)TST_Builder.of(ApiCall__c.SObjectType).withOverrides(buildPostExampleCallFields(status, parameterName, parameterValue)).build();
+	}
+
+	/**
+	 * @description Saves a failed outbound call whose Reusable Data Protection field already says `Masked`, as a call whose
+	 * parameters a masking rule hid. It is saved in system mode, because the field is read-only for users.
+	 *
+	 * @param serviceName The handler class the call names.
+	 *
+	 * @return The saved call.
+	 */
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	private static ApiCall__c insertMaskedCall(String serviceName)
+	{
+		Map<String, String> valueByParameterName = new Map<String, String> {API_PostExample.PARAMETER_NAME => UTIL_Random.randomName()};
+		Map<SObjectField, Object> fields = buildCallFields(serviceName, SEL_ApiCall.STATUS_FAILED, valueByParameterName);
+		fields.put(ApiCall__c.ReusableDataProtection__c, UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+		ApiCall__c maskedCall = (ApiCall__c)TST_Builder.of(ApiCall__c.SObjectType).withOverrides(fields).withoutInsertion().build();
+		DML_Builder.newTransaction().withSystemMode().doInsert(maskedCall).execute();
+		return maskedCall;
+	}
+
+	/**
+	 * @description Checks that the save hid the card number in the call's parameters and marked the call `Masked`, so the
+	 * test starts from a call whose stored parameters hold a hidden value.
+	 *
+	 * @param storedCall The call as it is stored.
+	 */
+	private static void assertSavedWithAHiddenValue(ApiCall__c storedCall)
+	{
+		Assert.isFalse(storedCall.RequestParameters__c.contains(VISA_TEST_CARD), 'Expected the card number in the stored parameters to be hidden');
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, storedCall.ReusableDataProtection__c, 'Expected the stored call to read Masked, got '
+				+ storedCall.ReusableDataProtection__c);
+	}
+
+	/**
+	 * @description The text a call refused for a hidden value carries as its error: the label that says it was not sent,
+	 * filled with the label that says why.
+	 *
+	 * @return The labelled text.
+	 */
+	private static String buildHiddenValueNotSentText()
+	{
+		return String.format(System.Label.OutboundCall_HiddenValueNotSent, new List<Object> {System.Label.HiddenValue_Reason});
+	}
+
+	/**
+	 * @description Checks that a call was refused because its saved parameters hold a hidden value. No request reached the
+	 * service. The stored call is Aborted, with no retry time, the same retry count, and the reason as its first error
+	 * line. Its stored parameters, its Reusable Data Protection field and its Idempotency-Key are as they were before the
+	 * run. The service logs issues, so its one open issue has the same first error line and reads `Masked`.
+	 *
+	 * @param beforeTheRun The call as it was stored before the run.
+	 */
+	private static void assertRefusedForAHiddenValue(ApiCall__c beforeTheRun)
+	{
+		String serviceName = beforeTheRun.ServiceName__c;
+		Assert.areEqual(0, API_MockFactory.getInvocationCount(serviceName), 'Expected no request to reach the service');
+		ApiCall__c storedCall = readEveryField(beforeTheRun.Id);
+		Assert.areEqual(SEL_ApiCall.STATUS_ABORTED, storedCall.Status__c, 'Expected the call to end Aborted, got ' + storedCall.Status__c + ': ' + storedCall.ErrorMessages__c);
+		Assert.isNull(storedCall.NextRetry__c, 'Expected no retry time, got ' + storedCall.NextRetry__c);
+		Assert.areEqual(beforeTheRun.Retries__c, storedCall.Retries__c, 'Expected the retry count to stay as it was');
+		Assert.areEqual(buildHiddenValueNotSentText(), storedCall.ErrorMessages__c.split(UTIL_String.LF)[0], 'Expected the first error line to say why');
+		Assert.areEqual(beforeTheRun.RequestParameters__c, storedCall.RequestParameters__c, 'Expected the stored parameters to stay as they were');
+		Assert.areEqual(beforeTheRun.ReusableDataProtection__c, storedCall.ReusableDataProtection__c, 'Expected the Reusable Data Protection to stay as it was');
+		Assert.areEqual(beforeTheRun.IdempotencyKey__c, storedCall.IdempotencyKey__c, 'Expected the Idempotency-Key to stay as it was, got ' + storedCall.IdempotencyKey__c);
+
+		ApiIssue__c issue = readTheOneIssue(serviceName);
+		Assert.areEqual(buildHiddenValueNotSentText(), issue.ErrorMessages__c.split(UTIL_String.LF)[0], 'Expected the issue\'s first error line to say why');
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, issue.ReusableDataProtection__c, 'Expected the issue to read Masked, got '
+				+ issue.ReusableDataProtection__c);
+	}
+
+	/**
+	 * @description Prepares the service the kept-value tests send through (SecretSendingOutbound): its setting (retries,
+	 * issues logged and resolved), the shipped card rule on the request parameters of the API call and of the API issue,
+	 * and the status its mocked external system answers with.
+	 *
+	 * @param statusCode The HTTP status the mocked external system answers with.
+	 */
+	private static void registerTheKeptValueService(Integer statusCode)
+	{
+		registerTheKeptValueService(statusCode, new Map<SObjectField, Object>());
+	}
+
+	/**
+	 * @description Prepares the kept-value service as registerTheKeptValueService does, with some fields of its setting
+	 * set another way.
+	 *
+	 * @param statusCode The HTTP status the mocked external system answers with.
+	 * @param changedSettingFields The setting fields to set another way, with their values.
+	 */
+	private static void registerTheKeptValueService(Integer statusCode, Map<SObjectField, Object> changedSettingFields)
+	{
+		Map<SObjectField, Object> settingFields = new Map<SObjectField, Object>
+		{
+				ApiSetting__mdt.MaxRetryCount__c => RETRY_BUDGET,
+				ApiSetting__mdt.RetryBackoffSeconds__c => RETRY_BACKOFF_SECONDS,
+				ApiSetting__mdt.LogIssues__c => true,
+				ApiSetting__mdt.ResolveIssues__c => true
+		};
+		settingFields.putAll(changedSettingFields);
+		TST_Factory.newOutboundApiSetting(KEPT_VALUE_SERVICE_NAME, settingFields);
+		registerShippedRuleOn(ApiCall__c.RequestParameters__c, SEL_MaskingRule.RULE_MASK_PAYMENT_CARD);
+		registerShippedRuleOn(ApiIssue__c.RequestParameters__c, SEL_MaskingRule.RULE_MASK_PAYMENT_CARD);
+		API_MockFactory.forService(KEPT_VALUE_SERVICE_NAME).body(UTIL_String.EMPTY_JSON_RESPONSE).statusCode(statusCode).register();
+	}
+
+	/**
+	 * @description Prepares the kept-value service with its setting (issues logged and resolved) and a successful
+	 * mocked answer, and with no masking rule, so nothing in the test hides a value and the org gets no key.
+	 */
+	private static void registerTheResolvingServiceWithoutRules()
+	{
+		TST_Factory.newOutboundApiSetting(KEPT_VALUE_SERVICE_NAME, new Map<SObjectField, Object>
+		{
+				ApiSetting__mdt.LogIssues__c => true,
+				ApiSetting__mdt.ResolveIssues__c => true
+		});
+		API_MockFactory.forService(KEPT_VALUE_SERVICE_NAME).body(UTIL_String.EMPTY_JSON_RESPONSE).statusCode(API_Base.HTTP_OK).register();
+	}
+
+	/**
+	 * @description Builds the request parameters of a call of the kept-value service, as the framework serialises them:
+	 * one parameter, the one the handler sends as the request body.
+	 *
+	 * @param parameterValue The value of the parameter.
+	 *
+	 * @return The request parameters.
+	 */
+	private static String buildKeptValueParameters(String parameterValue)
+	{
+		return TST_Factory.newOutboundApiCall(KEPT_VALUE_SERVICE_NAME, UserInfo.getUserId(), new Map<String, String> {SECRET_PARAMETER_NAME => parameterValue})
+				.RequestParameters__c;
+	}
+
+	/**
+	 * @description Saves a call of the kept-value service at Retry through its trigger, so the card rule hides the value
+	 * and the save keeps the real parameters encrypted on the call. Reads it back with every field, as the flow Retry
+	 * Outbound Api Call holds it, and checks that it says Encrypted.
+	 *
+	 * @param parameterValue The value of the parameter the handler sends; a card number the rule hides.
+	 *
+	 * @return The stored call.
+	 */
+	private static ApiCall__c insertKeptCall(String parameterValue)
+	{
+		return insertKeptCall(KEPT_VALUE_SERVICE_NAME, UserInfo.getUserId(), parameterValue);
+	}
+
+	/**
+	 * @description Saves a kept call at Retry for the given service and Triggering Record ID (see insertKeptCall).
+	 *
+	 * @param serviceName The handler class the call names.
+	 * @param triggeringRecordValue The Triggering Record ID of the call.
+	 * @param parameterValue The value of the parameter the handler sends; a card number the rule hides.
+	 *
+	 * @return The stored call.
+	 */
+	private static ApiCall__c insertKeptCall(String serviceName, String triggeringRecordValue, String parameterValue)
+	{
+		Map<SObjectField, Object> fields = buildCallFields(serviceName, SEL_ApiCall.STATUS_RETRY, new Map<String, String> {SECRET_PARAMETER_NAME => parameterValue});
+		fields.put(ApiCall__c.TriggeringRecordId__c, triggeringRecordValue);
+		ApiCall__c storedCall = readEveryField(TST_Builder.of(ApiCall__c.SObjectType).withOverrides(fields).build().Id);
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED, storedCall.ReusableDataProtection__c, 'Expected the saved call to say Encrypted');
+		Assert.isFalse(storedCall.RequestParameters__c.contains(parameterValue), 'Expected the stored parameters to hold the mask');
+		return storedCall;
+	}
+
+	/**
+	 * @description Checks that a kept call handed to the asynchronous action waits for its job as it should: the stored
+	 * call is at Retrying, still says Encrypted, and its encrypted text is the same as before the action.
+	 *
+	 * @param callId The call handed to the action.
+	 * @param encryptedTextBeforeTheAction The call's encrypted text, read before the action ran.
+	 */
+	private static void assertRetryingAndStillKept(Id callId, String encryptedTextBeforeTheAction)
+	{
+		Assert.isNotNull(encryptedTextBeforeTheAction, 'Expected the call to hold encrypted text before the action');
+		ApiCall__c storedCall = readStoredHiddenValueFields(callId);
+		Assert.areEqual(SEL_ApiCall.STATUS_RETRYING, storedCall.Status__c, 'Expected the call to be saved at Retrying, got ' + storedCall.Status__c);
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED, storedCall.ReusableDataProtection__c, 'Expected the call to still say Encrypted, got '
+				+ storedCall.ReusableDataProtection__c);
+		Assert.areEqual(encryptedTextBeforeTheAction, storedCall.HiddenRequestParameters__c, 'Expected the encrypted text of the call to be unchanged');
+	}
+
+	/**
+	 * @description Checks that a kept call of the kept-value service was sent once with its real value and ended: the
+	 * request the service received carries the card number, and the stored call is Completed, says Masked, shows only the
+	 * mask in its parameters, and has an empty encrypted field.
+	 *
+	 * @param callId The Id of the call.
+	 */
+	private static void assertSentFromTheKeptValueAndEnded(Id callId)
+	{
+		Assert.areEqual(1, API_MockFactory.getInvocationCount(KEPT_VALUE_SERVICE_NAME), 'Expected the call to be sent once');
+		Assert.isTrue(API_MockFactory.lastRequestContains(KEPT_VALUE_SERVICE_NAME, VISA_TEST_CARD), 'Expected the request sent to carry the real card number');
+		ApiCall__c storedCall = readStoredHiddenValueFields(callId);
+		Assert.areEqual(SEL_ApiCall.STATUS_COMPLETED, storedCall.Status__c, 'Expected the call to end Completed, got ' + storedCall.Status__c);
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, storedCall.ReusableDataProtection__c, 'Expected the call to say Masked at its end, got '
+				+ storedCall.ReusableDataProtection__c);
+		Assert.isFalse(storedCall.RequestParameters__c.contains(VISA_TEST_CARD), 'Expected the stored parameters to show the mask');
+		Assert.isNull(storedCall.HiddenRequestParameters__c, 'Expected the encrypted field of the call to be emptied at its end');
+	}
+
+	/**
+	 * @description Reads the status, the request parameters and the two fields of a kept value from a stored call, in
+	 * system mode, because the running user may have no access to the encrypted field.
+	 *
+	 * @param callId The Id of the call.
+	 *
+	 * @return The stored call.
+	 */
+	private static ApiCall__c readStoredHiddenValueFields(Id callId)
+	{
+		return readStoredHiddenValueFields(new Set<Id> {callId})[0];
+	}
+
+	/**
+	 * @description Reads the status, the request parameters and the two fields of a kept value from stored calls, in
+	 * one query, in system mode (see readStoredHiddenValueFields for one call).
+	 *
+	 * @param callIds The Ids of the calls.
+	 *
+	 * @return The stored calls.
+	 */
+	private static List<ApiCall__c> readStoredHiddenValueFields(Set<Id> callIds)
+	{
+		return QRY_Builder.selectFrom(ApiCall__c.SObjectType)
+				.fields(new List<SObjectField>
+				{
+						ApiCall__c.Status__c, ApiCall__c.RequestParameters__c, ApiCall__c.ReusableDataProtection__c, ApiCall__c.HiddenRequestParameters__c
+				})
+				.condition(ApiCall__c.Id).isIn(new List<Id>(callIds))
+				.withSystemMode()
+				.toList();
+	}
+
+	/**
+	 * @description Reads the issues of one service with the fields the kept-value tests check, in system mode, because
+	 * the running user may have no access to the encrypted field.
+	 *
+	 * @param serviceName The service of the issues.
+	 *
+	 * @return The issues of the service, open and resolved.
+	 */
+	private static List<ApiIssue__c> readIssuesWithHiddenValueFields(String serviceName)
+	{
+		return QRY_Builder.selectFrom(ApiIssue__c.SObjectType)
+				.fields(new List<SObjectField>
+				{
+						ApiIssue__c.Status__c, ApiIssue__c.RequestParameters__c, ApiIssue__c.RequestParametersHash__c, ApiIssue__c.ReusableDataProtection__c,
+						ApiIssue__c.HiddenRequestParameters__c, ApiIssue__c.ErrorMessages__c, ApiIssue__c.TriggeringRecordId__c, ApiIssue__c.ServiceName__c
+				})
+				.condition(ApiIssue__c.ServiceName__c).equals(serviceName)
+				.withSystemMode()
+				.toList();
+	}
+
+	/**
+	 * @description Reads the one issue of a service with the fields the kept-value tests check, asserting there is
+	 * exactly one.
+	 *
+	 * @param serviceName The service of the issue.
+	 *
+	 * @return The issue.
+	 */
+	private static ApiIssue__c readTheOneIssueWithHiddenValueFields(String serviceName)
+	{
+		List<ApiIssue__c> issues = readIssuesWithHiddenValueFields(serviceName);
+		Assert.areEqual(1, issues.size(), 'Expected one issue for ' + serviceName + ', got ' + issues.size());
+		return issues[0];
+	}
+
+	/**
+	 * @description Finds the issues of the kept-value service that hold the given fingerprint, with the fields the
+	 * kept-value tests check.
+	 *
+	 * @param fingerprint The fingerprint of the request.
+	 *
+	 * @return The issues of that request, open and resolved.
+	 */
+	private static List<ApiIssue__c> findIssuesWithFingerprint(String fingerprint)
+	{
+		List<ApiIssue__c> issues = new List<ApiIssue__c>();
+		for(ApiIssue__c issue : readIssuesWithHiddenValueFields(KEPT_VALUE_SERVICE_NAME))
+		{
+			if(issue.RequestParametersHash__c == fingerprint)
+			{
+				issues.add(issue);
+			}
+		}
+		return issues;
+	}
+
+	/**
+	 * @description Finds the one issue of the kept-value service that holds the given fingerprint, asserting there is
+	 * exactly one.
+	 *
+	 * @param fingerprint The fingerprint of the request.
+	 *
+	 * @return The issue.
+	 */
+	private static ApiIssue__c findTheOneIssueWithFingerprint(String fingerprint)
+	{
+		List<ApiIssue__c> issues = findIssuesWithFingerprint(fingerprint);
+		Assert.areEqual(1, issues.size(), 'Expected one issue with the fingerprint ' + fingerprint + ', got ' + issues.size());
+		return issues[0];
+	}
+
+	/**
+	 * @description Builds a call of the kept-value service in memory, as code that sends a payment builds it: the card
+	 * number is the value of the parameter the handler sends, and nothing is saved yet.
+	 *
+	 * @param triggeringRecordId The record the payment is for.
+	 * @param cardNumber The card number of the payment; one the card rule hides.
+	 *
+	 * @return The call, not yet saved.
+	 */
+	private static ApiCall__c newKeptValueCall(Id triggeringRecordId, String cardNumber)
+	{
+		return TST_Factory.newOutboundApiCall(KEPT_VALUE_SERVICE_NAME, triggeringRecordId, new Map<String, String> {SECRET_PARAMETER_NAME => cardNumber});
+	}
+
+	/**
+	 * @description Makes a kept call in memory whose period has ended: its encrypted field holds its real parameters
+	 * again, kept for the mask it holds, with a first moment longer ago than the days a kept value can be used for.
+	 *
+	 * @param keptCall The stored kept call, read with every field.
+	 * @param realParameters The real parameters of the call.
+	 */
+	private static void makeThePeriodEnd(ApiCall__c keptCall, String realParameters)
+	{
+		SVC_EncryptedValue.KeptValue keptValue = new SVC_EncryptedValue.KeptValue(keptCall, realParameters, keptCall.RequestParameters__c,
+				Datetime.now().addDays(EXPIRED_FIRST_MOMENT_DAYS_FROM_NOW));
+		keptCall.HiddenRequestParameters__c = SVC_EncryptedValue.encryptKeptValue(keptValue, SVC_EncryptedValue.readKey());
+	}
+
+	/**
+	 * @description Saves open outbound issues of the kept-value service, one for each fingerprint, with the given
+	 * Triggering Record ID.
+	 *
+	 * @param triggeringRecordValue The Triggering Record ID of every issue.
+	 * @param fingerprints The fingerprint of each issue, in order; null for an issue with no fingerprint.
+	 *
+	 * @return The saved issues, in order.
+	 */
+	private static List<ApiIssue__c> insertOpenIssues(String triggeringRecordValue, List<Object> fingerprints)
+	{
+		return TST_Builder.of(ApiIssue__c.SObjectType)
+				.withCount(fingerprints.size())
+				.withOverrides(new Map<SObjectField, Object>
+				{
+						ApiIssue__c.ServiceName__c => KEPT_VALUE_SERVICE_NAME,
+						ApiIssue__c.Direction__c => SEL_ApiIssue.DIRECTION_OUTBOUND,
+						ApiIssue__c.Status__c => SEL_ApiIssue.STATUS_OPEN,
+						ApiIssue__c.TriggeringRecordId__c => triggeringRecordValue
+				})
+				.withCycle(ApiIssue__c.RequestParametersHash__c, fingerprints)
+				.buildList();
+	}
+
+	/**
+	 * @description Checks which of the given issues the run left open: only those at the given positions.
+	 *
+	 * @param issues The issues, as they were saved.
+	 * @param openPositions The positions in the list of the issues that must still be open.
+	 */
+	private static void assertOnlyTheseIssuesStayOpen(List<ApiIssue__c> issues, Set<Integer> openPositions)
+	{
+		Set<Id> stillOpenIds = new Map<Id, ApiIssue__c>(new SEL_ApiIssue().findUnresolvedByService(KEPT_VALUE_SERVICE_NAME)).keySet();
+		for(Integer position = 0; position < issues.size(); position++)
+		{
+			Assert.areEqual(openPositions.contains(position), stillOpenIds.contains(issues[position].Id), 'Expected the issue at position ' + position
+					+ (openPositions.contains(position) ? ' to stay open' : ' to be resolved'));
+		}
 	}
 
 	/**
@@ -3971,6 +5347,56 @@ public class API_Outbound_TEST
 		public override List<String> getValidationErrors()
 		{
 			throw new UTIL_Exceptions.PermanentFailureException(MESSAGE_HANDLER_THREW);
+		}
+	}
+
+	/**
+	 * @description A handler whose own validation accepts every call, without the framework's checks.
+	 */
+	public class ValidationSkippingOutbound extends RetryProbeOutbound
+	{
+		/**
+		 * @description Accepts every call.
+		 *
+		 * @return Always false: nothing is refused.
+		 */
+		protected override Boolean performValidation()
+		{
+			return false;
+		}
+	}
+
+	/**
+	 * @description A POST handler that sends the value of its password parameter as the request body, so a test can see
+	 * which value was sent.
+	 */
+	public class SecretSendingOutbound extends PostTransportOutbound
+	{
+		/**
+		 * @description Sends the password parameter as the body.
+		 *
+		 * @return The value of the password parameter.
+		 */
+		public override String getBody()
+		{
+			return inputs.get(SECRET_PARAMETER_NAME);
+		}
+	}
+
+	/**
+	 * @description A POST handler whose run fails before it reads its call: it throws before the framework gives it the
+	 * call record.
+	 */
+	public class ThrowsBeforeReadingOutbound extends PostTransportOutbound
+	{
+		/**
+		 * @description Throws before the framework reads the call.
+		 *
+		 * @param apiCall The call to send; it is never read.
+		 */
+		public override void process(ApiCall__c apiCall)
+		{
+			throw new UTIL_Exceptions.IllegalStateException(MESSAGE_HANDLER_THREW);
 		}
 	}
 

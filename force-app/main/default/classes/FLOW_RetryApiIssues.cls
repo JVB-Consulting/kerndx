@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * @description Runs the failed calls of the API issues you select again, in one background job: from the Retry Selected
+ * @description Runs the failed calls of the API issues you select again, in background jobs: from the Retry Selected
  * action on the API Issues list, from your own flow, or from Apex. The issues that are still open are handed to the job.
- * The job sends each distinct request once and marks resolved every issue whose call succeeds. It skips an issue whose
- * external system may already have acted, an issue whose call or record still has a call in progress, and an issue whose
- * service is paused or does not allow retries (Retry Issues is off in its API setting). It also skips an issue whose call
- * failed in a way a new run cannot fix, and an issue of a call your org received when the call no longer holds the
- * request exactly as it was received. A request your org received is run again from the call that received it. You need
- * the Retry API Issue permission; without it nothing is queued and the message says so.
+ * A job that cannot finish its issues passes the rest on to a new job. The job sends each distinct request once and marks
+ * resolved every issue whose call succeeds. It skips an issue whose external system may already have acted, an issue whose
+ * call or record still has a call in progress, and an issue whose service is paused or does not allow retries (Retry Issues
+ * is off in its API setting). It also skips an issue whose call failed in a way a new run cannot fix, and an issue of a
+ * call your org received when the call no longer holds the request exactly as it was received. A request your org received
+ * is run again from the call that received it. You need the Retry API Issue permission; without it nothing is queued and
+ * the message says so.
  *
  * @see FLOW_RetryApiIssues_TEST
  *
@@ -15,7 +16,7 @@
  *
  * @group Web Services
  *
- * @date October 2026
+ * @date October 2026, November 2026
  *
  * @since 1.8
  *
@@ -63,7 +64,7 @@ global inherited sharing class FLOW_RetryApiIssues
 	(
 			category='Api Callouts'
 			label='Retry API Issues'
-			description='Runs the failed calls of the API issues you select again, in one background job. Needs the Retry API Issue permission.'
+			description='Runs the failed calls of the API issues you select again, in background jobs. Needs the Retry API Issue permission.'
 	)
 	global static List<DTO_Response> retryApiIssues(List<DTO_Request> requests)
 	{
@@ -114,11 +115,11 @@ global inherited sharing class FLOW_RetryApiIssues
 	global inherited sharing class DTO_Response
 	{
 		/**
-		 * @description The id of the background job, empty when nothing was queued.
+		 * @description The id of the first background job, empty when nothing was queued. Later jobs of the same retry have their own ids.
 		 *
 		 * @since 1.8
 		 */
-		@InvocableVariable(label='Job Id' description='The id of the background job, empty when nothing was queued.')
+		@InvocableVariable(label='Job Id' description='The id of the first background job, empty when nothing was queued. Later jobs of the same retry have their own ids.')
 		global String jobId;
 
 		/**

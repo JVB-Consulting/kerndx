@@ -12,7 +12,7 @@
  *
  * @group Web Services
  *
- * @date February 2026, November 2026
+ * @date February 2026, December 2026
  *
  * @since 1.0
  *
@@ -195,6 +195,56 @@ global virtual inherited sharing class API_Outbound extends API_Base
 	 * @description True when validation refused the call because the circuit breaker was open.
 	 */
 	private Boolean refusedByOpenCircuit = false;
+
+	/**
+	 * @description True when the call's saved parameters cannot be used, because a masking rule hid a value in them: the
+	 * call's Reusable Data Protection field is not blank (see UTIL_FrameworkMasker.readWorkingFieldValue). Such a call is
+	 * never sent; see process().
+	 */
+	private Boolean refusedForAHiddenValue = false;
+
+	/**
+	 * @description The saved parameters of a call refused for a hidden value, kept as they were only so they can be
+	 * written back unchanged when the call's details are written (see setApiCallDetails). They are never parsed or sent.
+	 */
+	private String refusedRequestParameters;
+
+	/**
+	 * @description The message of the refusal this handler caught when it read its call's parameters (see setApiCall).
+	 * It says why the call was not sent: no real value is stored (the label HiddenValue_Reason), or the real value was
+	 * kept but can no longer be used (the label HiddenValue_NoLongerUsableReason). Null when nothing was refused.
+	 */
+	private String hiddenValueRefusalMessage;
+
+	/**
+	 * @description The request parameters of a call that says Encrypted, noted when the handler started: the mask. A
+	 * call says Encrypted when a masking rule hid a value in its parameters and the real text was kept encrypted on the
+	 * call (a kept value). The mask is written back after the send in place of the real parameters (see
+	 * findNotedRequestParametersMask). Null for a call that does not say Encrypted.
+	 */
+	private String notedRequestParametersMask;
+
+	/**
+	 * @description True when the call said Encrypted and the handler read its real parameters: the reading method
+	 * returned a text and did not refuse it (see setApiCall).
+	 */
+	private Boolean readAKeptValue = false;
+
+	/**
+	 * @description The fields of a call refused for a hidden value that keep their saved values when the loaded call
+	 * carries them (see savedValuesOfARefusedCall and setApiCallDetails). The handler of UTIL_HttpClient works both out
+	 * from the parameters, which were not parsed, so it would write POST as the method of a stored GET.
+	 */
+	private static final List<SObjectField> FIELDS_KEPT_ON_A_REFUSAL = new List<SObjectField> {ApiCall__c.HttpMethod__c, ApiCall__c.MaxRetries__c};
+
+	/**
+	 * @description The saved values of FIELDS_KEPT_ON_A_REFUSAL for a call refused for a hidden value. Only a field the
+	 * loaded call carries is kept.
+	 *
+	 * A field the call was loaded without gets the value this class works out, as on every run. A blank saved value can
+	 * be missing too after the call went through an asynchronous job, so it gets that value as well.
+	 */
+	private ApiCall__c savedValuesOfARefusedCall;
 
 	/**
 	 * @description True when the external system may already have acted on the request this call sent: the call got no
@@ -902,6 +952,13 @@ global virtual inherited sharing class API_Outbound extends API_Base
 	 * The Triggering Record ID can also hold text that is not a record Id, such as an order number. Then the open issues
 	 * whose Triggering Record ID holds the same text, with the same upper and lower case, are resolved.
 	 *
+	 * An issue's fingerprint (its request parameters hash) is either the plain hash of the parameters or, for an issue
+	 * whose value a masking rule hid and whose real parameters were kept encrypted, a hash made with the org's
+	 * encryption key. Both are made from the parameters the handler serialised, and both are looked up.
+	 *
+	 * When the org has no key, or the key cannot be read, only the plain hash is looked up. A call with no parameters
+	 * still resolves the open issues that have no fingerprint.
+	 *
 	 * Some values of exactly 15 letters and digits are accepted as a record Id in its short form. Such a value is checked
 	 * both as a record Id and as text. So the issues that hold its 18-character form and the issues that hold the same 15
 	 * characters are both resolved.
@@ -922,7 +979,13 @@ global virtual inherited sharing class API_Outbound extends API_Base
 			return;
 		}
 
-		String hashParameter = generateApiIssueHash();
+		String requestParameters = serializeRequestParameters();
+		Set<String> hashParameters = new Set<String> {hasReadAKeptValue() ? buildRequestParametersHash(requestParameters) : generateApiIssueHash()};
+		String keyedFingerprint = SVC_EncryptedValue.buildRequestFingerprint(requestParameters);
+		if(keyedFingerprint != null)
+		{
+			hashParameters.add(keyedFingerprint);
+		}
 		List<ApiIssue__c> updateApiIssues = new List<ApiIssue__c>();
 
 		String triggeringRecordValue = apiCall.TriggeringRecordId__c;
@@ -930,11 +993,11 @@ global virtual inherited sharing class API_Outbound extends API_Base
 		Map<Id, ApiIssue__c> apiIssues = new Map<Id, ApiIssue__c>();
 		if(triggeringRecordId != null)
 		{
-			apiIssues.putAll(new SEL_ApiIssue().findByFailedApiCall(triggeringRecordId, apiCall.ServiceName__c, hashParameter));
+			apiIssues.putAll(new SEL_ApiIssue().findOpenByFailedApiCallHashes(triggeringRecordId, apiCall.ServiceName__c, hashParameters));
 		}
 		if(triggeringRecordId == null || triggeringRecordValue.length() == SEL_ApiCall.SHORT_RECORD_ID_LENGTH)
 		{
-			apiIssues.putAll(new SEL_ApiIssue().findOpenByTriggeringRecordValue(triggeringRecordValue, apiCall.ServiceName__c, hashParameter));
+			apiIssues.putAll(new SEL_ApiIssue().findOpenByTriggeringRecordValue(triggeringRecordValue, apiCall.ServiceName__c, hashParameters));
 		}
 
 		Datetime resolvedDate = Datetime.now();
@@ -1136,6 +1199,17 @@ global virtual inherited sharing class API_Outbound extends API_Base
 	/**
 	 * @description Adds additional behaviour when item is set; specifically parsing the parameters.
 	 *
+	 * The parameters are read through UTIL_FrameworkMasker.readWorkingFieldValue. When a masking rule hid a value in them
+	 * (the call's Reusable Data Protection field is not blank), they are not parsed: the inputs stay empty, and the call
+	 * is refused before anything else is checked (see process()). The one exception is a call that says Encrypted: its
+	 * real parameters were kept encrypted on the call, and the reading method returns them while they can still be used.
+	 *
+	 * Before the read, the handler notes the mask of a call that says Encrypted. The mask written back after the send
+	 * comes from that note.
+	 *
+	 * The refusal and the note of an earlier call given to the same handler are cleared first, so a clean call that
+	 * follows it is not refused.
+	 *
 	 * @param apiCall The API call used by the service calls to initiate an outbound call.
 	 *
 	 * @example
@@ -1149,12 +1223,80 @@ global virtual inherited sharing class API_Outbound extends API_Base
 	 */
 	protected override virtual void setApiCall(ApiCall__c apiCall)
 	{
+		refusedForAHiddenValue = false;
+		refusedRequestParameters = null;
+		hiddenValueRefusalMessage = null;
+		savedValuesOfARefusedCall = null;
+		notedRequestParametersMask = null;
+		readAKeptValue = false;
+		Boolean saysEncrypted = apiCall.isSet(ApiCall__c.ReusableDataProtection__c)
+				&& UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED.equals(apiCall.ReusableDataProtection__c);
+		if(saysEncrypted)
+		{
+			notedRequestParametersMask = apiCall.RequestParameters__c;
+		}
 		super.setApiCall(apiCall);
 
-		if(String.isNotBlank(apiCall.RequestParameters__c))
+		String parameters;
+		try
 		{
-			inputs = (DTO_NameValues)inputs.deserialize(apiCall.RequestParameters__c);
+			parameters = UTIL_FrameworkMasker.readWorkingFieldValue(apiCall, ApiCall__c.RequestParameters__c);
 		}
+		catch(UTIL_Exceptions.HiddenValueException hiddenValue)
+		{
+			refusedForAHiddenValue = true;
+			hiddenValueRefusalMessage = hiddenValue.getMessage();
+			refusedRequestParameters = apiCall.RequestParameters__c;
+			savedValuesOfARefusedCall = new ApiCall__c();
+			for(SObjectField field : FIELDS_KEPT_ON_A_REFUSAL)
+			{
+				if(apiCall.isSet(field))
+				{
+					savedValuesOfARefusedCall.put(field, apiCall.get(field));
+				}
+			}
+			return;
+		}
+
+		readAKeptValue = saysEncrypted && String.isNotBlank(parameters);
+		if(String.isNotBlank(parameters))
+		{
+			inputs = (DTO_NameValues)inputs.deserialize(parameters);
+		}
+	}
+
+	/**
+	 * @description Checks whether this call is refused because a masking rule hid a value in its saved parameters (see
+	 * setApiCall). A refused call is never sent: it ends Aborted with the reason as its error.
+	 *
+	 * @return True when the call is refused for a hidden value.
+	 */
+	protected Boolean isRefusedForAHiddenValue()
+	{
+		return refusedForAHiddenValue;
+	}
+
+	/**
+	 * @description Checks whether this handler read the real parameters of a kept value: its call said Encrypted when
+	 * the handler started, and UTIL_FrameworkMasker.readWorkingFieldValue did not refuse it and returned a text.
+	 *
+	 * @return True when the handler holds the real parameters of a kept value.
+	 */
+	private Boolean hasReadAKeptValue()
+	{
+		return readAKeptValue;
+	}
+
+	/**
+	 * @description Finds the mask to write back in place of the request parameters: the mask the call held when the
+	 * handler started, when the handler read the real parameters of a kept value. The real parameters are never written
+	 * back on the call, so a later save neither changes them nor keeps them again.
+	 *
+	 * @return The mask the call was stored with, or null when the handler did not read a kept value.
+	 */
+	public override String findNotedRequestParametersMask()
+	{
+		return hasReadAKeptValue() ? notedRequestParametersMask : null;
 	}
 
 	/**
@@ -1208,19 +1350,15 @@ global virtual inherited sharing class API_Outbound extends API_Base
 	}
 
 	/**
-	 * @description Checks whether the API has been disabled for the current user by verifying custom settings or feature switches.
+	 * @description Checks whether outbound APIs are switched off for the current user: the `DisableAllAPIs` feature flag,
+	 * or the `DisableAllOutboundAPIs` flag.
+	 * A service that extends `API_Inbound` or `API_Outbound` cannot override this method. To switch one service off,
+	 * untick `IsActive__c` on its `ApiSetting__mdt` record, or set a `RequiredFeatureFlag__c` or `BypassFeatureFlag__c`
+	 * on that record.
 	 *
-	 * @return True if the API is disabled, false otherwise.
+	 * @return True if the API is switched off, false otherwise.
 	 *
 	 * @since 1.0
-	 *
-	 * @example
-	 * ```apex
-	 * global override Boolean isDisabled()
-	 * {
-	 *     return super.isDisabled() || customDisableCheck();
-	 * }
-	 * ```
 	 */
 	global protected override Boolean isDisabled()
 	{
@@ -1366,6 +1504,12 @@ global virtual inherited sharing class API_Outbound extends API_Base
 	 * parameters and the hash of those parameters. A later success of the same request finds the issue by that hash. The
 	 * record is not saved.
 	 *
+	 * The parameters are copied with the call's Reusable Data Protection field and its encrypted field, as they are (see
+	 * SVC_EncryptedValue.copyHiddenValueFields). When a masking rule hid a value in the call's parameters, the copied
+	 * parameters hold the mask too, and the issue must say so; when the real parameters were kept encrypted on the call,
+	 * the issue keeps the same encrypted text. The call must therefore carry its Reusable Data Protection field: a call
+	 * read from the database without it makes this method throw an SObjectException.
+	 *
 	 * @param apiCall The outbound call that failed.
 	 * @param requestHash The hash of the call's request parameters.
 	 *
@@ -1375,8 +1519,8 @@ global virtual inherited sharing class API_Outbound extends API_Base
 	{
 		ApiIssue__c apiIssue = API_Base.buildFailureRecord(apiCall);
 		apiIssue.Direction__c = SEL_ApiIssue.DIRECTION_OUTBOUND;
-		apiIssue.RequestParameters__c = apiCall.RequestParameters__c;
 		apiIssue.RequestParametersHash__c = requestHash;
+		SVC_EncryptedValue.copyHiddenValueFields(apiCall, apiIssue);
 		return apiIssue;
 	}
 
@@ -1385,6 +1529,14 @@ global virtual inherited sharing class API_Outbound extends API_Base
 	 * (see buildOutboundFailureRecord) with the Idempotency-Key the call recorded and whether the external system may
 	 * have acted on the request. The setting is checked here as well as in the step after the commit, because the
 	 * dispatcher's error handling asks for this record, and the HTTP client saves it, outside that step.
+	 *
+	 * The issue is built from the handler's call in memory, which its own save does not change.
+	 *
+	 * An issue that says Encrypted never carries the plain hash of its mask, which two requests with different hidden
+	 * values share. It gets the hash made with the org's encryption key from the parameters the handler sent (see
+	 * SVC_EncryptedValue.buildRequestFingerprint) when the handler read the real parameters, and no hash when it did
+	 * not: the call was refused at the read, or the handler failed before it read its call. Every other issue gets the
+	 * plain hash of the call's parameters.
 	 *
 	 * @return A new uncommitted ApiIssue__c record, or null if failure logging is disabled.
 	 *
@@ -1404,6 +1556,10 @@ global virtual inherited sharing class API_Outbound extends API_Base
 		if(setting?.LogIssues__c == true)
 		{
 			apiIssue = buildOutboundFailureRecord(apiCall, generateApiIssueHash());
+			if(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED.equals(apiIssue.ReusableDataProtection__c))
+			{
+				apiIssue.RequestParametersHash__c = hasReadAKeptValue() ? SVC_EncryptedValue.buildRequestFingerprint(serializeRequestParameters()) : null;
+			}
 
 			String recordedIdempotencyKey = getRecordedIdempotencyKey();
 			if(String.isNotBlank(recordedIdempotencyKey))
@@ -1417,6 +1573,14 @@ global virtual inherited sharing class API_Outbound extends API_Base
 
 	/**
 	 * @description Controls the processing of outbound request and ensures result of call is logged.
+	 *
+	 * A call whose saved parameters hold a value a masking rule hid (see setApiCall) is refused first, before
+	 * performValidation() runs, so a handler's own validation cannot let it through. Nothing is sent.
+	 *
+	 * The call ends Aborted, as a call its checks refuse does, with the Custom Label OutboundCall_HiddenValueNotSent as
+	 * its error, filled with the message of the refusal: no real value is stored (HiddenValue_Reason), or the real value
+	 * was kept but can no longer be used (HiddenValue_NoLongerUsableReason). It gets no retry time, its retry count does
+	 * not change, and it gets an issue when its setting has Log Issues on.
 	 *
 	 * @param apiCall The apiCall which will ultimately be saved to record activity of the API call.
 	 *
@@ -1434,7 +1598,12 @@ global virtual inherited sharing class API_Outbound extends API_Base
 		super.process(apiCall);
 		LOG_Builder.setCorrelationId(currentOrNewTraceContext().traceId);
 
-		if(performValidation())
+		if(refusedForAHiddenValue)
+		{
+			result.errors.add(String.format(System.Label.OutboundCall_HiddenValueNotSent, new List<Object> {hiddenValueRefusalMessage}));
+			result.isAborted = true;
+		}
+		else if(performValidation())
 		{
 			if(isOpenCircuitRefusalOfARetryableCall())
 			{
@@ -1506,11 +1675,26 @@ global virtual inherited sharing class API_Outbound extends API_Base
 	 * the declared getHttpMethod() before a send and when the sent method is not a picklist value (see
 	 * resolveSentHttpMethod). On every run, after the retry decision, the call is marked as a permanent failure or not
 	 * (see hasFailedPermanently).
+	 *
+	 * A call refused for a hidden value (see setApiCall) keeps its saved parameters as they were: its inputs were never
+	 * parsed, so the parameters written from them would be empty, and the saved text is written back in their place. Its
+	 * HTTP method and its maximum number of retries keep their saved values too, when the loaded call carries them.
 	 */
 	public override virtual void setApiCallDetails()
 	{
 		super.setApiCallDetails();
 		apiCall.MaxRetries__c = getMaximumRetries();
+		if(refusedForAHiddenValue)
+		{
+			apiCall.RequestParameters__c = refusedRequestParameters;
+			for(SObjectField field : FIELDS_KEPT_ON_A_REFUSAL)
+			{
+				if(savedValuesOfARefusedCall.isSet(field))
+				{
+					apiCall.put(field, savedValuesOfARefusedCall.get(field));
+				}
+			}
+		}
 
 		if(outboundTraceContext != null)
 		{

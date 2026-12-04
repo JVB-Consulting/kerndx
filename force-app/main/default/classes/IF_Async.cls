@@ -6,7 +6,7 @@
  *
  * @group Async Processing
  *
- * @date September 2025, November 2026
+ * @date September 2025, December 2026
  *
  * @since 1.0
  *
@@ -107,5 +107,66 @@ global inherited sharing class IF_Async
 		 * @since 1.0
 		 */
 		void finish(Database.BatchableContext context);
+	}
+
+	/**
+	 * @description Optional interface, used inside this package only, for logic whose job can stop before it has run every
+	 * item it was given, and whose items may be run again after the job failed. The job engine
+	 * (UTIL_AdaptiveAsynchronousProcessor) asks the two questions below. Logic without this interface is never asked.
+	 *
+	 * Only the engine queues the jobs that follow: your job never queues a job itself, and never leaves an item behind
+	 * with only a log entry. It hands the item back.
+	 *
+	 * - Items handed back run in the next job, in the order you return them, before the items still waiting for a job. A
+	 * job must run at least one item: when it hands back every item, one error entry lists them and they are not queued
+	 * again.
+	 * - After a failed job the items you name run again, one in each job. Then the items still waiting for a job run at
+	 * the normal job size.
+	 * - When an answer throws, one error entry lists the items and the answer counts as no items. In a Queueable job a
+	 * throw from getItemsNotRun fails the job instead. When Salesforce refuses the next job, one error entry lists the
+	 * items left. For example, it refuses the job after the sixth failed job. The count covers the first job and every new
+	 * job queued after it, not only failures in a row.
+	 * - Under BATCH a step queues one job for the items it hands back, even when it hands back every item; that job is the
+	 * one stopped when it runs none. The batch's finish step can run before that job, and a failed step is not asked which
+	 * items may run again.
+	 * - Logic that also has a finish step never runs as PARALLEL_QUEUEABLES. Its finish step runs once, in the job that
+	 * runs the last item, even when an earlier job of the run failed, unless that job fails.
+	 *
+	 * @since 1.13
+	 */
+	public interface Recoverable
+	{
+		/**
+		 * @description Gives back the items this job did not run, so that the engine runs them in a new job. The engine
+		 * calls it after `execute` returned without an error, in the same transaction, before it decides whether the run
+		 * is finished. It is never called after a job that failed.
+		 *
+		 * @param items The items the job was given, in the order the job was given them.
+		 *
+		 * @return The items the job did not run, or an empty list when it ran them all. Return only items from `items`.
+		 *
+		 * @since 1.13
+		 */
+		List<Object> getItemsNotRun(List<Object> items);
+
+		/**
+		 * @description Names the items of a failed job that may run again. Everything the failed job saved to the database
+		 * was undone, so name only items that are safe to run a second time, never an item whose outbound call may already
+		 * have left the org.
+		 *
+		 * Values the processor keeps in its own fields were not undone, and they carry into the next jobs: the processor
+		 * resets its own values that belong to one job at the start of `execute`.
+		 *
+		 * The engine calls it after a job failed on an error nothing caught, in a new transaction that Salesforce starts
+		 * after the failure, and only when the failed job held more than one item. Anything the job handed back before it
+		 * failed is ignored: this answer alone decides what runs again.
+		 *
+		 * @param items The items the failed job was given, in the order the job was given them.
+		 *
+		 * @return The items that may run again, one in each job, or an empty list when none may.
+		 *
+		 * @since 1.13
+		 */
+		List<Object> getItemsToRunAgain(List<Object> items);
 	}
 }

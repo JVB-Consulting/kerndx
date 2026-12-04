@@ -8,12 +8,18 @@
  *
  * @group Web Services
  *
- * @date February 2026, November 2026
+ * @date February 2026, December 2026
  */
 @SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs,PMD.CyclomaticComplexity')
 @IsTest(seeAllData=false isParallel=false)
 private class FLOW_CallApiAsync_TEST
 {
+	/**
+	 * @description The request parameters of a call whose stored row says that a masking rule hid a value in them. A flow
+	 * that hands the call to the action carries this text.
+	 */
+	private static final String MASKED_PARAMETERS = new DTO_NameValues(new Map<String, String> {'foo' => '[CARD_REDACTED]'}).serialize();
+
 	/**
 	 * @description The message Salesforce gives when a test starts a job from inside a running job, as the error text
 	 * of a call gives it. It is the reason the refused start is given in these tests. Salesforce ends the message with a
@@ -118,7 +124,53 @@ private class FLOW_CallApiAsync_TEST
 	private static final Integer TIMES_GIVEN = 2;
 
 	/**
-	 * @description Verifies the default job size stays within the callout governor limit.
+	 * @description A job size an administrator could set in BatchSize__c that is above the largest job size the save
+	 * statement limit allows, so the action must lower it.
+	 */
+	private static final Integer CONFIGURED_JOB_SIZE_ABOVE_THE_CAP = 100;
+
+	/**
+	 * @description How many jobs one call more than the largest job size needs: one full job and one job with the call
+	 * left over.
+	 */
+	private static final Integer JOBS_FOR_ONE_CALL_MORE_THAN_THE_CAP = 2;
+
+	/**
+	 * @description Job sizes an administrator could set in BatchSize__c that are all above the largest job size the save
+	 * statement limit allows: one below the callout limit, one at it and one above it.
+	 */
+	private static final List<Integer> CONFIGURED_JOB_SIZES_ABOVE_THE_CAP = new List<Integer> {50, 100, 150};
+
+	/**
+	 * @description A job size an administrator could set in BatchSize__c that is below every cap, so it is used as it is.
+	 */
+	private static final Integer CONFIGURED_JOB_SIZE_BELOW_THE_CAP = 15;
+
+	/**
+	 * @description The fewest save statements (DML statements) a job of the largest job size must leave of the 150 one
+	 * transaction may use.
+	 */
+	private static final Integer MINIMUM_SPARE_SAVE_STATEMENTS = 10;
+
+	/**
+	 * @description A job size smaller than the number of items handed to the action, so the items need more than one job.
+	 */
+	private static final Integer SMALL_JOB_SIZE = 2;
+
+	/**
+	 * @description The number of items handed to the action with a job size of 2.
+	 */
+	private static final Integer ITEMS_FOR_SMALL_JOBS = 3;
+
+	/**
+	 * @description The number of jobs that 3 items need with a job size of 2: one full job and one job with the item left
+	 * over.
+	 */
+	private static final Integer JOBS_FOR_SMALL_JOB_ITEMS = 2;
+
+	/**
+	 * @description Verifies the default job size stays within the callout limit and within the largest job size the save
+	 * statement limit allows.
 	 */
 	@IsTest
 	private static void shouldDefaultJobSizeWithinCalloutLimit()
@@ -126,6 +178,10 @@ private class FLOW_CallApiAsync_TEST
 		Assert.isTrue(
 				FLOW_CallApiAsync.DEFAULT_JOB_SIZE <= FLOW_CallApiAsync.MAXIMUM_CALLOUT_JOB_SIZE,
 				'Default job size must not exceed MAXIMUM_CALLOUT_JOB_SIZE'
+		);
+		Assert.isTrue(
+				FLOW_CallApiAsync.DEFAULT_JOB_SIZE <= FLOW_CallApiAsync.MAXIMUM_JOB_SIZE_FOR_SAVE_STATEMENTS,
+				'Expected the default job size to be no more than MAXIMUM_JOB_SIZE_FOR_SAVE_STATEMENTS'
 		);
 	}
 
@@ -143,51 +199,20 @@ private class FLOW_CallApiAsync_TEST
 	}
 
 	/**
-	 * @description Verifies a metadata override above 100 is capped at MAXIMUM_CALLOUT_JOB_SIZE.
+	 * @description A BatchSize__c above the largest job size the save statement limit allows is lowered to that size,
+	 * whether it is below the callout limit, at it or above it.
 	 */
 	@IsTest
-	private static void shouldCapMetadataOverrideAtCalloutLimit()
+	private static void shouldLowerEveryJobSizeAboveTheCapToTheCap()
 	{
-		SEL_AsynchronousJobSetting.mockedSetting = new AsynchronousJobSetting__mdt(BatchSize__c = 150);
+		for(Integer configuredSize : CONFIGURED_JOB_SIZES_ABOVE_THE_CAP)
+		{
+			useJobSize(configuredSize);
 
-		Integer jobSize = Math.min(
-				SEL_AsynchronousJobSetting.getBatchSize(FLOW_CallApiAsync.class.getName(), FLOW_CallApiAsync.DEFAULT_JOB_SIZE),
-				FLOW_CallApiAsync.MAXIMUM_CALLOUT_JOB_SIZE
-		);
+			Integer jobSize = FLOW_CallApiAsync.resolveJobSize();
 
-		Assert.areEqual(FLOW_CallApiAsync.MAXIMUM_CALLOUT_JOB_SIZE, jobSize, 'Job size of 150 should be capped at callout limit');
-	}
-
-	/**
-	 * @description Verifies a metadata override below the callout limit is used as-is.
-	 */
-	@IsTest
-	private static void shouldAllowMetadataOverrideBelowCalloutLimit()
-	{
-		SEL_AsynchronousJobSetting.mockedSetting = new AsynchronousJobSetting__mdt(BatchSize__c = 50);
-
-		Integer jobSize = Math.min(
-				SEL_AsynchronousJobSetting.getBatchSize(FLOW_CallApiAsync.class.getName(), FLOW_CallApiAsync.DEFAULT_JOB_SIZE),
-				FLOW_CallApiAsync.MAXIMUM_CALLOUT_JOB_SIZE
-		);
-
-		Assert.areEqual(50, jobSize, 'Job size of 50 should be used as-is');
-	}
-
-	/**
-	 * @description Verifies a metadata override at exactly 100 is accepted without capping.
-	 */
-	@IsTest
-	private static void shouldAcceptJobSizeAtExactCalloutLimit()
-	{
-		SEL_AsynchronousJobSetting.mockedSetting = new AsynchronousJobSetting__mdt(BatchSize__c = 100);
-
-		Integer jobSize = Math.min(
-				SEL_AsynchronousJobSetting.getBatchSize(FLOW_CallApiAsync.class.getName(), FLOW_CallApiAsync.DEFAULT_JOB_SIZE),
-				FLOW_CallApiAsync.MAXIMUM_CALLOUT_JOB_SIZE
-		);
-
-		Assert.areEqual(100, jobSize, 'Job size at exactly the callout limit should be accepted');
+			Assert.areEqual(FLOW_CallApiAsync.MAXIMUM_JOB_SIZE_FOR_SAVE_STATEMENTS, jobSize, 'Expected a job size of ' + configuredSize + ' to be lowered to the cap');
+		}
 	}
 
 	/**
@@ -196,31 +221,80 @@ private class FLOW_CallApiAsync_TEST
 	@IsTest
 	private static void shouldReadJobSizeFromMetadata()
 	{
-		SEL_AsynchronousJobSetting.mockedSetting = new AsynchronousJobSetting__mdt(BatchSize__c = 15);
+		useJobSize(CONFIGURED_JOB_SIZE_BELOW_THE_CAP);
 
-		Integer jobSize = SEL_AsynchronousJobSetting.getBatchSize(FLOW_CallApiAsync.class.getName(), FLOW_CallApiAsync.DEFAULT_JOB_SIZE);
+		Integer jobSize = FLOW_CallApiAsync.resolveJobSize();
 
-		Assert.areEqual(15, jobSize, 'Should read job size from AsynchronousJobSetting__mdt');
+		Assert.areEqual(CONFIGURED_JOB_SIZE_BELOW_THE_CAP, jobSize, 'Expected the job size set in AsynchronousJobSetting__mdt, got ' + jobSize);
 	}
 
 	/**
-	 * @description Verifies that items are chunked across multiple Queueable jobs when the job size
-	 * is smaller than the total item count. Five items with a job size of 2 should produce 3 Queueables.
+	 * @description Verifies that items are split across more than one Queueable job when the job size is smaller than
+	 * the number of items. Three items with a job size of 2 make 2 Queueable jobs.
 	 */
 	@IsTest
 	private static void shouldChunkItemsAcrossMultipleQueueables()
 	{
-		SEL_AsynchronousJobSetting.mockedSetting = new AsynchronousJobSetting__mdt(BatchSize__c = 2);
+		useJobSize(SMALL_JOB_SIZE);
 
-		insertOutboundCalls(SEL_ApiCall.STATUS_BATCHED, 3);
+		insertOutboundCalls(SEL_ApiCall.STATUS_BATCHED, ITEMS_FOR_SMALL_JOBS);
 
 		Test.startTest();
 
 		FLOW_CallApiAsync.invokeApiCallAsynchronously(new SEL_ApiCall().findByBatchedOutbound());
 
-		Assert.areEqual(2, UTIL_Limits.queueableJobs().used(), 'Three items with job size 2 should produce 2 Queueable jobs');
+		Assert.areEqual(JOBS_FOR_SMALL_JOB_ITEMS, UTIL_Limits.queueableJobs().used(), 'Expected three items with a job size of 2 to make 2 Queueable jobs');
 
 		Test.stopTest();
+	}
+
+	/**
+	 * @description With BatchSize__c set to 100, the action hands one call more than the largest job size to two jobs: one
+	 * full job, and one job with the call left over. One job of all the calls could pass the Salesforce limit of 150 save
+	 * statements.
+	 */
+	@IsTest
+	private static void shouldSplitTheCallsIntoJobsNoLargerThanTheSaveStatementCap()
+	{
+		useJobSize(CONFIGURED_JOB_SIZE_ABOVE_THE_CAP);
+		insertOutboundCalls(SEL_ApiCall.STATUS_BATCHED, FLOW_CallApiAsync.MAXIMUM_JOB_SIZE_FOR_SAVE_STATEMENTS + 1);
+
+		Test.startTest();
+		FLOW_CallApiAsync.invokeApiCallAsynchronously(new SEL_ApiCall().findByBatchedOutbound());
+		Integer jobCount = UTIL_Limits.queueableJobs().used();
+		Test.stopTest();
+
+		Assert.areEqual(JOBS_FOR_ONE_CALL_MORE_THAN_THE_CAP, jobCount, 'Expected one full job and one job with the call left over, got ' + jobCount + ' jobs');
+	}
+
+	/**
+	 * @description A job of the largest job size whose calls all fail finishes, and leaves at least 10 of the 150 save
+	 * statements one transaction may use. The service has no retries left and Log Issues on, so every call ends Failed
+	 * and saves its own issue.
+	 *
+	 * The circuit breaker (which stops calling a failing system for a while) is off, so every call reaches the other
+	 * system. The test sends the calls through the dispatcher, which is what the queued job runs: the job adds no save of
+	 * its own around it.
+	 */
+	@IsTest
+	private static void shouldCompleteAJobOfFailingCallsAtTheCap()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		String serviceName = API_PostExample.class.getName();
+		registerSettingWithNoRetriesLeft();
+		API_MockFactory.forService(serviceName).body(UTIL_String.EMPTY_JSON_RESPONSE).statusCode(API_Base.HTTP_INTERNAL_SERVER_ERROR).register();
+		List<ApiCall__c> calls = insertOutboundCalls(SEL_ApiCall.STATUS_BATCHED, FLOW_CallApiAsync.MAXIMUM_JOB_SIZE_FOR_SAVE_STATEMENTS);
+
+		Test.startTest();
+		API_Dispatcher.execute(calls);
+		Integer statementsLeft = UTIL_Limits.dmlStatements().remaining();
+		Test.stopTest();
+
+		Assert.isTrue(statementsLeft >= MINIMUM_SPARE_SAVE_STATEMENTS, 'Expected at least ' + MINIMUM_SPARE_SAVE_STATEMENTS + ' save statements left, got ' + statementsLeft);
+		Integer failedCount = SEL_ApiCall.assertServiceFailed(serviceName).size();
+		Assert.areEqual(FLOW_CallApiAsync.MAXIMUM_JOB_SIZE_FOR_SAVE_STATEMENTS, failedCount, 'Expected every call to end Failed');
+		Integer issueCount = new SEL_ApiIssue().findUnresolvedByService(serviceName).size();
+		Assert.areEqual(FLOW_CallApiAsync.MAXIMUM_JOB_SIZE_FOR_SAVE_STATEMENTS, issueCount, 'Expected one open issue for each failed call');
 	}
 
 	/**
@@ -421,6 +495,81 @@ private class FLOW_CallApiAsync_TEST
 		Test.stopTest();
 
 		SEL_ApiCall.assertServiceCompleted(API_PostExample.class.getName());
+	}
+
+	/**
+	 * @description A saved call read with a query that left out its Reusable Data Protection field (the field that says
+	 * a masking rule hid a value in data the framework sends again) carries its stored value `Masked` as soon as the action
+	 * returns, before its job runs.
+	 *
+	 * The test proves only that the record handed in carries the stored value by the time the action returns. It does not
+	 * show what the job does with it.
+	 */
+	@IsTest
+	private static void shouldLoadTheStoredReusableDataProtectionBeforeTheLaunch()
+	{
+		API_MockFactory.forService(API_PostExample.class.getName()).body(UTIL_String.EMPTY_JSON_RESPONSE).statusCode(API_Base.HTTP_OK).register();
+		List<ApiCall__c> calls = new List<ApiCall__c> {insertMaskedCallReadWithoutTheField()};
+
+		Test.startTest();
+
+		FLOW_CallApiAsync.invokeApiCallAsynchronously(calls);
+
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, calls[0].ReusableDataProtection__c, 'Expected the call to carry its stored value Masked.');
+
+		Test.stopTest();
+	}
+
+	/**
+	 * @description A saved call whose stored row says `Masked`, read with a query that left out its Reusable Data
+	 * Protection field, is not sent when it is handed to the action. After the job runs, no request has reached the
+	 * service, and the stored call has ended Aborted with no retry time and the reason as its error.
+	 *
+	 * The test does not show which read of the stored value the refusal came from: the action's own read, or the read
+	 * the job makes again when it runs the call.
+	 */
+	@IsTest
+	private static void shouldNotSendAMaskedCallHandedToTheAsynchronousEntryWithoutTheReusableDataProtection()
+	{
+		String serviceName = API_PostExample.class.getName();
+		API_MockFactory.forService(serviceName).body(UTIL_String.EMPTY_JSON_RESPONSE).statusCode(API_Base.HTTP_OK).register();
+		ApiCall__c call = insertMaskedCallReadWithoutTheField();
+
+		Test.startTest();
+		FLOW_CallApiAsync.invokeApiCallAsynchronously(new List<ApiCall__c> {call});
+		Test.stopTest();
+
+		Assert.areEqual(0, API_MockFactory.getInvocationCount(serviceName), 'Expected no request to reach the service');
+		ApiCall__c storedCall = (ApiCall__c)new SEL_ApiCall().findById(call.Id);
+		Assert.areEqual(SEL_ApiCall.STATUS_ABORTED, storedCall.Status__c, 'Expected the call to end Aborted, got ' + storedCall.Status__c + ': ' + storedCall.ErrorMessages__c);
+		Assert.isNull(storedCall.NextRetry__c, 'Expected no retry time, got ' + storedCall.NextRetry__c);
+		String expectedText = String.format(System.Label.OutboundCall_HiddenValueNotSent, new List<Object> {System.Label.HiddenValue_Reason});
+		Assert.areEqual(expectedText, storedCall.ErrorMessages__c.split(UTIL_String.LF)[0], 'Expected the first error line to say why');
+	}
+
+	/**
+	 * @description A saved call whose stored row says `Masked`, handed to the action as a flow hands it after Get Records
+	 * with chosen fields, is not sent. On such a call the Reusable Data Protection field was never set: it reads blank and
+	 * throws nothing, and its working texts are the stored (masked) texts. After the job runs, no request has reached the
+	 * service, and the stored call has ended Aborted with no retry time and the reason as its error.
+	 */
+	@IsTest
+	private static void shouldNotSendAMaskedCallHandedOverWithChosenFields()
+	{
+		String serviceName = API_PostExample.class.getName();
+		API_MockFactory.forService(serviceName).body(UTIL_String.EMPTY_JSON_RESPONSE).statusCode(API_Base.HTTP_OK).register();
+		ApiCall__c call = insertMaskedCallHandedOverWithChosenFields();
+
+		Test.startTest();
+		FLOW_CallApiAsync.invokeApiCallAsynchronously(new List<ApiCall__c> {call});
+		Test.stopTest();
+
+		Assert.areEqual(0, API_MockFactory.getInvocationCount(serviceName), 'Expected no request to reach the service');
+		ApiCall__c storedCall = (ApiCall__c)new SEL_ApiCall().findById(call.Id);
+		Assert.areEqual(SEL_ApiCall.STATUS_ABORTED, storedCall.Status__c, 'Expected the call to end Aborted, got ' + storedCall.Status__c + ': ' + storedCall.ErrorMessages__c);
+		Assert.isNull(storedCall.NextRetry__c, 'Expected no retry time, got ' + storedCall.NextRetry__c);
+		String expectedText = String.format(System.Label.OutboundCall_HiddenValueNotSent, new List<Object> {System.Label.HiddenValue_Reason});
+		Assert.areEqual(expectedText, storedCall.ErrorMessages__c.split(UTIL_String.LF)[0], 'Expected the first error line to say why');
 	}
 
 	/**
@@ -1038,6 +1187,73 @@ private class FLOW_CallApiAsync_TEST
 	}
 
 	/**
+	 * @description Saves an outbound call at Batched, a status no flow acts on, whose Reusable Data Protection field says
+	 * `Masked`. The call is saved in system mode, because the field is read-only for users.
+	 *
+	 * Then it reads the call again through the API call selector's standard field list, which leaves that field out, and
+	 * checks that reading the field throws, so the test starts from a call that does not carry it.
+	 *
+	 * @return The call as read again, without the field.
+	 */
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	private static ApiCall__c insertMaskedCallReadWithoutTheField()
+	{
+		Map<SObjectField, Object> fields = buildOutboundCallFields(SEL_ApiCall.STATUS_BATCHED);
+		fields.put(ApiCall__c.ReusableDataProtection__c, UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+		ApiCall__c savedCall = (ApiCall__c)TST_Builder.of(ApiCall__c.SObjectType).withOverrides(fields).withoutInsertion().build();
+		DML_Builder.newTransaction().withSystemMode().doInsert(savedCall).execute();
+
+		ApiCall__c call = (ApiCall__c)new SEL_ApiCall().findById(savedCall.Id);
+		try
+		{
+			String unreadable = call.ReusableDataProtection__c;
+			Assert.fail('Expected reading the field to throw, got ' + unreadable);
+		}
+		catch(Exception error)
+		{
+			Assert.isInstanceOfType(error, SObjectException.class, 'Expected an SObjectException, got ' + error.getTypeName());
+		}
+		return call;
+	}
+
+	/**
+	 * @description Saves an outbound call whose Reusable Data Protection field says `Masked` and whose request parameters
+	 * are a masked text. It returns a copy the way a flow's Get Records with chosen fields hands it over: the chosen fields
+	 * of the call, and the Reusable Data Protection field never set. The copy reads the field as blank and throws nothing.
+	 *
+	 * The call is saved at Batched, so no flow starts when it is saved.
+	 *
+	 * @return The copy of the call.
+	 */
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	private static ApiCall__c insertMaskedCallHandedOverWithChosenFields()
+	{
+		Map<SObjectField, Object> fields = buildOutboundCallFields(SEL_ApiCall.STATUS_BATCHED);
+		fields.put(ApiCall__c.ReusableDataProtection__c, UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+		fields.put(ApiCall__c.RequestParameters__c, MASKED_PARAMETERS);
+		ApiCall__c savedCall = (ApiCall__c)TST_Builder.of(ApiCall__c.SObjectType).withOverrides(fields).withoutInsertion().build();
+		DML_Builder.newTransaction().withSystemMode().doInsert(savedCall).execute();
+
+		ApiCall__c storedCall = (ApiCall__c)new SEL_ApiCall().findById(savedCall.Id);
+		ApiCall__c call = new ApiCall__c
+				(
+						Id = storedCall.Id,
+						ServiceName__c = storedCall.ServiceName__c,
+						TriggeringRecordId__c = storedCall.TriggeringRecordId__c,
+						Direction__c = storedCall.Direction__c,
+						Status__c = SEL_ApiCall.STATUS_QUEUED,
+						Retries__c = storedCall.Retries__c,
+						MaxRetries__c = storedCall.MaxRetries__c,
+						ManualDeadLetter__c = storedCall.ManualDeadLetter__c,
+						RequestParameters__c = storedCall.RequestParameters__c
+				);
+
+		Assert.isFalse(call.isSet(ApiCall__c.ReusableDataProtection__c), 'Expected the field to be never set on the copy');
+		Assert.isNull(call.ReusableDataProtection__c, 'Expected the field to read blank on the copy, got ' + call.ReusableDataProtection__c);
+		return call;
+	}
+
+	/**
 	 * @description Inserts an outbound call at Queued, so the Invoke Outbound Api Call flow hands it to the action.
 	 *
 	 * @return The inserted call.
@@ -1075,6 +1291,32 @@ private class FLOW_CallApiAsync_TEST
 			calls.add((ApiCall__c)call);
 		}
 		return calls;
+	}
+
+	/**
+	 * @description Registers the setting of the example service with no retries, Log Issues on and the circuit breaker
+	 * off, so each call that fails ends Failed and saves its issue.
+	 */
+	private static void registerSettingWithNoRetriesLeft()
+	{
+		ApiSetting__mdt setting = new SEL_ApiSetting().findByClassName(API_PostExample.class.getName());
+		setting.MaxRetryCount__c = NO_RETRIES;
+		setting.LogIssues__c = true;
+		setting.CircuitBreakerEnabled__c = false;
+		TST_Mock.register(ApiSetting__mdt.SObjectType, setting);
+	}
+
+	/**
+	 * @description Sets the BatchSize__c the action reads from its job setting.
+	 *
+	 * @param jobSize The BatchSize__c to set.
+	 */
+	private static void useJobSize(Integer jobSize)
+	{
+		SEL_AsynchronousJobSetting.mockedSetting = (AsynchronousJobSetting__mdt)TST_Builder.of(AsynchronousJobSetting__mdt.SObjectType)
+				.withOverride(AsynchronousJobSetting__mdt.BatchSize__c, jobSize)
+				.withoutInsertion()
+				.build();
 	}
 
 	/**

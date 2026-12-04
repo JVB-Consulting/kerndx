@@ -12,7 +12,7 @@
  *
  * @group Web Services
  *
- * @date November 2026
+ * @date November 2026, December 2026
  */
 @SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs,PMD.CyclomaticComplexity')
 @IsTest(seeAllData=false isParallel=false)
@@ -129,6 +129,16 @@ private class SCHED_OutboundRetryWatchdog_TEST
 	 * @description The Ids of the calls whose changes the test trigger action refuses.
 	 */
 	private static final Set<Id> REFUSED_CALL_IDS = new Set<Id>();
+
+	/**
+	 * @description A 16-digit Visa test number that passes the card check, which the shipped card rule hides.
+	 */
+	private static final String VISA_TEST_CARD = '4111111111111111';
+
+	/**
+	 * @description The name of the request parameter that holds the card number.
+	 */
+	private static final String CARD_PARAMETER_NAME = 'note';
 
 	/**
 	 * @description Tests that the watchdog declares its two optional number parameters with their defaults: 60 minutes
@@ -328,6 +338,76 @@ private class SCHED_OutboundRetryWatchdog_TEST
 
 		assertMarkedLost(call.Id, ONE_HOUR);
 		Assert.areEqual(0, new SEL_ApiIssue().count(), 'Expected no API issue, because the service does not log issues.');
+	}
+
+	/**
+	 * @description Tests that the API issue the watchdog raises for a lost call whose Reusable Data Protection field says
+	 * `Masked` says `Masked` too. The issue copies the call's request parameters, which no longer hold the real value, so
+	 * a Retry of the issue must know that.
+	 *
+	 * @see SCHED_OutboundRetryWatchdog.execute
+	 */
+	@IsTest
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	private static void shouldCarryMaskedToTheIssueTheWatchdogWrites()
+	{
+		registerApiSetting(true);
+		Map<SObjectField, Object> fields = buildCallFields(SEL_ApiCall.STATUS_RETRYING, Datetime.now().addMinutes(STALE_MINUTES_AGO));
+		fields.put(ApiCall__c.ReusableDataProtection__c, UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED);
+		ApiCall__c call = (ApiCall__c)TST_Builder.of(ApiCall__c.SObjectType).withOverrides(fields).withoutInsertion().build();
+		DML_Builder.newTransaction().withSystemMode().doInsert(call).execute();
+		TST_Mock.registerNext(AsyncApexJob.SObjectType, new List<SObject>());
+
+		runWatchdog(new SCHED_OutboundRetryWatchdog());
+
+		List<ApiIssue__c> issues = new SEL_ApiIssue().query.addField(ApiIssue__c.ReusableDataProtection__c).condition(ApiIssue__c.ApiCall__c).equals(call.Id).toList();
+		Assert.areEqual(1, issues.size(), 'Expected one API issue for the call, got ' + issues);
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, issues[0].ReusableDataProtection__c, 'Expected the issue to read Masked, got '
+				+ issues[0].ReusableDataProtection__c);
+	}
+
+	/**
+	 * @description Tests that the API issue the watchdog raises for a lost kept call (one whose real parameters were
+	 * kept encrypted on the record) copies the three fields of the stored call as they are: the mask, Encrypted and the
+	 * encrypted text. The call is marked Failed, so its own save empties its encrypted field; the issue keeps its copy.
+	 *
+	 * @see SCHED_OutboundRetryWatchdog.execute
+	 */
+	@IsTest
+	private static void copiesTheStoredFieldsIntoTheWatchdogIssue()
+	{
+		registerApiSetting(true);
+		ApiCall__c storedCall = insertKeptRetryingCall();
+		TST_Mock.registerNext(AsyncApexJob.SObjectType, new List<SObject>());
+
+		runWatchdog(new SCHED_OutboundRetryWatchdog());
+
+		Assert.isNull(readHiddenValueFieldsOfCall(storedCall.Id).HiddenRequestParameters__c, 'Expected the encrypted field of the failed call to be emptied');
+		ApiIssue__c issue = readTheIssueOfCall(storedCall.Id);
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED, issue.ReusableDataProtection__c, 'Expected the issue to say Encrypted');
+		Assert.areEqual(storedCall.RequestParameters__c, issue.RequestParameters__c, 'Expected the issue to hold the mask of the stored call');
+		Assert.areEqual(storedCall.HiddenRequestParameters__c, issue.HiddenRequestParameters__c, 'Expected the issue to hold the encrypted text of the stored call');
+	}
+
+	/**
+	 * @description Tests that the API issue the watchdog raises for a lost kept call has no fingerprint, never the plain
+	 * hash of the mask: the watchdog never reads the real text, and two requests with different hidden values share one
+	 * mask.
+	 *
+	 * @see SCHED_OutboundRetryWatchdog.execute
+	 */
+	@IsTest
+	private static void leavesTheFingerprintBlankWithoutTheRealText()
+	{
+		registerApiSetting(true);
+		ApiCall__c storedCall = insertKeptRetryingCall();
+		TST_Mock.registerNext(AsyncApexJob.SObjectType, new List<SObject>());
+
+		runWatchdog(new SCHED_OutboundRetryWatchdog());
+
+		ApiIssue__c issue = readTheIssueOfCall(storedCall.Id);
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED, issue.ReusableDataProtection__c, 'Expected the issue to say Encrypted');
+		Assert.isNull(issue.RequestParametersHash__c, 'Expected no fingerprint, got ' + issue.RequestParametersHash__c);
 	}
 
 	/**
@@ -679,6 +759,76 @@ private class SCHED_OutboundRetryWatchdog_TEST
 	private static ApiCall__c insertCall(String status, Datetime nextRetry)
 	{
 		return (ApiCall__c)TST_Builder.of(ApiCall__c.SObjectType).withOverrides(buildCallFields(status, nextRetry)).build();
+	}
+
+	/**
+	 * @description Saves a stale outbound test call at Retrying whose parameters hold a card number, through its
+	 * trigger. A copy of the shipped card rule hides the number, and the save keeps the real parameters encrypted on the
+	 * call. Reads the stored call back and checks that it says Encrypted.
+	 *
+	 * It switches on masking and the setting that keeps a hidden value encrypted, whatever the org's own feature flag
+	 * records say.
+	 *
+	 * @return The stored call, with its parameters, its Reusable Data Protection field and its encrypted field.
+	 */
+	private static ApiCall__c insertKeptRetryingCall()
+	{
+		TST_Factory.newFeatureFlag(UTIL_FrameworkMasker.FLAG_MASKING_FRAMEWORK_ENABLED);
+		TST_Factory.newFeatureFlag(SVC_EncryptedValue.FLAG_KEEP_HIDDEN_VALUES_FOR_REUSE);
+		String objectName = UTIL_SObjectDescribe.getObjectNameFromType(ApiCall__c.SObjectType);
+		TST_Mock.of(MaskingTarget__mdt.SObjectType)
+				.withOverride(MaskingTarget__mdt.IsActive__c, true)
+				.withOverride(MaskingTarget__mdt.SObjectType__c, objectName)
+				.withOverride(MaskingTarget__mdt.Field__c, objectName + UTIL_String.DOT + UTIL_SObjectDescribe.getCachedFieldName(ApiCall__c.RequestParameters__c))
+				.withOverride(MaskingTarget__mdt.Rule__c, MaskingRules_TEST.buildShippedRuleCopy(SEL_MaskingRule.RULE_MASK_PAYMENT_CARD))
+				.build();
+		Map<SObjectField, Object> fields = buildCallFields(SEL_ApiCall.STATUS_RETRYING, Datetime.now().addMinutes(STALE_MINUTES_AGO));
+		fields.put(ApiCall__c.RequestParameters__c, TST_Factory.newOutboundApiCall(SERVICE_NAME, UserInfo.getUserId(), new Map<String, String>
+		{
+				CARD_PARAMETER_NAME => VISA_TEST_CARD
+		}).RequestParameters__c);
+		ApiCall__c storedCall = readHiddenValueFieldsOfCall(TST_Builder.of(ApiCall__c.SObjectType).withOverrides(fields).build().Id);
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_ENCRYPTED, storedCall.ReusableDataProtection__c, 'Expected the saved call to say Encrypted');
+		return storedCall;
+	}
+
+	/**
+	 * @description Reads the request parameters and the two fields of a kept value of a stored call, in system mode,
+	 * because the running user may have no access to the encrypted field.
+	 *
+	 * @param callId The Id of the call.
+	 *
+	 * @return The stored call.
+	 */
+	private static ApiCall__c readHiddenValueFieldsOfCall(Id callId)
+	{
+		return (ApiCall__c)QRY_Builder.selectFrom(ApiCall__c.SObjectType)
+				.fields(new List<SObjectField> {ApiCall__c.RequestParameters__c, ApiCall__c.ReusableDataProtection__c, ApiCall__c.HiddenRequestParameters__c})
+				.condition(ApiCall__c.Id).equals(callId)
+				.withSystemMode()
+				.getFirst();
+	}
+
+	/**
+	 * @description Reads the one API issue of a call with the fields of a kept value and its fingerprint, in system
+	 * mode, and checks there is exactly one.
+	 *
+	 * @param callId The Id of the call.
+	 *
+	 * @return The issue.
+	 */
+	private static ApiIssue__c readTheIssueOfCall(Id callId)
+	{
+		List<ApiIssue__c> issues = QRY_Builder.selectFrom(ApiIssue__c.SObjectType)
+				.fields(new List<SObjectField>
+				{
+						ApiIssue__c.RequestParameters__c, ApiIssue__c.RequestParametersHash__c, ApiIssue__c.ReusableDataProtection__c, ApiIssue__c.HiddenRequestParameters__c
+				})
+				.condition(ApiIssue__c.ApiCall__c).equals(callId)
+				.withSystemMode()
+				.toList();
+		Assert.areEqual(1, issues.size(), 'Expected one API issue for the call, got ' + issues.size());
+		return issues[0];
 	}
 
 	/**

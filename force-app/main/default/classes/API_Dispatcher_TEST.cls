@@ -8,9 +8,9 @@
  *
  * @group Web Services
  *
- * @date February 2026, November 2026
+ * @date February 2026, December 2026
  */
-@SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs,PMD.CognitiveComplexity,PMD.CyclomaticComplexity')
+@SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs,PMD.CognitiveComplexity,PMD.CyclomaticComplexity,PMD.NcssTypeCount')
 @IsTest(seeAllData=false isParallel=false)
 private class API_Dispatcher_TEST
 {
@@ -153,6 +153,17 @@ private class API_Dispatcher_TEST
 	 * @description An email address no Email field accepts, so a commit that saves it is refused by the platform.
 	 */
 	private static final String INVALID_EMAIL = 'not-an-email';
+
+	/**
+	 * @description How many saved calls each list holds in the test that counts the queries of a list read without the
+	 * Reusable Data Protection field.
+	 */
+	private static final Integer CALLS_PER_LIST = 5;
+
+	/**
+	 * @description How many lists that test dispatches: a first list, a list that carries the field and a list without it.
+	 */
+	private static final Integer LISTS_DISPATCHED = 3;
 
 	/**
 	 * @description Commits both a test-admin and a low-privilege user in @TestSetup's separate
@@ -1425,6 +1436,274 @@ private class API_Dispatcher_TEST
 		List<ApiIssue__c> issues = new SEL_ApiIssue().findUnresolvedByService(serviceName);
 		Assert.areEqual(1, issues.size(), 'Expected one issue for the failed call, got ' + issues.size());
 		Assert.areEqual(failedCall.Id, issues[0].ApiCall__c, 'Expected the issue to link to the new call, got ' + issues[0].ApiCall__c);
+	}
+
+	/**
+	 * @description A saved call read with a query that left out its Reusable Data Protection field, whose stored row
+	 * says `Masked`, is refused. The dispatcher reads the stored value first, so no request reaches the service. The call
+	 * ends Aborted with the reason as its error, and the service logs issues, so its one issue reads `Masked`.
+	 *
+	 * @see API_Dispatcher.execute
+	 */
+	@IsTest
+	private static void shouldRefuseACallLoadedWithoutTheReusableDataProtectionWhenItsRowIsMasked()
+	{
+		String serviceName = API_PostExample.class.getName();
+		API_MockFactory.forService(serviceName).body(UTIL_String.EMPTY_JSON_RESPONSE).statusCode(API_Base.HTTP_OK).register();
+		List<ApiCall__c> calls = insertCallsReadWithoutTheReusableDataProtection(new List<String> {UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED});
+
+		Test.startTest();
+		API_Dispatcher.execute(calls);
+		Test.stopTest();
+
+		Assert.areEqual(0, API_MockFactory.getInvocationCount(serviceName), 'Expected no request to reach the service');
+		assertRefusedForAHiddenValue(calls[0].Id);
+		List<ApiIssue__c> issues = new SEL_ApiIssue().findUnresolvedByService(serviceName);
+		Assert.areEqual(1, issues.size(), 'Expected one issue, got ' + issues.size());
+		Assert.areEqual(UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, issues[0].ReusableDataProtection__c, 'Expected the issue to read Masked');
+	}
+
+	/**
+	 * @description Five clean saved calls read with a query that left out their Reusable Data Protection field are taken
+	 * as clean, and reading the field for all five costs one query: the same dispatch of five clean calls that carry the
+	 * field costs exactly one query less. A first dispatch runs before both, so the settings each dispatch reads are
+	 * already cached.
+	 *
+	 * The three dispatches run in one transaction, and a callout cannot follow the saves of an earlier dispatch. So the
+	 * service's own validation refuses every call, and no callout is made. Each call reaches that validation and carries
+	 * its error, which shows that none was refused for a hidden value.
+	 *
+	 * @see API_Dispatcher.execute
+	 */
+	@IsTest
+	private static void shouldReadTheReusableDataProtectionOnceForAListLoadedWithoutIt()
+	{
+		String serviceName = API_PostExample.class.getName();
+		String validationError = UTIL_Random.randomName();
+		API_PostExample.simulatedValidationError = validationError;
+		List<String> cleanValues = new List<String>();
+		for(Integer index = 0; index < CALLS_PER_LIST; index++)
+		{
+			cleanValues.add(null);
+		}
+		List<ApiCall__c> firstCalls = readEveryField(insertCallsReadWithoutTheReusableDataProtection(cleanValues));
+		List<ApiCall__c> callsWithTheField = readEveryField(insertCallsReadWithoutTheReusableDataProtection(cleanValues));
+		List<ApiCall__c> callsWithoutTheField = insertCallsReadWithoutTheReusableDataProtection(cleanValues);
+
+		Test.startTest();
+		API_Dispatcher.execute(firstCalls);
+		Integer queriesBefore = UTIL_Limits.soqlQueries().used();
+		API_Dispatcher.execute(callsWithTheField);
+		Integer queriesWithTheField = UTIL_Limits.soqlQueries().used() - queriesBefore;
+		queriesBefore = UTIL_Limits.soqlQueries().used();
+		API_Dispatcher.execute(callsWithoutTheField);
+		Integer queriesWithoutTheField = UTIL_Limits.soqlQueries().used() - queriesBefore;
+		Test.stopTest();
+
+		Assert.areEqual(queriesWithTheField + 1, queriesWithoutTheField, 'Expected the five calls read without the field to cost one query more, got '
+				+ queriesWithTheField + ' and ' + queriesWithoutTheField);
+		List<ApiCall__c> refusedCalls = SEL_ApiCall.assertServiceAborted(serviceName);
+		Assert.areEqual(LISTS_DISPATCHED * CALLS_PER_LIST, refusedCalls.size(), 'Expected every call to be run');
+		for(ApiCall__c refusedCall : refusedCalls)
+		{
+			Assert.areEqual(validationError, refusedCall.ErrorMessages__c, 'Expected the service\'s own validation to refuse each call, not a hidden value');
+		}
+	}
+
+	/**
+	 * @description A saved call read with a query that left out its Reusable Data Protection field, whose row was deleted
+	 * after it was read, is refused: the framework cannot tell whether a masking rule hid a value in it. No request
+	 * reaches the service, and the refusal is the first error. The save of the call fails afterwards, because its row is
+	 * gone.
+	 *
+	 * The test turns on the feature flag that lets the running user delete API calls, because who may delete is not what
+	 * it tests. It does so before it saves any call: the framework decides which trigger actions run when the first call
+	 * is saved.
+	 *
+	 * @see API_Dispatcher.execute
+	 */
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	@IsTest
+	private static void shouldRefuseACallWhoseRowIsGone()
+	{
+		TST_Factory.newFeatureFlag(API_Base.FLAG_BYPASS_API_RECORD_DELETE_GUARD);
+		String serviceName = API_PostExample.class.getName();
+		API_MockFactory.forService(serviceName).body(UTIL_String.EMPTY_JSON_RESPONSE).statusCode(API_Base.HTTP_OK).register();
+		List<ApiCall__c> calls = insertCallsReadWithoutTheReusableDataProtection(new List<String> {null});
+		DML_Builder.newTransaction().withSystemMode().doDelete(calls[0]).execute();
+
+		Test.startTest();
+		List<API_Base> handlers = API_Dispatcher.execute(calls);
+		Test.stopTest();
+
+		Assert.areEqual(0, API_MockFactory.getInvocationCount(serviceName), 'Expected no request to reach the service');
+		Assert.areEqual(buildHiddenValueNotSentText(), handlers[0].result.errors[0], 'Expected the reason as the first error, got ' + handlers[0].result.errors);
+	}
+
+	/**
+	 * @description The stored value of the Reusable Data Protection field is read whatever the running user may see. A
+	 * user with no permission set, so no access to the field, dispatches two saved calls read without the field: the one
+	 * whose row says `Masked` is refused, and the clean one is sent. The calls are saved as that user, so the user owns
+	 * them and the framework can save their outcome.
+	 *
+	 * @see API_Dispatcher.execute
+	 */
+	@IsTest
+	private static void shouldReadTheReusableDataProtectionWithoutTheUsersFieldAccess()
+	{
+		String serviceName = API_PostExample.class.getName();
+		API_MockFactory.forService(serviceName).body(UTIL_String.EMPTY_JSON_RESPONSE).statusCode(API_Base.HTTP_OK).register();
+		List<ApiCall__c> calls;
+
+		System.runAs(getLowPrivilegeUser())
+		{
+			calls = insertCallsReadWithoutTheReusableDataProtection(new List<String> {UTIL_FrameworkMasker.REUSABLE_DATA_PROTECTION_MASKED, null});
+			Test.startTest();
+			API_Dispatcher.execute(calls);
+			Test.stopTest();
+		}
+
+		Assert.areEqual(1, API_MockFactory.getInvocationCount(serviceName), 'Expected only the clean call to be sent');
+		assertRefusedForAHiddenValue(calls[0].Id);
+		ApiCall__c cleanCall = (ApiCall__c)new SEL_ApiCall().findById(calls[1].Id);
+		Assert.areEqual(SEL_ApiCall.STATUS_COMPLETED, cleanCall.Status__c, 'Expected the clean call to end Completed, got ' + cleanCall.Status__c + ': '
+				+ cleanCall.ErrorMessages__c);
+	}
+
+	/**
+	 * @description A test can insert a call first and then hand the same record over, as the release notes advise. Its
+	 * Reusable Data Protection field was never set in memory, so the framework reads the stored row. The row is clean, so
+	 * the call is sent once, ends Completed, and is not refused for a hidden value.
+	 *
+	 * @see API_Dispatcher.execute
+	 */
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	@IsTest
+	private static void shouldSendACallInsertedBeforeItIsHandedOver()
+	{
+		String serviceName = API_PostExample.class.getName();
+		API_MockFactory.forService(serviceName).body(UTIL_String.EMPTY_JSON_RESPONSE).statusCode(API_Base.HTTP_OK).register();
+		ApiCall__c insertedCall = TST_Factory.newOutboundApiCall(serviceName, UserInfo.getUserId(), API_PostExample.PARAMETER_NAME, UTIL_Random.randomName());
+		insertedCall.Status__c = SEL_ApiCall.STATUS_RETRY;
+		DML_Builder.newTransaction().withSystemMode().doInsert(insertedCall).execute();
+
+		Test.startTest();
+		List<API_Base> handlers = API_Dispatcher.execute(new List<ApiCall__c> {insertedCall});
+		Test.stopTest();
+
+		assertSentOnceAndCompleted(serviceName, handlers);
+	}
+
+	/**
+	 * @description A test can hand over a call with no Id, as the release notes advise. The framework has no stored row to
+	 * read for it and leaves it as it is, so the call is sent once, ends Completed, and is not refused for a hidden value.
+	 *
+	 * @see API_Dispatcher.execute
+	 */
+	@IsTest
+	private static void shouldSendACallWithNoId()
+	{
+		String serviceName = API_PostExample.class.getName();
+		API_MockFactory.forService(serviceName).body(UTIL_String.EMPTY_JSON_RESPONSE).statusCode(API_Base.HTTP_OK).register();
+		ApiCall__c callWithNoId = TST_Factory.newOutboundApiCall(serviceName, UserInfo.getUserId(), API_PostExample.PARAMETER_NAME, UTIL_Random.randomName());
+		Assert.isNull(callWithNoId.Id, 'Expected the call to have no Id before it is handed over');
+
+		Test.startTest();
+		List<API_Base> handlers = API_Dispatcher.execute(new List<ApiCall__c> {callWithNoId});
+		Test.stopTest();
+
+		assertSentOnceAndCompleted(serviceName, handlers);
+	}
+
+	/**
+	 * @description Checks that the one call handed over was sent: the service got exactly one request, the stored call
+	 * ended Completed, and the handler carries no error that says a hidden value stopped it.
+	 *
+	 * @param serviceName The service the call was sent to.
+	 * @param handlers The handlers the dispatcher returned.
+	 */
+	private static void assertSentOnceAndCompleted(String serviceName, List<API_Base> handlers)
+	{
+		Assert.areEqual(1, API_MockFactory.getInvocationCount(serviceName), 'Expected one request to reach the service');
+		List<ApiCall__c> completedCalls = SEL_ApiCall.assertServiceCompleted(serviceName);
+		Assert.areEqual(1, completedCalls.size(), 'Expected one call to end Completed, got ' + completedCalls.size());
+		Assert.isFalse(handlers[0].result.errors.contains(buildHiddenValueNotSentText()), 'Expected no hidden-value error, got ' + handlers[0].result.errors);
+	}
+
+	/**
+	 * @description Saves one outbound call of the example service at Retry for each value given, with that value in its
+	 * Reusable Data Protection field, and reads the calls back through the selector's standard field list, which leaves
+	 * that field out. The calls are saved in system mode, because the field is read-only for users.
+	 *
+	 * @param storedValues The value of the field for each call; null for blank.
+	 *
+	 * @return The calls as read back, in the order of the values.
+	 */
+	@SuppressWarnings('PMD.KernSecurityBypassCallSite')
+	private static List<ApiCall__c> insertCallsReadWithoutTheReusableDataProtection(List<String> storedValues)
+	{
+		List<ApiCall__c> savedCalls = new List<ApiCall__c>();
+		for(String storedValue : storedValues)
+		{
+			ApiCall__c savedCall = TST_Factory.newOutboundApiCall(API_PostExample.class.getName(), UserInfo.getUserId(), API_PostExample.PARAMETER_NAME, UTIL_Random.randomName());
+			savedCall.Status__c = SEL_ApiCall.STATUS_RETRY;
+			savedCall.ReusableDataProtection__c = storedValue;
+			savedCalls.add(savedCall);
+		}
+		DML_Builder.newTransaction().withSystemMode().doInsert(savedCalls).execute();
+
+		Map<Id, SObject> readCallById = new Map<Id, SObject>(new SEL_ApiCall().findById(UTIL_SObject.extractIds(savedCalls)));
+		List<ApiCall__c> readCalls = new List<ApiCall__c>();
+		for(ApiCall__c savedCall : savedCalls)
+		{
+			readCalls.add((ApiCall__c)readCallById.get(savedCall.Id));
+		}
+		return readCalls;
+	}
+
+	/**
+	 * @description Reads the given calls again with every field of the object, so each carries its Reusable Data
+	 * Protection field.
+	 *
+	 * The fields are named one by one, from the object's full field list. A query that selects all fields leaves out each
+	 * field the running user cannot read, and the user a package build runs its tests as cannot read the package's own
+	 * fields. The selector reads in system mode, so every named field is returned.
+	 *
+	 * @param calls The calls to read again.
+	 *
+	 * @return The calls with every field.
+	 */
+	private static List<ApiCall__c> readEveryField(List<ApiCall__c> calls)
+	{
+		return new SEL_ApiCall().query
+				.fields(UTIL_SObjectDescribe.getObjectFieldMap(ApiCall__c.SObjectType).values())
+				.condition(ApiCall__c.Id).isIn(new List<Id>(UTIL_SObject.extractIds(calls)))
+				.toList();
+	}
+
+	/**
+	 * @description The text a call refused for a hidden value carries as its error: the label that says it was not sent,
+	 * filled with the label that says why.
+	 *
+	 * @return The labelled text.
+	 */
+	private static String buildHiddenValueNotSentText()
+	{
+		return String.format(System.Label.OutboundCall_HiddenValueNotSent, new List<Object> {System.Label.HiddenValue_Reason});
+	}
+
+	/**
+	 * @description Checks that a stored call was refused for a hidden value: it ended Aborted, with no retry time and the
+	 * reason as its first error line.
+	 *
+	 * @param callId The Id of the call.
+	 */
+	private static void assertRefusedForAHiddenValue(Id callId)
+	{
+		ApiCall__c refusedCall = (ApiCall__c)new SEL_ApiCall().findById(callId);
+		Assert.areEqual(SEL_ApiCall.STATUS_ABORTED, refusedCall.Status__c, 'Expected the call to end Aborted, got ' + refusedCall.Status__c + ': ' + refusedCall.ErrorMessages__c);
+		Assert.isNull(refusedCall.NextRetry__c, 'Expected no retry time, got ' + refusedCall.NextRetry__c);
+		Assert.areEqual(buildHiddenValueNotSentText(), refusedCall.ErrorMessages__c.split(UTIL_String.LF)[0], 'Expected the first error line to say why');
 	}
 
 	/**
