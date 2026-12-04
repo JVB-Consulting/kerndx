@@ -13,7 +13,7 @@
  *
  * @group Email
  *
- * @date February 2026, September 2026
+ * @date February 2026, November 2026
  *
  * @since 1.0
  *
@@ -62,7 +62,7 @@ global inherited sharing class UTIL_Email
 	global enum DeliverabilityAccessLevel
 	{
 		/**
-		 * @description All outbound email — user-initiated and Apex — is permitted.
+		 * @description All outbound email is permitted, both email that users send and email that Apex sends.
 		 */
 		ALL_EMAIL,
 		/**
@@ -140,7 +140,13 @@ global inherited sharing class UTIL_Email
 	}
 
 	/**
-	 * @description Internal send method that assembles and dispatches a SingleEmailMessage.
+	 * @description Sends one plain text or HTML email to the given addresses.
+	 *
+	 * The email is sent from the running user's own email address.
+	 *
+	 * To send from an org-wide email address (a shared address, such as a support address, that you add in Setup,
+	 * Organization-Wide Addresses), use `FLOW_SendEmail` with an email template, or build a
+	 * `Messaging.SingleEmailMessage` yourself and call its `setOrgWideEmailAddressId` method.
 	 *
 	 * @param toAddresses Recipient addresses. Exits silently when null or empty.
 	 * @param subject Email subject.

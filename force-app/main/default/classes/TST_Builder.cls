@@ -17,6 +17,10 @@
  * This class provides a flexible way to generate test data, automatically handling required fields
  * and complex object relationships. You set it up by chaining method calls (a fluent builder).
  *
+ * Outside a test, for example in anonymous Apex, a save made through this class is recorded in the bypass audit (the log
+ * of times code turned a safety check off): one `system-mode` entry for each object saved. Inside a test no entry is
+ * written.
+ *
  * @see TST_BuilderInternal
  * @see TST_Builder_TEST
  * @see UTIL_SObjectBuilderDefaultProvider
@@ -25,7 +29,7 @@
  *
  * @group Testing
  *
- * @date February 2026, October 2026
+ * @date February 2026, November 2026
  *
  * @since 1.0
  *
@@ -1008,6 +1012,8 @@ global inherited sharing class TST_Builder
 		 * @description Executes the build operation and creates a single SObject record.
 		 * If `withCount()` was called, this method still only returns one record.
 		 *
+		 * Outside a test the save is recorded in the bypass audit; see the `TST_Builder` class description.
+		 *
 		 * @return The created SObject record (inserted by default unless `withoutInsertion()` was called).
 		 *
 		 * @since 1.0
@@ -1030,6 +1036,8 @@ global inherited sharing class TST_Builder
 		/**
 		 * @description Executes the build operation and creates a list of SObject records.
 		 * The number of records is determined by the value passed to `withCount()` (defaults to 1).
+		 *
+		 * Outside a test the save is recorded in the bypass audit; see the `TST_Builder` class description.
 		 *
 		 * @return A list of the created SObject records (inserted by default unless `withoutInsertion()` was called).
 		 *

@@ -36,6 +36,7 @@
  * @see DML_Transaction_TEST
  * @see DML_Builder
  * @see DML_SharingProxy
+ * @see API_InboundAccessLevel_TEST
  *
  * @author Jason van Beukering
  *
@@ -162,6 +163,14 @@ global virtual inherited sharing class DML_Transaction
 	private static final String MESSAGE_RETRY_SUMMARY = 'The platform refused a row lock during this commit; the context carries the retry outcome.';
 
 	/**
+	 * @description The message of the exception thrown when code tries to change the access level while a save is
+	 * running, for example from a hook. A save always runs in the access level that was set before commitWork was called.
+	 */
+	@TestVisible
+	private static final String MESSAGE_ACCESS_LEVEL_CHANGE_REFUSED = 'The access level cannot be changed while the save is running. '
+			+ 'Set it before calling commitWork.';
+
+	/**
 	 * @description A value a test sets for the headroom guard: the number of DML statements the guard treats as
 	 * left. Null, the default and the production value, reads the real limit. A test cannot really use up 150
 	 * statements to reach the guard, so it sets this instead.
@@ -217,6 +226,18 @@ global virtual inherited sharing class DML_Transaction
 	 * that runs again after a row lock writes no second entry.
 	 */
 	private Boolean isBypassAuditPending = false;
+
+	/**
+	 * @description The refusals thrown during the running save, and the mark that a save is running. It is null when no
+	 * save is running on this transaction. It is a list from the start of the outermost commitWork or commitWorkInternal
+	 * call until that call returns, whether it saved, failed or was rolled back (see isSaveRunning).
+	 *
+	 * While it is a list, setAccessLevel and setAccessLevelInternal refuse to change the access level, and each
+	 * exception they throw is added to it. The commit uses the list to tell a refusal apart from any other failure of a
+	 * hook (see isAccessLevelChangeRefusal). A commit that a hook starts on the same transaction does not set it back to
+	 * null: only the outermost call does.
+	 */
+	private List<UTIL_Exceptions.IllegalStateException> accessLevelChangeRefusals;
 
 	/**
 	 * @description How many times a save refused for a row lock is tried again. Zero, the default, means the
@@ -789,7 +810,24 @@ global virtual inherited sharing class DML_Transaction
 	 * (`insert`, `update` and so on), the number of rows and the class and method that called `commitWork`. If you set
 	 * another level before the commit, or the commit saves nothing, no entry is written.
 	 *
+	 * Set the level before you call `commitWork`. When you set a level before `commitWork`, the save runs in that level
+	 * from start to end. While `commitWork` runs, this method throws `UTIL_Exceptions.IllegalStateException` and the
+	 * level stays as it was.
+	 *
+	 * This covers a call from any of the five hooks (`onCommitWorkStarting`, `onDMLStarting`, `onDMLFinished`,
+	 * `onCommitWorkFinishing` and `onCommitWorkFinished`) and from any method a hook calls. A new transaction that a
+	 * hook creates may still set its own level.
+	 *
+	 * Unless a hook catches it, the exception reaches the code that called `commitWork`, also on a save that allows
+	 * partial success. An all-or-nothing save is rolled back first. Records that were already saved stay saved when the
+	 * exception comes from `onCommitWorkFinished`, and on a save that allows partial success.
+	 *
+	 * Once `commitWork` has returned, whether it saved or failed, you can set the level again, for example in your own
+	 * `catch` around `commitWork`.
+	 *
 	 * @param accessLevel The `AccessLevel` to apply; null to use the default that the flag sets.
+	 *
+	 * @throws UTIL_Exceptions.IllegalStateException When it is called while `commitWork` runs on this transaction.
 	 *
 	 * @since 1.0
 	 *
@@ -803,6 +841,7 @@ global virtual inherited sharing class DML_Transaction
 	 */
 	global void setAccessLevel(AccessLevel accessLevel)
 	{
+		refuseAccessLevelChangeWhileSaving();
 		this.accessLevel = accessLevel;
 		isSystemModeChosenByCaller = DML_SharingProxy.matchesAccessLevel(accessLevel, System.AccessLevel.SYSTEM_MODE);
 	}
@@ -810,14 +849,67 @@ global virtual inherited sharing class DML_Transaction
 	/**
 	 * @description Sets the access level as `setAccessLevel` does, but a later commit writes no `system-mode` entry in the
 	 * bypass audit. Only the framework calls this, for its own saves, which are not bypasses a person chose. Code
-	 * outside the framework uses `setAccessLevel`, so its choice of system mode is recorded.
+	 * outside the framework uses `setAccessLevel`, so its choice of system mode is recorded. Like `setAccessLevel`, it
+	 * throws while `commitWork` runs on this transaction and leaves the level as it was.
 	 *
 	 * @param accessLevel The `AccessLevel` to apply; null to use the default that the flag sets.
+	 *
+	 * @throws UTIL_Exceptions.IllegalStateException When it is called while `commitWork` runs on this transaction.
 	 */
 	public void setAccessLevelInternal(AccessLevel accessLevel)
 	{
+		refuseAccessLevelChangeWhileSaving();
 		this.accessLevel = accessLevel;
 		isSystemModeChosenByCaller = false;
+	}
+
+	/**
+	 * @description Throws when a save is running on this transaction, so the access level cannot change in the middle of
+	 * a save. Before it throws, it adds the exception to accessLevelChangeRefusals, so the commit can tell this refusal
+	 * apart from any other failure of a hook. When no save is running it does nothing.
+	 *
+	 * @throws UTIL_Exceptions.IllegalStateException When a save is running on this transaction.
+	 */
+	private void refuseAccessLevelChangeWhileSaving()
+	{
+		if(isSaveRunning())
+		{
+			UTIL_Exceptions.IllegalStateException refusal = new UTIL_Exceptions.IllegalStateException(MESSAGE_ACCESS_LEVEL_CHANGE_REFUSED);
+			accessLevelChangeRefusals.add(refusal);
+			throw refusal;
+		}
+	}
+
+	/**
+	 * @description Checks whether a save is running on this transaction: the outermost commitWork or commitWorkInternal
+	 * call has started and has not returned yet.
+	 *
+	 * @return True while a save is running.
+	 */
+	private Boolean isSaveRunning()
+	{
+		return accessLevelChangeRefusals != null;
+	}
+
+	/**
+	 * @description Checks whether a caught exception is one that setAccessLevel or setAccessLevelInternal threw during
+	 * the running save. It compares by reference, so an exception a hook builds itself never matches, even with the same
+	 * type and message.
+	 *
+	 * @param error The exception the commit caught.
+	 *
+	 * @return True when the exception is a refused change of access level.
+	 */
+	private Boolean isAccessLevelChangeRefusal(Exception error)
+	{
+		for(UTIL_Exceptions.IllegalStateException refusal : accessLevelChangeRefusals)
+		{
+			if(refusal === error)
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -891,7 +983,7 @@ global virtual inherited sharing class DML_Transaction
 	@SuppressWarnings('PMD.AvoidBooleanMethodParameters')
 	global virtual void commitWork(Boolean enforceSharing)
 	{
-		commitWithRetries(enforceSharing, true);
+		commitWithAccessLevelFixed(enforceSharing, true);
 	}
 
 	/**
@@ -905,15 +997,43 @@ global virtual inherited sharing class DML_Transaction
 	@SuppressWarnings('PMD.AvoidBooleanMethodParameters')
 	public void commitWorkInternal(Boolean enforceSharing)
 	{
-		commitWithRetries(enforceSharing, false);
+		commitWithAccessLevelFixed(enforceSharing, false);
+	}
+
+	/**
+	 * @description Runs one commit with the access level fixed: from the start of the outermost commit until it returns,
+	 * whether it saved, failed or was rolled back, setAccessLevel and setAccessLevelInternal refuse to change the level
+	 * (see accessLevelChangeRefusals). A commit that a hook starts on the same transaction while the outer one runs keeps
+	 * the level fixed, and only the outer commit lets it change again when it returns.
+	 *
+	 * @param enforceSharing If true, enforces sharing; if false, bypasses sharing; if null, inherits sharing.
+	 * @param isBypassRecorded True when this call writes its bypass audit entries, false for the framework's own saves.
+	 */
+	@SuppressWarnings('PMD.AvoidBooleanMethodParameters')
+	private void commitWithAccessLevelFixed(Boolean enforceSharing, Boolean isBypassRecorded)
+	{
+		if(isSaveRunning())
+		{
+			commitWithRetries(enforceSharing, isBypassRecorded);
+			return;
+		}
+		accessLevelChangeRefusals = new List<UTIL_Exceptions.IllegalStateException>();
+		try
+		{
+			commitWithRetries(enforceSharing, isBypassRecorded);
+		}
+		finally
+		{
+			accessLevelChangeRefusals = null;
+		}
 	}
 
 	/**
 	 * @description Builds the bypass audit queue for one call of `commitWork`. It is built when the save starts, after
-	 * onCommitWorkStarting has run, so an access level that hook sets is the one recorded. A new queue is built for
-	 * each call, so nothing is carried from one commit to the next. The queue holds a `sharing` target when this call
-	 * ignores record sharing, and a `system-mode` target when the caller chose system mode through `setAccessLevel` and
-	 * the level is still system mode.
+	 * onCommitWorkStarting has run. The access level it reads is the one set before commitWork was called, because the
+	 * level cannot change while the save runs. A new queue is built for each call, so nothing is carried from one commit
+	 * to the next. The queue holds a `sharing` target when this call ignores record sharing, and a `system-mode` target
+	 * when the caller chose system mode through `setAccessLevel` and the level is still system mode.
 	 *
 	 * @param enforceSharing The record sharing value this call of `commitWork` received.
 	 *
@@ -988,13 +1108,18 @@ global virtual inherited sharing class DML_Transaction
 	 * unchanged. After the rollback, a lock refusal that may be retried is passed to commitWork as a
 	 * RetryAttemptException. Every other failure is logged, unless logging is turned off, and thrown again. When a
 	 * partial save is allowed, there is no rollback, and the failure is logged and kept for getPartialCommitFailure,
-	 * not thrown. Every attempt empties the transaction's in-memory query cache before its first statement and again
-	 * when it ends, whatever the outcome.
-	 * So a read after a save never gets rows from before the save, or from a save that was rolled back. Rows cached
-	 * during the save are not kept, because they may be older than the save: a read in a before trigger has the
-	 * values before the save, and a read of a parent has its roll-up totals before they were updated. The bypass audit
-	 * entries of the call are written after onCommitWorkStarting and before onDMLStarting, so the records and the
-	 * access level that hook sets are the ones recorded.
+	 * not thrown. The one exception is a refused change of access level (see isAccessLevelChangeRefusal): it is a mistake
+	 * in the code, not a record that could not be saved, so it is logged, unless logging is turned off, and thrown on
+	 * every kind of save. Rows a partial save had already written stay written. A refusal from onCommitWorkFinished is
+	 * thrown without a log entry, as any failure of that hook is.
+	 *
+	 * Every attempt empties the transaction's in-memory query cache before its first statement and again when it ends,
+	 * whatever the outcome. So a read after a save never gets rows from before the save, or from a save that was rolled
+	 * back. Rows cached during the save are not kept, because they may be older than the save: a read in a before
+	 * trigger has the values before the save, and a read of a parent has its roll-up totals before they were updated.
+	 * The bypass audit entries of the call are written after onCommitWorkStarting and before onDMLStarting, so the
+	 * records that hook registers are recorded. The access level they record is the one set before commitWork was
+	 * called, because a hook cannot change it.
 	 *
 	 * @param enforceSharing If true, enforces sharing; if false, bypasses sharing; if null, inherits sharing.
 	 * @param keepsUserPermissions True when the save ignores record sharing but would otherwise run in user mode. The
@@ -1059,6 +1184,15 @@ global virtual inherited sharing class DML_Transaction
 				{
 					throw new RetryAttemptException(error);
 				}
+				if(!suppressLogging)
+				{
+					logCommitFailure(error);
+				}
+				throw error;
+			}
+
+			if(isAccessLevelChangeRefusal(error))
+			{
 				if(!suppressLogging)
 				{
 					logCommitFailure(error);
@@ -1153,8 +1287,9 @@ global virtual inherited sharing class DML_Transaction
 	}
 
 	/**
-	 * @description Writes the failure entry of an all-or-nothing save that will not run again. The retry details are
-	 * added only when a retry count was set, so a caller who never asked for a retry sees no retry details.
+	 * @description Writes the failure entry of an all-or-nothing save that will not run again, and of a save that allows
+	 * partial success when a change of access level was refused during it. The retry details are added only when a retry
+	 * count was set, so a caller who never asked for a retry sees no retry details.
 	 *
 	 * @param error The failure being rethrown.
 	 */
@@ -1689,6 +1824,8 @@ global virtual inherited sharing class DML_Transaction
 	 * tries again once), it runs again for the new attempt. So write what you do here so that it is safe to run more than
 	 * once.
 	 *
+	 * You cannot change the access level here; see setAccessLevel.
+	 *
 	 * @since 1.0
 	 *
 	 * @example
@@ -1709,6 +1846,8 @@ global virtual inherited sharing class DML_Transaction
 	 * @description Hook called before DML operations start. A read made here is cached like any other read and is from
 	 * before this commit's write.
 	 *
+	 * You cannot change the access level here; see setAccessLevel.
+	 *
 	 * @since 1.0
 	 *
 	 * @example
@@ -1728,6 +1867,8 @@ global virtual inherited sharing class DML_Transaction
 	/**
 	 * @description Hook called after DML operations complete.
 	 *
+	 * You cannot change the access level here; see setAccessLevel.
+	 *
 	 * @since 1.0
 	 *
 	 * @example
@@ -1746,6 +1887,8 @@ global virtual inherited sharing class DML_Transaction
 
 	/**
 	 * @description Hook called after DML operations but before finalization.
+	 *
+	 * You cannot change the access level here; see setAccessLevel.
 	 *
 	 * @since 1.0
 	 *
@@ -1771,6 +1914,8 @@ global virtual inherited sharing class DML_Transaction
 	 * handler's commit tries again once), it runs with false after the attempt that was refused and again after the next
 	 * attempt. So write what you do here so that it is safe to run more than once, and do work that must happen once only
 	 * when the value is true.
+	 *
+	 * You cannot change the access level here; see setAccessLevel.
 	 *
 	 * @param wasSuccessful Whether the attempt that just ended was successful.
 	 *
