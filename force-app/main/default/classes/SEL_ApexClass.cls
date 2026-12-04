@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * @description Selector for the ApexClass SObject. Provides type-safe querying and
- * Schedulable interface resolution for all Apex classes in the org.
+ * @description Selector for the ApexClass SObject. Finds the row of a class by its name, and searches classes by name.
+ * The search covers every namespace and the classes with no namespace, but leaves out the classes in this package's own
+ * namespace. It reads the class table only and loads no class.
  *
  * @see SEL_Base
  * @see SEL_ApexClass_TEST
@@ -10,7 +11,7 @@
  *
  * @group Selectors
  *
- * @date March 2026, October 2026
+ * @date March 2026, November 2026
  */
 public inherited sharing class SEL_ApexClass extends SEL_Base
 {
@@ -34,42 +35,16 @@ public inherited sharing class SEL_ApexClass extends SEL_Base
 	}
 
 	/**
-	 * @description Framework-internal schema selector — always runs in `AccessLevel.SYSTEM_MODE`
-	 * regardless of the `UserModeQueries_Enabled` feature flag. Running users typically lack
-	 * View All Data / View Setup on ApexClass, so USER_MODE reads would return empty and the
-	 * class-discovery machinery (scheduler registration, type resolver) would silently break.
+	 * @description Says that this selector always runs in system mode, whatever the UserModeQueries_Enabled feature flag
+	 * says. Most users cannot see the ApexClass table (they lack View All Data and View Setup), so a read in user mode would
+	 * find nothing, and the code that finds classes (scheduler registration, the type resolvers) would stop working without
+	 * an error.
 	 *
-	 * @return `true` — this selector requires SYSTEM_MODE.
+	 * @return True, because this selector needs system mode.
 	 */
 	public override Boolean systemModeRequired()
 	{
 		return true;
-	}
-
-	/**
-	 * @description Returns the names of all Apex classes in the org that implement the Schedulable interface.
-	 * Queries all ApexClass records and resolves each via the UTIL_TypeResolver chain so that subscriber
-	 * public classes registered through ClassTypeResolver__mdt are also discoverable. Namespaced classes
-	 * are returned with their namespace prefix (e.g. kern.SCHED_DeactivateUsers).
-	 *
-	 * @return List of class names that implement Schedulable (namespace-qualified where applicable).
-	 */
-	public List<String> findSchedulableClassNames()
-	{
-		List<String> classNames = new List<String>();
-
-		for(ApexClass foundClass : (List<ApexClass>)query.orderBy(ApexClass.Name).ascending().toList())
-		{
-			String displayName = String.isNotBlank(foundClass.NamespacePrefix) ? foundClass.NamespacePrefix + UTIL_String.DOT + foundClass.Name : foundClass.Name;
-			Type resolvedType = UTIL_System.findTypeForClassName(displayName, Schedulable.class);
-
-			if(resolvedType != null && isInstantiable(resolvedType))
-			{
-				classNames.add(displayName);
-			}
-		}
-
-		return classNames;
 	}
 
 	/**
@@ -93,23 +68,128 @@ public inherited sharing class SEL_ApexClass extends SEL_Base
 	}
 
 	/**
-	 * @description Checks whether a type is a concrete (instantiable) class by attempting newInstance().
-	 * Interfaces and abstract classes will throw and return false.
+	 * @description Searches the Apex classes by name and returns the names that contain the search term. The class
+	 * description says which classes are searched.
 	 *
-	 * @param resolvedType The Type to check.
+	 * The package's own classes are left out because only the global ones can be scheduled from outside the package, and
+	 * the Scheduled Job editor already lists every one of those. When this package is deployed without a namespace, its
+	 * classes have no prefix and are searched like any other.
 	 *
-	 * @return True if the type can be instantiated.
+	 * A term with a dot, such as acme.SCH, is read as a namespace, a dot and a part of a class name. The text before the
+	 * last dot must be the namespace, in any letter case, and the text after it must be in the class name.
+	 *
+	 * When nothing follows the dot, every class of that namespace matches. When nothing comes before the dot, the term
+	 * stands for the classes with no namespace. The classes in this package's own namespace stay left out even when the
+	 * term names that namespace.
+	 *
+	 * The class name part is matched character for character. A % or an _ in it matches only that character, and never
+	 * stands for other characters as it would in a LIKE pattern. The term reaches the query as bound values, never as
+	 * query text.
+	 *
+	 * @param searchTerm The text to find in a class name, with or without a namespace and a dot in front. It must not be
+	 * null: a null term throws an error.
+	 * @param excludedClassNames Class names to leave out of the answer. A name is compared without its namespace, so
+	 * acme.SCHED_Archive leaves out every class named SCHED_Archive, in any namespace or in none. A null or blank entry is
+	 * skipped, and an empty set leaves nothing out. The set itself must not be null: a null set throws an error.
+	 * @param rowLimit The largest number of names to return. It must not be null: a null limit would drop the limit.
+	 *
+	 * @return The matching class names, at most rowLimit of them. A class with a namespace is named with the namespace, a
+	 * dot and the class name; a class without one by its name alone. The classes with no namespace come first, then the
+	 * classes of each namespace in namespace order, and each group is in order of class name. This order only decides
+	 * which names come back when more names match than rowLimit. A caller that shows the names sorts them itself.
+	 *
+	 * @since 1.13
 	 */
-	private static Boolean isInstantiable(Type resolvedType)
+	public List<String> findClassNamesContaining(String searchTerm, Set<String> excludedClassNames, Integer rowLimit)
 	{
-		try
+		List<ApexClass> rows = query
+				.addCondition(new QRY_Condition.FieldCondition(ApexClass.Name).containsLiteral(getClassNamePart(searchTerm)))
+				.addCondition(buildTypedNamespaceCondition(searchTerm))
+				.addCondition(buildOutsidePackageNamespaceCondition())
+				.addCondition(buildExcludedNamesCondition(excludedClassNames))
+				.orderBy(ApexClass.NamespacePrefix).ascending().nullsFirst()
+				.orderBy(ApexClass.Name).ascending()
+				.withLimit(rowLimit)
+				.toList();
+
+		List<String> classNames = new List<String>();
+
+		for(ApexClass row : rows)
 		{
-			resolvedType.newInstance();
-			return true;
+			classNames.add(String.isBlank(row.NamespacePrefix) ? row.Name : row.NamespacePrefix + UTIL_String.DOT + row.Name);
 		}
-		catch(Exception error)
+
+		return classNames;
+	}
+
+	/**
+	 * @description Gives the class name part of a search term or of a class name: the text after the last dot, or the
+	 * whole text when it has no dot.
+	 *
+	 * @param nameOrSearchTerm The search term or class name, with or without a namespace and a dot in front.
+	 *
+	 * @return The class name part. It is empty when nothing follows the last dot.
+	 */
+	private static String getClassNamePart(String nameOrSearchTerm)
+	{
+		return nameOrSearchTerm.contains(UTIL_String.DOT) ? nameOrSearchTerm.substringAfterLast(UTIL_String.DOT) : nameOrSearchTerm;
+	}
+
+	/**
+	 * @description Builds the condition on the namespace that a search term names. The namespace is the text before the
+	 * last dot, and it must equal the class namespace; the query compares the two without regard to letter case. An empty
+	 * namespace part stands for the classes with no namespace. The namespace reaches the query as a bound value.
+	 *
+	 * @param searchTerm The search term, with or without a namespace and a dot in front.
+	 *
+	 * @return The condition, or null when the term has no dot. The query builder ignores a null condition.
+	 */
+	private static QRY_Condition.FieldCondition buildTypedNamespaceCondition(String searchTerm)
+	{
+		if(!searchTerm.contains(UTIL_String.DOT))
 		{
-			return false;
+			return null;
 		}
+
+		String typedNamespace = searchTerm.substringBeforeLast(UTIL_String.DOT);
+		return new QRY_Condition.FieldCondition(ApexClass.NamespacePrefix, QRY_Condition.Operator.EQUALS, String.isBlank(typedNamespace) ? null : typedNamespace);
+	}
+
+	/**
+	 * @description Builds the condition that leaves out the classes in this package's own namespace. The comparison also
+	 * keeps the classes with no namespace, because in a query a blank field never equals a value. When this package has no
+	 * namespace, nothing is left out by namespace, so there is no condition.
+	 *
+	 * @return The condition, or null when this package has no namespace. The query builder ignores a null condition.
+	 */
+	private static QRY_Condition.FieldCondition buildOutsidePackageNamespaceCondition()
+	{
+		String packageNamespace = UTIL_System.getManagedPackageNamespace();
+		return String.isBlank(packageNamespace) ? null : new QRY_Condition.FieldCondition(ApexClass.NamespacePrefix, QRY_Condition.Operator.NOT_EQUALS, packageNamespace);
+	}
+
+	/**
+	 * @description Builds the condition that leaves out the classes of the given names: Name is not one of the names. Each
+	 * name is compared without its namespace, so it leaves out the classes of that name in every namespace. A null or blank
+	 * name is skipped. The names reach the query as bound values.
+	 *
+	 * @param classNames The class names, each with or without a namespace in front.
+	 *
+	 * @return The condition, or null when no name is left to leave out. The query builder ignores a null condition.
+	 */
+	private static QRY_Condition.SetCondition buildExcludedNamesCondition(Set<String> classNames)
+	{
+		List<Object> namesWithoutNamespace = new List<Object>();
+
+		for(String className : classNames)
+		{
+			if(String.isNotBlank(className))
+			{
+				namesWithoutNamespace.add(getClassNamePart(className));
+			}
+		}
+
+		String nameField = UTIL_SObjectDescribe.getCachedFieldName(ApexClass.Name);
+		return namesWithoutNamespace.isEmpty() ? null : new QRY_Condition.SetCondition(nameField, QRY_Condition.Operator.NOT_IN, namesWithoutNamespace);
 	}
 }

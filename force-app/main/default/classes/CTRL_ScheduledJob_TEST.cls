@@ -8,9 +8,9 @@
  *
  * @group Controllers
  *
- * @date March 2026, November 2026
+ * @date March 2026, December 2026
  */
-@SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs')
+@SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs,PMD.CyclomaticComplexity,PMD.NcssCount')
 @IsTest(seeAllData=false isParallel=false)
 private class CTRL_ScheduledJob_TEST
 {
@@ -29,7 +29,7 @@ private class CTRL_ScheduledJob_TEST
 	 * Manage Job Runner permission into the System Administrator profile. So this user is on the Standard User profile,
 	 * which the default install leaves without that permission.
 	 */
-	private static final String UNPERMITTED_USER_COMPANY = 'CTRL_ScheduledJob_TEST-unpermitted';
+	private static final String EDITOR_WITHOUT_JOB_RUNNER_COMPANY = 'CTRL_ScheduledJob_TEST-editorWithoutJobRunner';
 
 	/**
 	 * @description The schedule of the jobs the job runner setting tests save: every day at noon.
@@ -77,16 +77,111 @@ private class CTRL_ScheduledJob_TEST
 	private static final Decimal CHANGED_RUN_PRIORITY = 7;
 
 	/**
+	 * @description A class name a subscriber stores by hand under the org cache key of the class list.
+	 */
+	private static final String CACHED_CLASS_NAME = 'CachedSchedulable';
+
+	/**
+	 * @description The first in sorted order of the two class names the mocked query of Schedulable classes returns. It
+	 * starts with a small letter, so a sort that puts capital letters first would move it to the end.
+	 */
+	private static final String FIRST_QUERIED_CLASS_NAME = 'betaJob';
+
+	/**
+	 * @description The second in sorted order of the two class names the mocked query of Schedulable classes returns.
+	 */
+	private static final String SECOND_QUERIED_CLASS_NAME = 'DeltaJob';
+
+	/**
+	 * @description A class name that starts with a small letter, for the test of the sort order.
+	 */
+	private static final String SMALL_LETTER_CLASS_NAME = 'accountJob';
+
+	/**
+	 * @description A class name that is the same as SMALL_LETTER_CLASS_NAME with a capital letter and a number added, for the
+	 * test of the sort order.
+	 */
+	private static final String CAPITAL_LETTER_CLASS_NAME = 'AccountJob2';
+
+	/**
+	 * @description A class name that comes last in name order, for the test of the sort order.
+	 */
+	private static final String LAST_CLASS_NAME = 'ZzJob';
+
+	/**
+	 * @description The namespace of another installed package, for a class name with a namespace in front.
+	 */
+	private static final String OTHER_PACKAGE_NAMESPACE = 'acme';
+
+	/**
+	 * @description The name of a class of another installed package, without its namespace.
+	 */
+	private static final String OTHER_PACKAGE_CLASS_NAME = 'SCHED_Archive';
+
+	/**
+	 * @description A search term of one character, shorter than the two characters a search needs.
+	 */
+	private static final String ONE_CHARACTER_TERM = 'S';
+
+	/**
+	 * @description A search term of one character with a space on each side. Without the spaces it is too short.
+	 */
+	private static final String ONE_CHARACTER_TERM_WITH_SPACES = ' S ';
+
+	/**
+	 * @description A blank search term.
+	 */
+	private static final String BLANK_TERM = ' ';
+
+	/**
+	 * @description How many names a search returns at most.
+	 */
+	private static final Integer MAXIMUM_SEARCHED_CLASS_NAMES = 10;
+
+	/**
+	 * @description A number of matching class names smaller than the most a search returns.
+	 */
+	private static final Integer FEWER_MATCHES_THAN_THE_MAXIMUM = 3;
+
+	/**
+	 * @description The first line of the error message a test resolver throws for a class that does not compile.
+	 */
+	private static final String COMPILE_ERROR_FIRST_LINE = 'Dependent class is invalid and needs recompilation';
+
+	/**
+	 * @description The second line of the error message a test resolver throws for a class that does not compile.
+	 */
+	private static final String COMPILE_ERROR_SECOND_LINE = 'Class.ZzBrokenJob: line 4, column 9';
+
+	/**
+	 * @description The message of the error thrown when the test resolver that cannot be created is created.
+	 */
+	private static final String RESOLVER_CREATION_ERROR = 'This test resolver cannot be created';
+
+	/**
+	 * @description How many instances of CountedSchedulable were created in the test. The counter is kept on the outer class,
+	 * because an inner class cannot hold a static field.
+	 */
+	private static Integer countedSchedulableInstances = 0;
+
+	/**
+	 * @description The user for whom UnbuildableResolver cannot be created. Kept on the outer class, because an inner class
+	 * cannot hold a static field.
+	 */
+	private static Id resolverRefusingUserId;
+
+	/**
 	 * @description Inserts the administrator who holds the Kern Job Runner Management permission set, read back by
 	 * getManagingAdmin, the user without access to the log entry object, read back by getRestrictedUser, and the
-	 * standard user without the job runner permission, read back by getUnpermittedUser.
+	 * Standard User who may edit Scheduled Jobs but holds no job runner permission, read back by
+	 * getEditorWithoutJobRunnerPermission.
 	 */
 	@TestSetup
 	private static void setupUsers()
 	{
 		TST_Factory.newUserWithPermissionSet(SEL_Profile.PROFILE_SYSTEM_ADMIN, MANAGING_ADMIN_COMPANY, UTIL_ScheduledJobRunner.JOB_RUNNER_MANAGEMENT_PERMISSION_SET_NAME);
 		TST_Factory.insertUser(SEL_Profile.PROFILE_MINIMUM_ACCESS, RESTRICTED_USER_COMPANY);
-		TST_Factory.newUserWithPermissionSet(SEL_Profile.PROFILE_STANDARD_USER, UNPERMITTED_USER_COMPANY, SEL_PermissionSet.ADMIN_PERMISSION_SET_API_NAME);
+		TST_Factory.newUserWithPermissionSet(SEL_Profile.PROFILE_STANDARD_USER, EDITOR_WITHOUT_JOB_RUNNER_COMPANY, SEL_PermissionSet.ADMIN_PERMISSION_SET_API_NAME);
 	}
 
 	/**
@@ -110,19 +205,20 @@ private class CTRL_ScheduledJob_TEST
 	}
 
 	/**
-	 * @description Reads back the standard user who holds no job runner permission.
+	 * @description Reads back the Standard User who may create and edit Scheduled Jobs through the Administrator
+	 * permission set, but holds no job runner permission.
 	 *
-	 * @return The user without the job runner permission.
+	 * @return The user who may edit Scheduled Jobs but not put a job on the job runner.
 	 */
-	private static User getUnpermittedUser()
+	private static User getEditorWithoutJobRunnerPermission()
 	{
-		return new SEL_User().findByCompanyName(UNPERMITTED_USER_COMPANY);
+		return new SEL_User().findByCompanyName(EDITOR_WITHOUT_JOB_RUNNER_COMPANY);
 	}
 
 	/**
 	 * @description Plain Schedulable class without IF_Schedulable for testing.
 	 */
-	@SuppressWarnings('PMD.EmptyStatementBlock')
+	@SuppressWarnings('PMD.EmptyStatementBlock,PMD.KernUseSchedulerBase')
 	public class PlainSchedulable implements Schedulable
 	{
 		/**
@@ -136,55 +232,789 @@ private class CTRL_ScheduledJob_TEST
 	}
 
 	/**
-	 * @description Tests that getSchedulableClasses returns known Schedulable class names.
+	 * @description Tests that getSchedulableClasses returns known Schedulable class names from the real query.
 	 */
 	@IsTest
 	private static void shouldReturnSchedulableClasses()
 	{
-		List<String> classNames = CTRL_ScheduledJob.getSchedulableClasses();
+		System.runAs(getManagingAdmin())
+		{
+			List<String> classNames = CTRL_ScheduledJob.getSchedulableClasses().classNames;
 
-		Assert.isFalse(classNames.isEmpty(), 'Should return at least one Schedulable class');
-		Assert.isTrue(classNames.contains(SCHED_DeactivateUsers.class.getName()), 'Should contain SCHED_DeactivateUsers');
+			Assert.isFalse(classNames.isEmpty(), 'Expected at least one Schedulable class');
+			Assert.isTrue(classNames.contains(SCHED_DeactivateUsers.class.getName()), 'Expected the list to hold SCHED_DeactivateUsers, but it is ' + classNames);
+		}
 	}
 
 	/**
-	 * @description Tests that getSchedulableClasses returns cached values from the platform cache.
-	 * Requires Platform Cache capacity — without it the seeded entry cannot persist and the
-	 * controller recomputes the real class list.
+	 * @description Tests that a user who may not create or edit scheduled jobs gets an empty list, and is told that no type
+	 * resolver is registered. Names are staged in the query and in the org cache, and a type resolver is in place, so only
+	 * the access check can make the answer empty.
 	 */
 	@IsTest
-	private static void shouldReturnSchedulableClassesFromCache()
+	private static void shouldReturnNoClassesToAUserWhoMayNotEditScheduledJobs()
 	{
-		if(!UTIL_Cache.isOrgAllocated())
+		putResolverInPlace();
+		registerSchedulableClassRows(new List<String> {FIRST_QUERIED_CLASS_NAME, SECOND_QUERIED_CLASS_NAME});
+		UTIL_Cache.org().put(CTRL_ScheduledJob.CACHE_KEY_SCHEDULABLE_CLASSES, new List<String> {CACHED_CLASS_NAME});
+
+		System.runAs(getRestrictedUser())
 		{
-			return;
+			CTRL_ScheduledJob.DTO_SchedulableClassList classList = CTRL_ScheduledJob.getSchedulableClasses();
+
+			Assert.isTrue(classList.classNames.isEmpty(), 'Expected no names for a user who may not edit scheduled jobs, but the list is ' + classList.classNames);
+			Assert.isFalse(classList.hasCustomResolver, 'Expected no type resolver to be reported to a user who may not edit scheduled jobs');
 		}
-
-		List<String> cached = new List<String> {'CachedSchedulable'};
-		UTIL_Cache.org().put(CTRL_ScheduledJob.CACHE_KEY_SCHEDULABLE_CLASSES, cached);
-
-		List<String> classNames = CTRL_ScheduledJob.getSchedulableClasses();
-
-		Assert.areEqual(cached, classNames, 'Should return cached class names');
 	}
 
 	/**
-	 * @description Tests that a list scanned afresh is stored in org Platform Cache under the class list key, so the next
-	 * request is served from there. Requires Platform Cache capacity, as the test above does.
+	 * @description Tests that a user who is not an administrator gets the list when a permission set lets them create and
+	 * edit scheduled jobs. The user is on the Standard User profile and holds the Administrator permission set of the
+	 * package.
 	 */
 	@IsTest
-	private static void shouldStoreTheScannedListInOrgCache()
+	private static void shouldReturnTheClassesToAStandardUserWhoMayEditScheduledJobs()
 	{
-		if(!UTIL_Cache.isOrgAllocated())
-		{
-			return;
-		}
+		registerSchedulableClassRows(new List<String> {FIRST_QUERIED_CLASS_NAME, SECOND_QUERIED_CLASS_NAME});
 
+		System.runAs(getEditorWithoutJobRunnerPermission())
+		{
+			List<String> classNames = CTRL_ScheduledJob.getSchedulableClasses().classNames;
+
+			Assert.areEqual(new List<String> {FIRST_QUERIED_CLASS_NAME, SECOND_QUERIED_CLASS_NAME}, classNames, 'Expected the names of the query');
+		}
+	}
+
+	/**
+	 * @description Tests that the names of a list a subscriber stored by hand in the org cache are added to the names of
+	 * the query, and the whole list is sorted without regard to letter case. In an org with no org cache room nothing can
+	 * be stored, so the list holds the names of the query alone.
+	 */
+	@IsTest
+	private static void shouldAddTheNamesOfAListStoredByHand()
+	{
+		registerSchedulableClassRows(new List<String> {SECOND_QUERIED_CLASS_NAME, FIRST_QUERIED_CLASS_NAME});
+		UTIL_Cache.org().put(CTRL_ScheduledJob.CACHE_KEY_SCHEDULABLE_CLASSES, new List<String> {CACHED_CLASS_NAME});
+
+		System.runAs(getManagingAdmin())
+		{
+			List<String> classNames = CTRL_ScheduledJob.getSchedulableClasses().classNames;
+
+			Assert.areEqual(getExpectedNamesWithTheStoredName(), classNames, 'Expected the names of the query and of the stored list, sorted');
+		}
+	}
+
+	/**
+	 * @description Tests that a name both in the query and in the list stored by hand is listed once. In an org with no
+	 * org cache room nothing can be stored, so the list holds the names of the query alone.
+	 */
+	@IsTest
+	private static void shouldListEachNameOnceWhenTheStoredListRepeatsAQueryName()
+	{
+		registerSchedulableClassRows(new List<String> {FIRST_QUERIED_CLASS_NAME, SECOND_QUERIED_CLASS_NAME});
+		UTIL_Cache.org().put(CTRL_ScheduledJob.CACHE_KEY_SCHEDULABLE_CLASSES, new List<String> {FIRST_QUERIED_CLASS_NAME, CACHED_CLASS_NAME});
+
+		System.runAs(getManagingAdmin())
+		{
+			List<String> classNames = CTRL_ScheduledJob.getSchedulableClasses().classNames;
+
+			Assert.areEqual(getExpectedNamesWithTheStoredName(), classNames, 'Expected each name once, sorted');
+		}
+	}
+
+	/**
+	 * @description Tests that empty entries of a stored list are left out, and that a name is listed once when another
+	 * entry spells it with other capital letters. The first spelling met is kept: the query's spelling, then the first
+	 * spelling in the stored list.
+	 *
+	 * In an org with no org cache room nothing can be stored, so the list holds the names of the query alone.
+	 */
+	@IsTest
+	private static void shouldLeaveOutEmptyEntriesAndNamesThatDifferOnlyInLetterCase()
+	{
+		registerSchedulableClassRows(new List<String> {FIRST_QUERIED_CLASS_NAME, SECOND_QUERIED_CLASS_NAME});
+		List<String> storedNames = new List<String> {FIRST_QUERIED_CLASS_NAME.toUpperCase(), null, BLANK_TERM, UTIL_String.EMPTY};
+		storedNames.addAll(new List<String> {CACHED_CLASS_NAME, CACHED_CLASS_NAME.toLowerCase()});
+		UTIL_Cache.org().put(CTRL_ScheduledJob.CACHE_KEY_SCHEDULABLE_CLASSES, storedNames);
+
+		System.runAs(getManagingAdmin())
+		{
+			List<String> classNames = CTRL_ScheduledJob.getSchedulableClasses().classNames;
+
+			Assert.areEqual(getExpectedNamesWithTheStoredName(), classNames, 'Expected each name once in its first spelling, and no empty entry');
+		}
+	}
+
+	/**
+	 * @description Tests that a stored list is still read when the org cache gives it back as a list of objects. The cache
+	 * does that when it cannot find the type the list was stored with, which happens when the chain of type resolvers
+	 * cannot be built.
+	 *
+	 * In an org with no org cache room nothing can be stored, so the list holds the names of the query alone.
+	 */
+	@IsTest
+	private static void shouldAddTheNamesOfAStoredListThatComesBackWithoutItsType()
+	{
+		User managingAdmin = getManagingAdmin();
+		registerResolverThatCannotBeCreated(managingAdmin);
+		registerSchedulableClassRows(new List<String> {FIRST_QUERIED_CLASS_NAME, SECOND_QUERIED_CLASS_NAME});
+		UTIL_Cache.org().put(CTRL_ScheduledJob.CACHE_KEY_SCHEDULABLE_CLASSES, new List<String> {CACHED_CLASS_NAME});
+
+		System.runAs(managingAdmin)
+		{
+			List<String> classNames = CTRL_ScheduledJob.getSchedulableClasses().classNames;
+
+			Assert.areEqual(getExpectedNamesWithTheStoredName(), classNames, 'Expected the names of the query and of the stored list read back without its type');
+		}
+	}
+
+	/**
+	 * @description Tests that the list is sorted without regard to letter case, with names that start with a small letter,
+	 * a capital letter, and a namespace and a dot. No class of this package is among them, so the order does not depend on
+	 * the package's own namespace.
+	 */
+	@IsTest
+	private static void shouldSortTheNamesWithoutRegardToLetterCase()
+	{
+		registerSchedulableClassRow(null, LAST_CLASS_NAME);
+		registerSchedulableClassRow(null, CAPITAL_LETTER_CLASS_NAME);
+		registerSchedulableClassRow(OTHER_PACKAGE_NAMESPACE, OTHER_PACKAGE_CLASS_NAME);
+		registerSchedulableClassRow(null, SMALL_LETTER_CLASS_NAME);
+
+		System.runAs(getManagingAdmin())
+		{
+			List<String> classNames = CTRL_ScheduledJob.getSchedulableClasses().classNames;
+
+			List<String> expectedNames = new List<String>
+			{
+					SMALL_LETTER_CLASS_NAME,
+					CAPITAL_LETTER_CLASS_NAME,
+					OTHER_PACKAGE_NAMESPACE + UTIL_String.DOT + OTHER_PACKAGE_CLASS_NAME,
+					LAST_CLASS_NAME
+			};
+			Assert.areEqual(expectedNames, classNames, 'Expected the names in name order without regard to letter case');
+		}
+	}
+
+	/**
+	 * @description Tests that a value under the org cache key that is not a list of names is ignored: the list holds the
+	 * names of the query alone.
+	 */
+	@IsTest
+	private static void shouldIgnoreAStoredValueThatIsNotAListOfNames()
+	{
+		registerSchedulableClassRows(new List<String> {SECOND_QUERIED_CLASS_NAME, FIRST_QUERIED_CLASS_NAME});
+		UTIL_Cache.org().put(CTRL_ScheduledJob.CACHE_KEY_SCHEDULABLE_CLASSES, new Set<String> {CACHED_CLASS_NAME});
+
+		System.runAs(getManagingAdmin())
+		{
+			List<String> classNames = CTRL_ScheduledJob.getSchedulableClasses().classNames;
+
+			Assert.areEqual(new List<String> {FIRST_QUERIED_CLASS_NAME, SECOND_QUERIED_CLASS_NAME}, classNames, 'Expected the names of the query alone');
+		}
+	}
+
+	/**
+	 * @description Tests that a failed query is not caught, so the editor learns that the list could not be read. The
+	 * editor then opens the field with no names, and a name can still be typed.
+	 */
+	@IsTest
+	private static void shouldLetAFailedQueryReachTheEditor()
+	{
+		TST_Mock.throwsException(ApexTypeImplementor.SObjectType, UTIL_Random.randomName());
+
+		System.runAs(getManagingAdmin())
+		{
+			try
+			{
+				CTRL_ScheduledJob.getSchedulableClasses();
+				Assert.fail('Expected the failed query to reach the caller');
+			}
+			catch(Exception error)
+			{
+				Assert.isInstanceOfType(error, QueryException.class, 'Incorrect Exception Type');
+			}
+		}
+	}
+
+	/**
+	 * @description Tests that the list is not stored in the org cache. Kern only reads the key, so after the read the key
+	 * is still empty. The list itself is not empty, so the test cannot pass for a user who is refused the list.
+	 */
+	@IsTest
+	private static void shouldNotStoreTheListInOrgCache()
+	{
 		UTIL_Cache.org().remove(CTRL_ScheduledJob.CACHE_KEY_SCHEDULABLE_CLASSES);
 
-		List<String> classNames = CTRL_ScheduledJob.getSchedulableClasses();
+		System.runAs(getManagingAdmin())
+		{
+			List<String> classNames = CTRL_ScheduledJob.getSchedulableClasses().classNames;
 
-		Assert.areEqual(classNames, UTIL_Cache.org().get(CTRL_ScheduledJob.CACHE_KEY_SCHEDULABLE_CLASSES), 'The scanned list is stored under the class list key');
+			Assert.isFalse(classNames.isEmpty(), 'Expected at least one Schedulable class');
+		}
+
+		Assert.isNull(UTIL_Cache.org().get(CTRL_ScheduledJob.CACHE_KEY_SCHEDULABLE_CLASSES), 'Expected the org cache key to stay empty after the read');
+	}
+
+	/**
+	 * @description Tests that opening the list loads none of its classes: the type resolver is never asked to find a
+	 * class, even for a listed name that only a resolver could find.
+	 */
+	@IsTest
+	private static void shouldNotLoadAnyClassToOpenTheList()
+	{
+		RecordingResolver resolver = putResolverInPlace();
+		String unknownName = UTIL_Random.randomName();
+		TST_Mock.of(ApexTypeImplementor.SObjectType).withOverride(ApexTypeImplementor.ClassName, unknownName).build();
+		TST_Mock.of(ApexClass.SObjectType).withOverride(ApexClass.Name, unknownName).build();
+
+		System.runAs(getManagingAdmin())
+		{
+			List<String> classNames = CTRL_ScheduledJob.getSchedulableClasses().classNames;
+
+			Assert.isTrue(classNames.contains(unknownName), 'Expected the listed name in the list, but it is ' + classNames);
+			Assert.areEqual(0, resolver.resolveCount, 'Expected the type resolver never to be asked to find a class');
+		}
+	}
+
+	/**
+	 * @description Tests that the list tells the editor that no type resolver is registered when there is none. The list
+	 * itself is not empty, so the test cannot pass for a user who is refused the list.
+	 */
+	@IsTest
+	private static void shouldTellTheEditorThatNoResolverIsRegistered()
+	{
+		TST_Mock.register(ClassTypeResolver__mdt.SObjectType, new List<SObject>());
+
+		System.runAs(getManagingAdmin())
+		{
+			CTRL_ScheduledJob.DTO_SchedulableClassList classList = CTRL_ScheduledJob.getSchedulableClasses();
+
+			Assert.isFalse(classList.hasCustomResolver, 'Expected no type resolver to be reported');
+			Assert.isFalse(classList.classNames.isEmpty(), 'Expected at least one Schedulable class');
+		}
+	}
+
+	/**
+	 * @description Tests that the list tells the editor that a type resolver is registered when there is one.
+	 */
+	@IsTest
+	private static void shouldTellTheEditorThatAResolverIsRegistered()
+	{
+		putResolverInPlace();
+
+		System.runAs(getManagingAdmin())
+		{
+			Assert.isTrue(CTRL_ScheduledJob.getSchedulableClasses().hasCustomResolver, 'Expected a type resolver to be reported');
+		}
+	}
+
+	/**
+	 * @description Tests that a type resolver that cannot be created counts as no resolver for the list. The names are still
+	 * returned, and one error entry is written with the fixed fingerprint.
+	 */
+	@IsTest
+	private static void shouldTellTheEditorThatNoResolverIsRegisteredWhenTheChainCannotBeBuilt()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		TST_Factory.setupLoggerForTest();
+		User managingAdmin = getManagingAdmin();
+		registerResolverThatCannotBeCreated(managingAdmin);
+		registerSchedulableClassRows(new List<String> {SECOND_QUERIED_CLASS_NAME, FIRST_QUERIED_CLASS_NAME});
+		CTRL_ScheduledJob.DTO_SchedulableClassList classList;
+
+		Test.startTest();
+
+		System.runAs(managingAdmin)
+		{
+			classList = CTRL_ScheduledJob.getSchedulableClasses();
+		}
+
+		Test.stopTest();
+
+		Assert.isFalse(classList.hasCustomResolver, 'Expected no type resolver to be reported');
+		Assert.areEqual(new List<String> {FIRST_QUERIED_CLASS_NAME, SECOND_QUERIED_CLASS_NAME}, classList.classNames, 'Expected the names of the query');
+		Assert.areEqual(1, countResolverFailureErrorEntries(), 'Expected one error entry with the fixed fingerprint');
+	}
+
+	/**
+	 * @description Tests that a user who may not create or edit scheduled jobs is given no class names, even when classes
+	 * match and a type resolver is registered.
+	 */
+	@IsTest
+	private static void shouldReturnNoNamesToAUserWhoMayNotEditScheduledJobs()
+	{
+		putResolverInPlace();
+		registerOrgClassRows(FEWER_MATCHES_THAN_THE_MAXIMUM);
+
+		System.runAs(getRestrictedUser())
+		{
+			CTRL_ScheduledJob.DTO_ClassNameSearchResult result = CTRL_ScheduledJob.searchSchedulableClassNames(UTIL_Random.randomName(), new List<String>());
+
+			Assert.isTrue(result.classNames.isEmpty(), 'Expected no names for a user who may not edit scheduled jobs, but the list is ' + result.classNames);
+			Assert.isFalse(result.hasMoreMatches, 'Expected no more-matches flag for a user who may not edit scheduled jobs');
+		}
+	}
+
+	/**
+	 * @description Tests that a user who is not an administrator gets the matching names when a permission set lets them
+	 * create and edit scheduled jobs. The user is on the Standard User profile and holds the Administrator permission set
+	 * of the package.
+	 */
+	@IsTest
+	private static void shouldReturnTheNamesToAStandardUserWhoMayEditScheduledJobs()
+	{
+		putResolverInPlace();
+		List<String> orgClassNames = registerOrgClassRows(FEWER_MATCHES_THAN_THE_MAXIMUM);
+
+		System.runAs(getEditorWithoutJobRunnerPermission())
+		{
+			CTRL_ScheduledJob.DTO_ClassNameSearchResult result = CTRL_ScheduledJob.searchSchedulableClassNames(UTIL_Random.randomName(), new List<String>());
+
+			Assert.areEqual(orgClassNames, result.classNames, 'Expected every matching name');
+		}
+	}
+
+	/**
+	 * @description Tests that the search finds nothing when no type resolver is registered. Without one, the package
+	 * cannot reach a class that is not global, so a search would only offer classes that fail their check.
+	 */
+	@IsTest
+	private static void shouldReturnNoNamesWhenNoResolverIsRegistered()
+	{
+		TST_Mock.register(ClassTypeResolver__mdt.SObjectType, new List<SObject>());
+		registerOrgClassRows(FEWER_MATCHES_THAN_THE_MAXIMUM);
+
+		System.runAs(getManagingAdmin())
+		{
+			CTRL_ScheduledJob.DTO_ClassNameSearchResult result = CTRL_ScheduledJob.searchSchedulableClassNames(UTIL_Random.randomName(), new List<String>());
+
+			Assert.isTrue(result.classNames.isEmpty(), 'Expected no names when no type resolver is registered, but the list is ' + result.classNames);
+			Assert.isFalse(result.hasMoreMatches, 'Expected no more-matches flag when no type resolver is registered');
+		}
+	}
+
+	/**
+	 * @description Tests that a type resolver that cannot be created counts as no resolver for the search, and that one
+	 * error entry with a fixed fingerprint is written.
+	 */
+	@IsTest
+	private static void shouldTreatAResolverThatCannotBeCreatedAsNoResolver()
+	{
+		LOG_Builder.ignoreTestMode = true;
+		TST_Factory.setupLoggerForTest();
+		User managingAdmin = getManagingAdmin();
+		registerResolverThatCannotBeCreated(managingAdmin);
+		registerOrgClassRows(FEWER_MATCHES_THAN_THE_MAXIMUM);
+		CTRL_ScheduledJob.DTO_ClassNameSearchResult result;
+
+		Test.startTest();
+
+		System.runAs(managingAdmin)
+		{
+			result = CTRL_ScheduledJob.searchSchedulableClassNames(UTIL_Random.randomName(), new List<String>());
+		}
+
+		Test.stopTest();
+
+		Assert.isTrue(result.classNames.isEmpty(), 'Expected no names when the type resolver cannot be created, but the list is ' + result.classNames);
+		Assert.areEqual(1, countResolverFailureErrorEntries(), 'Expected one error entry with the fixed fingerprint');
+	}
+
+	/**
+	 * @description Tests that a term shorter than two characters finds nothing: a blank term, one character, and one
+	 * character with spaces around it.
+	 */
+	@IsTest
+	private static void shouldReturnNoNamesForATermShorterThanTwoCharacters()
+	{
+		putResolverInPlace();
+		registerOrgClassRows(FEWER_MATCHES_THAN_THE_MAXIMUM);
+
+		System.runAs(getManagingAdmin())
+		{
+			for(String term : new List<String> {BLANK_TERM, ONE_CHARACTER_TERM, ONE_CHARACTER_TERM_WITH_SPACES})
+			{
+				CTRL_ScheduledJob.DTO_ClassNameSearchResult result = CTRL_ScheduledJob.searchSchedulableClassNames(term, new List<String>());
+
+				Assert.isTrue(result.classNames.isEmpty(), 'Expected no names for the term "' + term + '", but the list is ' + result.classNames);
+			}
+		}
+	}
+
+	/**
+	 * @description Tests that a null term finds nothing and throws nothing.
+	 */
+	@IsTest
+	private static void shouldReturnNoNamesForANullTerm()
+	{
+		putResolverInPlace();
+		registerOrgClassRows(FEWER_MATCHES_THAN_THE_MAXIMUM);
+
+		System.runAs(getManagingAdmin())
+		{
+			CTRL_ScheduledJob.DTO_ClassNameSearchResult result = CTRL_ScheduledJob.searchSchedulableClassNames(null, new List<String>());
+
+			Assert.isTrue(result.classNames.isEmpty(), 'Expected no names for a null term, but the list is ' + result.classNames);
+		}
+	}
+
+	/**
+	 * @description Tests that a null list of names the field already holds is read as an empty list: nothing is left out,
+	 * and nothing is thrown.
+	 */
+	@IsTest
+	private static void shouldSearchWhenNoHeldNamesAreGiven()
+	{
+		putResolverInPlace();
+		List<String> orgClassNames = registerOrgClassRows(FEWER_MATCHES_THAN_THE_MAXIMUM);
+
+		System.runAs(getManagingAdmin())
+		{
+			CTRL_ScheduledJob.DTO_ClassNameSearchResult result = CTRL_ScheduledJob.searchSchedulableClassNames(UTIL_Random.randomName(), null);
+
+			Assert.areEqual(orgClassNames, result.classNames, 'Expected every matching name');
+		}
+	}
+
+	/**
+	 * @description Tests that every matching name is returned, with no more-matches flag, when fewer than ten match.
+	 */
+	@IsTest
+	private static void shouldReturnEveryNameWhenFewerThanTenMatch()
+	{
+		putResolverInPlace();
+		List<String> orgClassNames = registerOrgClassRows(FEWER_MATCHES_THAN_THE_MAXIMUM);
+
+		System.runAs(getManagingAdmin())
+		{
+			CTRL_ScheduledJob.DTO_ClassNameSearchResult result = CTRL_ScheduledJob.searchSchedulableClassNames(UTIL_Random.randomName(), new List<String>());
+
+			Assert.areEqual(orgClassNames, result.classNames, 'Expected every matching name');
+			Assert.isFalse(result.hasMoreMatches, 'Expected no more-matches flag');
+		}
+	}
+
+	/**
+	 * @description Tests that exactly ten matches return ten names with no more-matches flag, because no other class
+	 * matched.
+	 */
+	@IsTest
+	private static void shouldReturnTenNamesWithoutTheFlagWhenExactlyTenMatch()
+	{
+		putResolverInPlace();
+		List<String> orgClassNames = registerOrgClassRows(MAXIMUM_SEARCHED_CLASS_NAMES);
+
+		System.runAs(getManagingAdmin())
+		{
+			CTRL_ScheduledJob.DTO_ClassNameSearchResult result = CTRL_ScheduledJob.searchSchedulableClassNames(UTIL_Random.randomName(), new List<String>());
+
+			Assert.areEqual(orgClassNames, result.classNames, 'Expected the ten matching names');
+			Assert.isFalse(result.hasMoreMatches, 'Expected no more-matches flag');
+		}
+	}
+
+	/**
+	 * @description Tests that more than ten matches return the first ten names and the more-matches flag, so the editor can
+	 * ask the user to keep typing.
+	 */
+	@IsTest
+	private static void shouldReturnTenNamesAndTheFlagWhenMoreThanTenMatch()
+	{
+		putResolverInPlace();
+		List<String> orgClassNames = registerOrgClassRows(MAXIMUM_SEARCHED_CLASS_NAMES + 1);
+
+		System.runAs(getManagingAdmin())
+		{
+			CTRL_ScheduledJob.DTO_ClassNameSearchResult result = CTRL_ScheduledJob.searchSchedulableClassNames(UTIL_Random.randomName(), new List<String>());
+
+			orgClassNames.remove(MAXIMUM_SEARCHED_CLASS_NAMES);
+			Assert.areEqual(orgClassNames, result.classNames, 'Expected the first ten matching names');
+			Assert.isTrue(result.hasMoreMatches, 'Expected the more-matches flag');
+		}
+	}
+
+	/**
+	 * @description Tests that the search also finds a class in another namespace, and names it with its namespace, a dot
+	 * and its name. That is the form the editor then checks and saves.
+	 */
+	@IsTest
+	private static void shouldReturnAClassInAnotherNamespaceWithItsNamespace()
+	{
+		putResolverInPlace();
+		registerNamespacedClassRow();
+
+		System.runAs(getManagingAdmin())
+		{
+			CTRL_ScheduledJob.DTO_ClassNameSearchResult result = CTRL_ScheduledJob.searchSchedulableClassNames(UTIL_Random.randomName(), new List<String>());
+
+			Assert.areEqual(new List<String> {getOtherPackageQualifiedClassName()}, result.classNames, 'Expected the class with its namespace in front');
+			Assert.isFalse(result.hasMoreMatches, 'Expected no more-matches flag');
+		}
+	}
+
+	/**
+	 * @description Tests that the names the editor gives to leave out reach the search: the class is found when nothing is
+	 * left out, and not found when the field already shows it.
+	 *
+	 * The search reads the real class table. When this package has a namespace, its own classes are left out anyway, so
+	 * nothing of it is found.
+	 */
+	@IsTest
+	private static void shouldLeaveOutTheExcludedNames()
+	{
+		putResolverInPlace();
+		String runtimeClassName = SEL_ApexClass.class.getName();
+		String localClassName = runtimeClassName.contains(UTIL_String.DOT) ? runtimeClassName.substringAfterLast(UTIL_String.DOT) : runtimeClassName;
+		CTRL_ScheduledJob.DTO_ClassNameSearchResult keptResult;
+		CTRL_ScheduledJob.DTO_ClassNameSearchResult excludedResult;
+
+		System.runAs(getManagingAdmin())
+		{
+			keptResult = CTRL_ScheduledJob.searchSchedulableClassNames(localClassName, new List<String>());
+			excludedResult = CTRL_ScheduledJob.searchSchedulableClassNames(localClassName, new List<String> {runtimeClassName});
+		}
+
+		Assert.isFalse(excludedResult.classNames.contains(runtimeClassName), 'Expected the excluded class to be left out, but the list is ' + excludedResult.classNames);
+
+		if(String.isBlank(UTIL_System.getManagedPackageNamespace()))
+		{
+			Assert.isTrue(keptResult.classNames.contains(runtimeClassName), 'Expected the class to be found when nothing is left out, but the list is ' + keptResult.classNames);
+		}
+		else
+		{
+			Assert.isFalse(keptResult.classNames.contains(runtimeClassName), 'Expected the classes of this package to be left out, but the list is ' + keptResult.classNames);
+		}
+	}
+
+	/**
+	 * @description Tests that a name with a namespace in front, as the search returns it, passes its check when the type
+	 * resolver finds a Schedulable type for that name.
+	 */
+	@IsTest
+	private static void shouldAnswerSchedulableForANamespacedNameTheSearchFound()
+	{
+		RecordingResolver resolver = putResolverInPlace();
+		resolver.typesByClassName.put(getOtherPackageQualifiedClassName(), PlainSchedulable.class);
+		registerNamespacedClassRow();
+		CTRL_ScheduledJob.DTO_ClassNameCheck check;
+
+		System.runAs(getManagingAdmin())
+		{
+			CTRL_ScheduledJob.DTO_ClassNameSearchResult result = CTRL_ScheduledJob.searchSchedulableClassNames(UTIL_Random.randomName(), new List<String>());
+			check = CTRL_ScheduledJob.checkSchedulableClassName(result.classNames[0]);
+		}
+
+		Assert.areEqual(CTRL_ScheduledJob.ClassNameCheckOutcome.SCHEDULABLE.name(), check.outcome, 'Expected the class to be schedulable');
+	}
+
+	/**
+	 * @description Tests that a user who may not create or edit scheduled jobs gets no answer about a class.
+	 */
+	@IsTest
+	private static void shouldAnswerNothingToAUserWhoMayNotEditScheduledJobs()
+	{
+		System.runAs(getRestrictedUser())
+		{
+			Assert.isNull(CTRL_ScheduledJob.checkSchedulableClassName(PlainSchedulable.class.getName()), 'Expected no answer');
+		}
+	}
+
+	/**
+	 * @description Tests that a user who is not an administrator gets an answer about a class when a permission set lets
+	 * them create and edit scheduled jobs. The user is on the Standard User profile and holds the Administrator permission
+	 * set of the package.
+	 */
+	@IsTest
+	private static void shouldAnswerAStandardUserWhoMayEditScheduledJobs()
+	{
+		System.runAs(getEditorWithoutJobRunnerPermission())
+		{
+			CTRL_ScheduledJob.DTO_ClassNameCheck check = CTRL_ScheduledJob.checkSchedulableClassName(PlainSchedulable.class.getName());
+
+			Assert.isNotNull(check, 'Expected an answer about the class');
+			Assert.areEqual(CTRL_ScheduledJob.ClassNameCheckOutcome.SCHEDULABLE.name(), check.outcome, 'Expected the class to be schedulable');
+		}
+	}
+
+	/**
+	 * @description Tests that a blank name gets no answer.
+	 */
+	@IsTest
+	private static void shouldAnswerNothingForABlankName()
+	{
+		System.runAs(getManagingAdmin())
+		{
+			Assert.isNull(CTRL_ScheduledJob.checkSchedulableClassName(BLANK_TERM), 'Expected no answer for a blank name');
+		}
+	}
+
+	/**
+	 * @description Tests that a name no class has is answered as not found.
+	 */
+	@IsTest
+	private static void shouldAnswerNotFoundForANameNoClassHas()
+	{
+		String unknownName = UTIL_Random.randomName();
+
+		System.runAs(getManagingAdmin())
+		{
+			CTRL_ScheduledJob.DTO_ClassNameCheck check = CTRL_ScheduledJob.checkSchedulableClassName(unknownName);
+
+			Assert.areEqual(CTRL_ScheduledJob.ClassNameCheckOutcome.NOT_FOUND.name(), check.outcome, 'Expected the name to be not found');
+		}
+	}
+
+	/**
+	 * @description Tests that a class that exists, and that no type resolver can find, is answered as not reachable.
+	 */
+	@IsTest
+	private static void shouldAnswerNotReachableForAClassThatExistsAndNoResolverFinds()
+	{
+		putResolverInPlace();
+		String hiddenName = UTIL_Random.randomName();
+		TST_Mock.of(ApexClass.SObjectType).withOverride(ApexClass.Name, hiddenName).build();
+
+		System.runAs(getManagingAdmin())
+		{
+			CTRL_ScheduledJob.DTO_ClassNameCheck check = CTRL_ScheduledJob.checkSchedulableClassName(hiddenName);
+
+			Assert.areEqual(CTRL_ScheduledJob.ClassNameCheckOutcome.NOT_REACHABLE.name(), check.outcome, 'Expected the class to be not reachable');
+		}
+	}
+
+	/**
+	 * @description Tests that a class whose loading throws a type error is answered as not compiling, with only the first
+	 * line of the error message.
+	 */
+	@IsTest
+	private static void shouldAnswerDoesNotCompileWithTheFirstLineOfTheError()
+	{
+		RecordingResolver resolver = putResolverInPlace();
+		String brokenName = UTIL_Random.randomName();
+		resolver.errorsByClassName.put(brokenName, new TypeException(COMPILE_ERROR_FIRST_LINE + UTIL_String.LF + COMPILE_ERROR_SECOND_LINE));
+
+		System.runAs(getManagingAdmin())
+		{
+			CTRL_ScheduledJob.DTO_ClassNameCheck check = CTRL_ScheduledJob.checkSchedulableClassName(brokenName);
+
+			Assert.areEqual(CTRL_ScheduledJob.ClassNameCheckOutcome.DOES_NOT_COMPILE.name(), check.outcome, 'Expected the class not to compile');
+			Assert.areEqual(COMPILE_ERROR_FIRST_LINE, check.compileError, 'Expected the first line of the error message');
+		}
+	}
+
+	/**
+	 * @description Tests that any other error thrown while the class is found is answered as not compiling, and never
+	 * reaches the editor as an unhandled error.
+	 */
+	@IsTest
+	private static void shouldAnswerDoesNotCompileWhenTheResolverThrowsAnyError()
+	{
+		RecordingResolver resolver = putResolverInPlace();
+		String brokenName = UTIL_Random.randomName();
+		resolver.errorsByClassName.put(brokenName, new NullPointerException());
+
+		System.runAs(getManagingAdmin())
+		{
+			CTRL_ScheduledJob.DTO_ClassNameCheck check = CTRL_ScheduledJob.checkSchedulableClassName(brokenName);
+
+			Assert.areEqual(CTRL_ScheduledJob.ClassNameCheckOutcome.DOES_NOT_COMPILE.name(), check.outcome, 'Expected the class not to compile');
+		}
+	}
+
+	/**
+	 * @description Tests that a class that is found but does not implement Schedulable is answered as not schedulable.
+	 */
+	@IsTest
+	private static void shouldAnswerNotSchedulableForAClassThatIsNotSchedulable()
+	{
+		System.runAs(getManagingAdmin())
+		{
+			CTRL_ScheduledJob.DTO_ClassNameCheck check = CTRL_ScheduledJob.checkSchedulableClassName(SEL_ApexClass.class.getName());
+
+			Assert.areEqual(CTRL_ScheduledJob.ClassNameCheckOutcome.NOT_SCHEDULABLE.name(), check.outcome, 'Expected the class not to be schedulable');
+		}
+	}
+
+	/**
+	 * @description Tests that a class that is found and implements Schedulable is answered as schedulable.
+	 */
+	@IsTest
+	private static void shouldAnswerSchedulableForASchedulableClass()
+	{
+		System.runAs(getManagingAdmin())
+		{
+			CTRL_ScheduledJob.DTO_ClassNameCheck check = CTRL_ScheduledJob.checkSchedulableClassName(PlainSchedulable.class.getName());
+
+			Assert.areEqual(CTRL_ScheduledJob.ClassNameCheckOutcome.SCHEDULABLE.name(), check.outcome, 'Expected the class to be schedulable');
+			Assert.isNull(check.compileError, 'Expected no compile error');
+		}
+	}
+
+	/**
+	 * @description Tests that an abstract class that implements Schedulable is answered as schedulable. The check creates no
+	 * instance, so it cannot tell that the class is abstract; the editor refuses it when its parameters are read.
+	 */
+	@IsTest
+	private static void shouldAnswerSchedulableForAnAbstractClassWithoutCreatingIt()
+	{
+		System.runAs(getManagingAdmin())
+		{
+			CTRL_ScheduledJob.DTO_ClassNameCheck check = CTRL_ScheduledJob.checkSchedulableClassName(AbstractSchedulable.class.getName());
+
+			Assert.areEqual(CTRL_ScheduledJob.ClassNameCheckOutcome.SCHEDULABLE.name(), check.outcome, 'Expected the abstract class to be schedulable');
+		}
+	}
+
+	/**
+	 * @description Tests that the check creates no instance of the class it checks, so the class's own code never runs.
+	 */
+	@IsTest
+	private static void shouldNotCreateAnInstanceOfTheCheckedClass()
+	{
+		System.runAs(getManagingAdmin())
+		{
+			CTRL_ScheduledJob.DTO_ClassNameCheck check = CTRL_ScheduledJob.checkSchedulableClassName(CountedSchedulable.class.getName());
+
+			Assert.areEqual(CTRL_ScheduledJob.ClassNameCheckOutcome.SCHEDULABLE.name(), check.outcome, 'Expected the class to be schedulable');
+			Assert.areEqual(0, countedSchedulableInstances, 'Expected no instance of the checked class');
+		}
+	}
+
+	/**
+	 * @description Tests that when the type resolvers cannot be created, the check goes on without them: a package class
+	 * still passes, a class only a resolver could find is not reachable, and no answer says the class does not compile.
+	 * One error entry with a fixed fingerprint is written.
+	 *
+	 * Log entries are saved for the second check only. The log event trigger that saves an entry builds the chain of type
+	 * resolvers again, in the same test, as another user. If an entry were saved after the first check, the second check
+	 * would find that chain already built and would not meet the failure.
+	 */
+	@IsTest
+	private static void shouldCheckWithoutTheResolverWhenItsChainCannotBeBuilt()
+	{
+		TST_Factory.setupLoggerForTest();
+		User managingAdmin = getManagingAdmin();
+		registerResolverThatCannotBeCreated(managingAdmin);
+		String hiddenName = UTIL_Random.randomName();
+		TST_Mock.of(ApexClass.SObjectType).withOverride(ApexClass.Name, hiddenName).build();
+		CTRL_ScheduledJob.DTO_ClassNameCheck packageClassCheck;
+		CTRL_ScheduledJob.DTO_ClassNameCheck hiddenClassCheck;
+
+		Test.startTest();
+
+		System.runAs(managingAdmin)
+		{
+			packageClassCheck = CTRL_ScheduledJob.checkSchedulableClassName(SCHED_DeactivateUsers.class.getName());
+			LOG_Builder.ignoreTestMode = true;
+			hiddenClassCheck = CTRL_ScheduledJob.checkSchedulableClassName(hiddenName);
+		}
+
+		Test.stopTest();
+
+		Assert.areEqual(CTRL_ScheduledJob.ClassNameCheckOutcome.SCHEDULABLE.name(), packageClassCheck.outcome, 'Expected the package class to be schedulable');
+		Assert.areEqual(CTRL_ScheduledJob.ClassNameCheckOutcome.NOT_REACHABLE.name(), hiddenClassCheck.outcome, 'Expected the hidden class to be not reachable');
+		Assert.areEqual(1, countResolverFailureErrorEntries(), 'Expected one error entry with the fixed fingerprint');
 	}
 
 	/**
@@ -475,7 +1305,7 @@ private class CTRL_ScheduledJob_TEST
 			existingRecord = (ScheduledJob__c)new SEL_ScheduledJob().findById(insertJobRunnerRecordInTimezone(OTHER_TIMEZONE).Id);
 		}
 
-		System.runAs(getUnpermittedUser())
+		System.runAs(getEditorWithoutJobRunnerPermission())
 		{
 			Assert.isFalse(UTIL_ScheduledJobRunner.hasManagePermission(), 'Expected the Standard User to hold no job runner manage permission');
 			Assert.areNotEqual(OTHER_TIMEZONE, UserInfo.getTimeZone().getID(), 'Expected the saving user to be in another time zone than the job');
@@ -596,17 +1426,17 @@ private class CTRL_ScheduledJob_TEST
 			existingRecord = (ScheduledJob__c)new SEL_ScheduledJob().findById(insertJobRunnerRecord().Id);
 		}
 
-		User unpermittedUser = getUnpermittedUser();
+		User editorWithoutJobRunnerPermission = getEditorWithoutJobRunnerPermission();
 		Assert.isFalse
 				(
-						SEL_CustomPermission.hasPackagePermission(unpermittedUser.Id, UTIL_ScheduledJobRunner.MANAGE_JOB_RUNNER_CUSTOM_PERMISSION_NAME),
+						SEL_CustomPermission.hasPackagePermission(editorWithoutJobRunnerPermission.Id, UTIL_ScheduledJobRunner.MANAGE_JOB_RUNNER_CUSTOM_PERMISSION_NAME),
 						'This org grants ' +
 						UTIL_ScheduledJobRunner.MANAGE_JOB_RUNNER_CUSTOM_PERMISSION_NAME +
 						' to the Standard User profile (an all-users package install), so no user without it exists to save as; ' +
 						'run this suite in an org installed for admins only'
 				);
 
-		System.runAs(unpermittedUser)
+		System.runAs(editorWithoutJobRunnerPermission)
 		{
 			Assert.isFalse(UTIL_ScheduledJobRunner.hasManagePermission(), 'Expected the Standard User to hold no job runner manage permission');
 			savedId = CTRL_ScheduledJob.saveRecord(newDescriptionOnlyRequest(existingRecord));
@@ -824,5 +1654,273 @@ private class CTRL_ScheduledJob_TEST
 		request.cronExpression = NOON_EVERY_DAY;
 
 		return (Map<String, Object>)JSON.deserializeUntyped(JSON.serialize(request, true));
+	}
+
+	/**
+	 * @description Registers one mocked ApexTypeImplementor row for each class name, with no namespace, so the query of
+	 * Schedulable classes returns them.
+	 *
+	 * @param classNames The class names of the rows.
+	 */
+	private static void registerSchedulableClassRows(List<String> classNames)
+	{
+		for(String className : classNames)
+		{
+			registerSchedulableClassRow(null, className);
+		}
+	}
+
+	/**
+	 * @description Registers one mocked ApexTypeImplementor row, so the query of Schedulable classes returns it.
+	 *
+	 * @param namespacePrefix The namespace of the class, or blank for a class with no namespace.
+	 * @param className The class name without its namespace.
+	 */
+	private static void registerSchedulableClassRow(String namespacePrefix, String className)
+	{
+		TST_Mock.MockBuilder rowBuilder = TST_Mock.of(ApexTypeImplementor.SObjectType).withOverride(ApexTypeImplementor.ClassName, className);
+
+		if(String.isNotBlank(namespacePrefix))
+		{
+			rowBuilder.withOverride(ApexTypeImplementor.ClassNamespacePrefix, namespacePrefix);
+		}
+
+		rowBuilder.build();
+	}
+
+	/**
+	 * @description The list the open read is expected to return when the query gives FIRST_QUERIED_CLASS_NAME and
+	 * SECOND_QUERIED_CLASS_NAME and the org cache holds CACHED_CLASS_NAME. In an org with no org cache room nothing can be
+	 * stored, so the list holds the names of the query alone.
+	 *
+	 * @return The expected names, in name order without regard to letter case.
+	 */
+	private static List<String> getExpectedNamesWithTheStoredName()
+	{
+		if(UTIL_Cache.isOrgAllocated())
+		{
+			return new List<String> {FIRST_QUERIED_CLASS_NAME, CACHED_CLASS_NAME, SECOND_QUERIED_CLASS_NAME};
+		}
+
+		return new List<String> {FIRST_QUERIED_CLASS_NAME, SECOND_QUERIED_CLASS_NAME};
+	}
+
+	/**
+	 * @description Registers mocked ApexClass rows with random class names, so the search of class names returns them.
+	 *
+	 * @param rowCount How many rows to register.
+	 *
+	 * @return The class names of the rows in the order the search returns them: name order, without regard to letter case,
+	 * as the query sorts them.
+	 */
+	private static List<String> registerOrgClassRows(Integer rowCount)
+	{
+		Map<String, String> classNamesByLowerCaseName = new Map<String, String>();
+
+		for(Integer index = 0; index < rowCount; index++)
+		{
+			String className = UTIL_Random.randomName();
+			TST_Mock.of(ApexClass.SObjectType).withOverride(ApexClass.Name, className).build();
+			classNamesByLowerCaseName.put(className.toLowerCase(), className);
+		}
+
+		List<String> lowerCaseNames = new List<String>(classNamesByLowerCaseName.keySet());
+		lowerCaseNames.sort();
+		List<String> classNames = new List<String>();
+
+		for(String lowerCaseName : lowerCaseNames)
+		{
+			classNames.add(classNamesByLowerCaseName.get(lowerCaseName));
+		}
+
+		return classNames;
+	}
+
+	/**
+	 * @description Registers one mocked ApexClass row for a class of another installed package, with its namespace, so the
+	 * search of class names returns it.
+	 */
+	private static void registerNamespacedClassRow()
+	{
+		TST_Mock.of(ApexClass.SObjectType)
+				.withOverride(ApexClass.Name, OTHER_PACKAGE_CLASS_NAME)
+				.withOverride(ApexClass.NamespacePrefix, OTHER_PACKAGE_NAMESPACE)
+				.build();
+	}
+
+	/**
+	 * @description Gives the name of the class of another installed package with its namespace, a dot and its name.
+	 *
+	 * @return The class name with its namespace in front.
+	 */
+	private static String getOtherPackageQualifiedClassName()
+	{
+		return OTHER_PACKAGE_NAMESPACE + UTIL_String.DOT + OTHER_PACKAGE_CLASS_NAME;
+	}
+
+	/**
+	 * @description Puts a test type resolver in place of the org's resolvers, so the package sees a registered resolver.
+	 *
+	 * @return The test resolver, which counts the classes it is asked to find.
+	 */
+	private static RecordingResolver putResolverInPlace()
+	{
+		RecordingResolver resolver = new RecordingResolver();
+		UTIL_TypeResolver.customResolver = resolver;
+		return resolver;
+	}
+
+	/**
+	 * @description Registers a mocked ClassTypeResolver__mdt record that names a test resolver class that throws when it is
+	 * created by the given user, so building the chain of type resolvers fails for that user.
+	 *
+	 * It fails for that user only. The log event trigger, which saves the error entry, also builds the chain. If the chain
+	 * failed there too, no entry would be saved.
+	 *
+	 * @param refusingUser The user for whom the resolver cannot be created.
+	 */
+	private static void registerResolverThatCannotBeCreated(User refusingUser)
+	{
+		resolverRefusingUserId = refusingUser.Id;
+		TST_Mock.of(ClassTypeResolver__mdt.SObjectType).withOverride(ClassTypeResolver__mdt.ClassName__c, UnbuildableResolver.class.getName()).build();
+	}
+
+	/**
+	 * @description Counts the saved error entries that carry the fingerprint the controller gives a type resolver failure.
+	 *
+	 * @return How many such entries were saved.
+	 */
+	private static Integer countResolverFailureErrorEntries()
+	{
+		String detailFingerprint = TRG_PersistLogEntry.PREFIX_DETAIL + CTRL_ScheduledJob.TYPE_RESOLVER_FAILURE_FINGERPRINT;
+		Integer entryCount = 0;
+
+		for(LogEntry__c entry : new SEL_LogEntry().getAll())
+		{
+			if(detailFingerprint.equals(entry.Fingerprint__c) && LoggingLevel.ERROR.name().equals(entry.LogLevel__c))
+			{
+				entryCount++;
+			}
+		}
+
+		return entryCount;
+	}
+
+	/**
+	 * @description Throws the error the test resolver that cannot be created throws while it is created, when the running
+	 * user is the user for whom it cannot be created.
+	 *
+	 * @throws UTIL_Exceptions.IllegalStateException When the running user is that user.
+	 */
+	private static void throwResolverCreationErrorForTheRefusingUser()
+	{
+		if(UserInfo.getUserId() == resolverRefusingUserId)
+		{
+			throw new UTIL_Exceptions.IllegalStateException(RESOLVER_CREATION_ERROR);
+		}
+	}
+
+	/**
+	 * @description A test type resolver. It counts the classes it is asked to find, throws a given error for a given class
+	 * name, and hands every other name to the next resolver.
+	 */
+	private class RecordingResolver extends UTIL_TypeResolver.BaseClassResolver
+	{
+		/**
+		 * @description How many times the resolver was asked to find a class.
+		 */
+		private Integer resolveCount = 0;
+
+		/**
+		 * @description The error to throw for each class name that should fail.
+		 */
+		private final Map<String, Exception> errorsByClassName = new Map<String, Exception>();
+
+		/**
+		 * @description The type to answer for each class name the resolver should find itself, as a resolver of your org
+		 * finds a class in another namespace.
+		 */
+		private final Map<String, Type> typesByClassName = new Map<String, Type>();
+
+		/**
+		 * @description Counts the request, throws the error given for the name, answers the type given for the name, or asks
+		 * the next resolver.
+		 *
+		 * @param className The name of the class to find.
+		 *
+		 * @return The type given for the name, the type the next resolver finds, or null.
+		 */
+		public override Type resolveType(String className)
+		{
+			resolveCount++;
+
+			if(errorsByClassName.containsKey(className))
+			{
+				throw errorsByClassName.get(className);
+			}
+
+			if(typesByClassName.containsKey(className))
+			{
+				return typesByClassName.get(className);
+			}
+
+			return nextResolver?.resolveType(className);
+		}
+	}
+
+	/**
+	 * @description A test type resolver that throws while it is created, as a resolver class that does not compile would.
+	 * It is public so that the package can find it by its name.
+	 */
+	public class UnbuildableResolver extends UTIL_TypeResolver.BaseClassResolver
+	{
+		{
+			throwResolverCreationErrorForTheRefusingUser();
+		}
+
+		/**
+		 * @description Never runs, because the resolver cannot be created.
+		 *
+		 * @param className The name of the class to find.
+		 *
+		 * @return Null.
+		 */
+		public override Type resolveType(String className)
+		{
+			return null;
+		}
+	}
+
+	/**
+	 * @description An abstract class that implements Schedulable. It cannot be created, but the check still answers that it
+	 * is schedulable.
+	 */
+	@SuppressWarnings('PMD.KernUseSchedulerBase')
+	public abstract class AbstractSchedulable implements Schedulable
+	{
+		/**
+		 * @description A step that a concrete class would write.
+		 */
+		public abstract void prepare();
+	}
+
+	/**
+	 * @description A Schedulable class that counts each instance created, so a test can prove that no instance is created.
+	 */
+	@SuppressWarnings('PMD.EmptyStatementBlock,PMD.KernUseSchedulerBase')
+	public class CountedSchedulable implements Schedulable
+	{
+		{
+			countedSchedulableInstances++;
+		}
+
+		/**
+		 * @description Does nothing.
+		 *
+		 * @param context The SchedulableContext.
+		 */
+		public void execute(SchedulableContext context)
+		{
+		}
 	}
 }

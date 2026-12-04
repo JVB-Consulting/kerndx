@@ -12,7 +12,8 @@ import EDIT_TITLE from '@salesforce/label/c.ScheduledJob_EditTitle';
 import SCHEDULE from '@salesforce/label/c.ScheduledJob_Schedule';
 import * as uiRecordApi from 'lightning/uiRecordApi';
 import {
-	classNameNotSchedulable, createFormContext, findPropertyDescriptor, flushPromises, readBundleTemplate, registerScheduledJobFormMocks, saveFrom
+	CLASS_FIELD_TEXTS, classNameNotSchedulable, classNameRefusal, createFormContext, findPropertyDescriptor, flushPromises, readBundleTemplate, registerScheduledJobFormMocks,
+	saveFrom
 } from './fixtures/editorFormTestSupport';
 
 // No lightning/* or c/* module is jest.mock'd here: such a mock is keyed by the raw specifier, and once another suite in the
@@ -20,6 +21,23 @@ import {
 // intercepting. lightning/modal comes from the moduleNameMapper stub in jest.config.js, c/componentBuilder from its global
 // mock, and lightning/uiRecordApi is the sfdx-lwc-jest stub, whose getFieldValue is already a jest.fn the tests program.
 registerScheduledJobFormMocks();
+
+const SEARCH_TERM = 'Ac';
+const LONGER_SEARCH_TERM = 'Acc';
+const HELD_CLASS_NAME = 'SCHED_PurgeRecords';
+const FIRST_FOUND_CLASS_NAME = 'AccountCleanupJob';
+const SECOND_FOUND_CLASS_NAME = 'AccountDigestJob';
+const THIRD_FOUND_CLASS_NAME = 'AccountTeamSync';
+const UNUSABLE_CLASS_NAME = 'AccountHelper';
+// By its whole text this comes after AccountCleanupJob; by its class name alone it would come before it.
+const NAMESPACED_FOUND_CLASS_NAME = 'acme.AccountBillingJob';
+const NAMESPACED_UNUSABLE_CLASS_NAME = 'acme.AccountHelper';
+const TYPED_CLASS_NAME = 'SCHED_Typed';
+const SECOND_TYPED_CLASS_NAME = 'SCHED_SecondTyped';
+const SAVED_CLASS_NAME = 'SCHED_Saved';
+const OTHER_CLASS_NAME = 'SCHED_Other';
+const ABSTRACT_CLASS_NAME = 'AccountBaseScheduler';
+const COMPILE_ERROR = 'Variable does not exist: legacyEndpoint (line 42, column 17)';
 
 /**
  * @description The two editors the form is tested through. Each names the members a headless context needs beside the
@@ -202,7 +220,7 @@ describe.each(HOSTS)('the scheduled job form through $tagName', (host) =>
 		{
 			const mountReadyToSave = async() =>
 			{
-				getSchedulableClasses.mockResolvedValue(['SCHED_PurgeRecords']);
+				getSchedulableClasses.mockResolvedValue({classNames: ['SCHED_PurgeRecords'], hasCustomResolver: true});
 				let element = mountComponent();
 				await flushPromises();
 				element.shadowRoot.querySelector('[data-testid="scheduler-name"]').dispatchEvent(new CustomEvent('change', {detail: {value: 'A job'}}));
@@ -281,6 +299,488 @@ describe.each(HOSTS)('the scheduled job form through $tagName', (host) =>
 				expect(element.shadowRoot.querySelector('[data-testid="param-secondParameter"]')).not.toBeNull();
 				expect(classFieldOf(element).errorMessage).toBe('');
 				expect(saveButtonOf(element).disabled).toBe(false);
+			});
+		});
+	});
+
+	describe('the class field', () =>
+	{
+		const searchSchedulableClassNames = require('@salesforce/apex/CTRL_ScheduledJob.searchSchedulableClassNames').default;
+		const checkSchedulableClassName = require('@salesforce/apex/CTRL_ScheduledJob.checkSchedulableClassName').default;
+
+		beforeEach(() =>
+		{
+			searchSchedulableClassNames.mockReset().mockResolvedValue({classNames: [], hasMoreMatches: false});
+			checkSchedulableClassName.mockReset().mockResolvedValue(null);
+			getParameterDefinitions.mockReset().mockResolvedValue(null);
+		});
+
+		// A read the test answers or fails when it chooses.
+		const answerLater = () =>
+		{
+			let answer;
+			let refuse;
+			const promise = new Promise((resolve, reject) =>
+			{
+				answer = resolve;
+				refuse = reject;
+			});
+			return {promise, answer, refuse};
+		};
+		const checkAnswer = (outcome, compileError = null) => ({outcome, compileError});
+
+		const mountWithList = async(answer = {classNames: [HELD_CLASS_NAME], hasCustomResolver: true}) =>
+		{
+			getSchedulableClasses.mockResolvedValueOnce(answer);
+			let element = mountComponent();
+			await flushPromises();
+			return element;
+		};
+		const search = async(element, term) =>
+		{
+			classFieldOf(element).dispatchEvent(new CustomEvent('classsearch', {detail: {term}}));
+			await flushPromises();
+		};
+		const chooseClass = async(element, className) =>
+		{
+			classFieldOf(element).dispatchEvent(new CustomEvent('classchange', {detail: {value: className}}));
+			await flushPromises();
+		};
+		const refusalFor = async(className, answer) =>
+		{
+			let element = await mountWithList();
+			getParameterDefinitions.mockRejectedValueOnce(new Error(`Unable to resolve type for class "${className}".`));
+			checkSchedulableClassName.mockResolvedValueOnce(answer);
+			await chooseClass(element, className);
+			return classFieldOf(element).errorMessage;
+		};
+		const optionNames = (element) => classFieldOf(element).options.map((option) => option.value);
+		const notesOf = (element) => classFieldOf(element).searchNotes;
+
+		describe('searching for more class names', () =>
+		{
+			it('sends the term and the names the field holds in a search', async() =>
+			{
+				let element = await mountWithList();
+				await search(element, SEARCH_TERM);
+				expect(searchSchedulableClassNames).toHaveBeenCalledWith({searchTerm: SEARCH_TERM, excludedClassNames: [HELD_CLASS_NAME]});
+			});
+
+			it('tells the field a search is not available before the open read answers', async() =>
+			{
+				getSchedulableClasses.mockReturnValueOnce(answerLater().promise);
+				let element = mountComponent();
+				await flushPromises();
+				expect(classFieldOf(element).isSearchAvailable).toBe(false);
+			});
+
+			it.each([
+				[
+					'a null answer',
+					null,
+					[]
+				],
+				[
+					'a bare list',
+					[HELD_CLASS_NAME],
+					[HELD_CLASS_NAME]
+				]
+			])('reads %s from the open read as the names, with a search available', async(_case, answer, expectedNames) =>
+			{
+				let element = await mountWithList(answer);
+				expect(optionNames(element)).toEqual(expectedNames);
+				expect(classFieldOf(element).isSearchAvailable).toBe(true);
+			});
+
+			it('tells the field a search is not available when the open read says no type resolver is registered', async() =>
+			{
+				let element = await mountWithList({classNames: [HELD_CLASS_NAME], hasCustomResolver: false});
+				expect(classFieldOf(element).isSearchAvailable).toBe(false);
+			});
+
+			it('sends a name whose check failed with the held names in the next search and does not check it again, while the same name typed in full is checked again', async() =>
+			{
+				searchSchedulableClassNames.mockResolvedValueOnce({classNames: [UNUSABLE_CLASS_NAME], hasMoreMatches: false});
+				checkSchedulableClassName.mockResolvedValueOnce(checkAnswer('NOT_SCHEDULABLE'));
+				let element = await mountWithList();
+				await search(element, SEARCH_TERM);
+				await search(element, LONGER_SEARCH_TERM);
+				expect(searchSchedulableClassNames).toHaveBeenLastCalledWith({
+					searchTerm: LONGER_SEARCH_TERM, excludedClassNames: [
+						HELD_CLASS_NAME,
+						UNUSABLE_CLASS_NAME
+					]
+				});
+				expect(checkSchedulableClassName).toHaveBeenCalledTimes(1);
+
+				getParameterDefinitions.mockRejectedValueOnce(new Error('Not schedulable'));
+				await chooseClass(element, UNUSABLE_CLASS_NAME);
+				expect(checkSchedulableClassName).toHaveBeenCalledTimes(2);
+				expect(checkSchedulableClassName).toHaveBeenLastCalledWith({className: UNUSABLE_CLASS_NAME});
+			});
+
+			it('checks and shows a found name with a namespace, sorted by its whole text, and leaves it and a refused one out of the next search', async() =>
+			{
+				const outcomes = {
+					[FIRST_FOUND_CLASS_NAME]: 'SCHEDULABLE', [NAMESPACED_FOUND_CLASS_NAME]: 'SCHEDULABLE', [NAMESPACED_UNUSABLE_CLASS_NAME]: 'NOT_REACHABLE'
+				};
+				searchSchedulableClassNames.mockResolvedValueOnce({
+					classNames: [
+						FIRST_FOUND_CLASS_NAME,
+						NAMESPACED_FOUND_CLASS_NAME,
+						NAMESPACED_UNUSABLE_CLASS_NAME
+					], hasMoreMatches: false
+				});
+				checkSchedulableClassName.mockImplementation(async({className}) => checkAnswer(outcomes[className]));
+				let element = await mountWithList();
+				await search(element, SEARCH_TERM);
+				expect(checkSchedulableClassName).toHaveBeenCalledWith({className: NAMESPACED_FOUND_CLASS_NAME});
+				expect(optionNames(element)).toEqual([
+					HELD_CLASS_NAME,
+					FIRST_FOUND_CLASS_NAME,
+					NAMESPACED_FOUND_CLASS_NAME
+				]);
+
+				await search(element, LONGER_SEARCH_TERM);
+				expect(searchSchedulableClassNames).toHaveBeenLastCalledWith({
+					searchTerm: LONGER_SEARCH_TERM, excludedClassNames: [
+						HELD_CLASS_NAME,
+						FIRST_FOUND_CLASS_NAME,
+						NAMESPACED_FOUND_CLASS_NAME,
+						NAMESPACED_UNUSABLE_CLASS_NAME
+					]
+				});
+			});
+
+			it('checks each returned name in a request of its own', async() =>
+			{
+				searchSchedulableClassNames.mockResolvedValueOnce({
+					classNames: [
+						FIRST_FOUND_CLASS_NAME,
+						SECOND_FOUND_CLASS_NAME,
+						THIRD_FOUND_CLASS_NAME
+					], hasMoreMatches: false
+				});
+				let element = await mountWithList();
+				await search(element, SEARCH_TERM);
+				expect(checkSchedulableClassName.mock.calls.map(([parameters]) => parameters)).toEqual([
+					{className: FIRST_FOUND_CLASS_NAME},
+					{className: SECOND_FOUND_CLASS_NAME},
+					{className: THIRD_FOUND_CLASS_NAME}
+				]);
+			});
+
+			it('adds a name to the suggestions as its check passes, before the others answer, among the names of the same search in name order', async() =>
+			{
+				const checks = {[FIRST_FOUND_CLASS_NAME]: answerLater(), [SECOND_FOUND_CLASS_NAME]: answerLater()};
+				searchSchedulableClassNames.mockResolvedValueOnce({
+					classNames: [
+						FIRST_FOUND_CLASS_NAME,
+						SECOND_FOUND_CLASS_NAME
+					], hasMoreMatches: false
+				});
+				checkSchedulableClassName.mockImplementation(({className}) => checks[className].promise);
+				let element = await mountWithList();
+				await search(element, SEARCH_TERM);
+
+				checks[SECOND_FOUND_CLASS_NAME].answer(checkAnswer('SCHEDULABLE'));
+				await flushPromises();
+				expect(optionNames(element)).toEqual([
+					HELD_CLASS_NAME,
+					SECOND_FOUND_CLASS_NAME
+				]);
+
+				checks[FIRST_FOUND_CLASS_NAME].answer(checkAnswer('SCHEDULABLE'));
+				await flushPromises();
+				expect(optionNames(element)).toEqual([
+					HELD_CLASS_NAME,
+					FIRST_FOUND_CLASS_NAME,
+					SECOND_FOUND_CLASS_NAME
+				]);
+			});
+
+			it('takes a name out of the failed names when it is typed and passes, in any letter case, so the next search no longer leaves it out', async() =>
+			{
+				searchSchedulableClassNames.mockResolvedValueOnce({classNames: [UNUSABLE_CLASS_NAME], hasMoreMatches: false});
+				checkSchedulableClassName.mockResolvedValueOnce(checkAnswer('NOT_SCHEDULABLE'));
+				let element = await mountWithList();
+				await search(element, SEARCH_TERM);
+
+				getParameterDefinitions.mockResolvedValueOnce([]);
+				await chooseClass(element, UNUSABLE_CLASS_NAME.toLowerCase());
+				await search(element, LONGER_SEARCH_TERM);
+				expect(searchSchedulableClassNames).toHaveBeenLastCalledWith({searchTerm: LONGER_SEARCH_TERM, excludedClassNames: [HELD_CLASS_NAME]});
+			});
+
+			it('drops a name whose check fails, or answers null, without a word', async() =>
+			{
+				searchSchedulableClassNames.mockResolvedValueOnce({
+					classNames: [
+						FIRST_FOUND_CLASS_NAME,
+						SECOND_FOUND_CLASS_NAME,
+						THIRD_FOUND_CLASS_NAME
+					], hasMoreMatches: false
+				});
+				checkSchedulableClassName
+				.mockResolvedValueOnce(checkAnswer('DOES_NOT_COMPILE', COMPILE_ERROR))
+				.mockResolvedValueOnce(null)
+				.mockRejectedValueOnce(new Error('The check failed'));
+				let element = await mountWithList();
+				await search(element, SEARCH_TERM);
+				expect(optionNames(element)).toEqual([HELD_CLASS_NAME]);
+				expect(classFieldOf(element).errorMessage).toBe('');
+				expect(notesOf(element)).toEqual([]);
+			});
+
+			it('ignores an answer for an earlier term, for the search and for a check', async() =>
+			{
+				const earlierSearch = answerLater();
+				const laterCheck = answerLater();
+				searchSchedulableClassNames.mockReturnValueOnce(earlierSearch.promise).mockResolvedValueOnce({classNames: [SECOND_FOUND_CLASS_NAME], hasMoreMatches: false});
+				checkSchedulableClassName.mockReturnValueOnce(laterCheck.promise);
+				let element = await mountWithList();
+				await search(element, SEARCH_TERM);
+				await search(element, LONGER_SEARCH_TERM);
+
+				earlierSearch.answer({classNames: [FIRST_FOUND_CLASS_NAME], hasMoreMatches: true});
+				await flushPromises();
+				expect(checkSchedulableClassName).toHaveBeenCalledTimes(1);
+				expect(checkSchedulableClassName).toHaveBeenCalledWith({className: SECOND_FOUND_CLASS_NAME});
+				expect(notesOf(element)).toEqual([CLASS_FIELD_TEXTS.running]);
+
+				await search(element, 'Acco');
+				laterCheck.answer(checkAnswer('SCHEDULABLE'));
+				await flushPromises();
+				expect(optionNames(element)).toEqual([HELD_CLASS_NAME]);
+			});
+
+			it('shows the running note while the search is out and while a check of the latest search is out', async() =>
+			{
+				const pendingSearch = answerLater();
+				const pendingCheck = answerLater();
+				searchSchedulableClassNames.mockReturnValueOnce(pendingSearch.promise);
+				checkSchedulableClassName.mockReturnValueOnce(pendingCheck.promise);
+				let element = await mountWithList();
+				await search(element, SEARCH_TERM);
+				expect(notesOf(element)).toEqual([CLASS_FIELD_TEXTS.running]);
+
+				pendingSearch.answer({classNames: [FIRST_FOUND_CLASS_NAME], hasMoreMatches: false});
+				await flushPromises();
+				expect(notesOf(element)).toEqual([CLASS_FIELD_TEXTS.running]);
+
+				pendingCheck.answer(checkAnswer('SCHEDULABLE'));
+				await flushPromises();
+				expect(notesOf(element)).toEqual([]);
+			});
+
+			it('shows the more-matches note when the search said so', async() =>
+			{
+				searchSchedulableClassNames.mockResolvedValueOnce({classNames: [], hasMoreMatches: true});
+				let element = await mountWithList();
+				await search(element, SEARCH_TERM);
+				expect(notesOf(element)).toEqual([CLASS_FIELD_TEXTS.moreMatches]);
+			});
+
+			it('shows both notes together while checks are out and the search said there are more', async() =>
+			{
+				const pendingCheck = answerLater();
+				searchSchedulableClassNames.mockResolvedValueOnce({classNames: [FIRST_FOUND_CLASS_NAME], hasMoreMatches: true});
+				checkSchedulableClassName.mockReturnValueOnce(pendingCheck.promise);
+				let element = await mountWithList();
+				await search(element, SEARCH_TERM);
+				expect(notesOf(element)).toEqual([
+					CLASS_FIELD_TEXTS.running,
+					CLASS_FIELD_TEXTS.moreMatches
+				]);
+
+				pendingCheck.answer(checkAnswer('SCHEDULABLE'));
+				await flushPromises();
+				expect(notesOf(element)).toEqual([CLASS_FIELD_TEXTS.moreMatches]);
+			});
+
+			it('leaves the suggestions as they were and shows no note when the search fails', async() =>
+			{
+				searchSchedulableClassNames.mockRejectedValueOnce(new Error('The search failed'));
+				let element = await mountWithList();
+				await search(element, SEARCH_TERM);
+				expect(optionNames(element)).toEqual([HELD_CLASS_NAME]);
+				expect(notesOf(element)).toEqual([]);
+				expect(checkSchedulableClassName).not.toHaveBeenCalled();
+			});
+		});
+
+		describe('checking a picked or typed class name, and the loading signs', () =>
+		{
+			it('hands the field the checking line and no refusal while a typed name is checked, and none when the name is emptied', async() =>
+			{
+				getParameterDefinitions.mockReturnValueOnce(answerLater().promise);
+				let element = await mountWithList();
+				await chooseClass(element, TYPED_CLASS_NAME);
+				expect(classFieldOf(element).checkingMessage).toBe(CLASS_FIELD_TEXTS.checking);
+				expect(classFieldOf(element).errorMessage).toBe('');
+
+				await chooseClass(element, '');
+				expect(classFieldOf(element).checkingMessage).toBe('');
+				expect(classFieldOf(element).errorMessage).toBe('');
+				expect(checkSchedulableClassName).not.toHaveBeenCalled();
+			});
+
+			it('keeps Save disabled while a typed name is checked, and opens it when the check passes', async() =>
+			{
+				const savedFields = {
+					'ScheduledJob__c.SchedulerName__c': 'Saved job', 'ScheduledJob__c.ClassName__c': SAVED_CLASS_NAME, 'ScheduledJob__c.CronExpression__c': '0 0 12 * * ?'
+				};
+				getFieldValue.mockImplementation((record, field) => savedFields[field] ?? null);
+				let element = await mountWithList();
+				uiRecordApi.getRecord.emit({fields: {}});
+				element.shadowRoot.querySelector('c-cron-expression-editor').dispatchEvent(new CustomEvent('cronchange', {detail: {value: '0 0 12 * * ?', isValid: true}}));
+				await flushPromises();
+				expect(saveButtonOf(element).disabled).toBe(false);
+
+				await chooseClass(element, OTHER_CLASS_NAME);
+				expect(saveButtonOf(element).disabled).toBe(false);
+
+				const savedClassCheck = answerLater();
+				getParameterDefinitions.mockReturnValueOnce(savedClassCheck.promise);
+				await chooseClass(element, SAVED_CLASS_NAME);
+				expect(getParameterDefinitions).toHaveBeenLastCalledWith({className: SAVED_CLASS_NAME});
+				expect(saveButtonOf(element).disabled).toBe(true);
+
+				savedClassCheck.answer(null);
+				await flushPromises();
+				expect(saveButtonOf(element).disabled).toBe(false);
+			});
+
+			it.each([
+				[
+					'answers',
+					(openRead) => openRead.answer({classNames: [HELD_CLASS_NAME], hasCustomResolver: true})
+				],
+				[
+					'fails',
+					(openRead) => openRead.refuse(new Error('The class list could not be read'))
+				]
+			])('lists Loading classes… while the open read is out, and drops it when the read %s', async(_case, finishOpenRead) =>
+			{
+				const openRead = answerLater();
+				getSchedulableClasses.mockReturnValueOnce(openRead.promise);
+				let element = mountComponent();
+				await flushPromises();
+				expect(notesOf(element)).toEqual([CLASS_FIELD_TEXTS.loading]);
+
+				finishOpenRead(openRead);
+				await flushPromises();
+				expect(notesOf(element)).toEqual([]);
+				expect(classFieldOf(element).isSearchAvailable).toBe(true);
+			});
+
+			it('says the field is loading while the open read, a search or check of the latest term, or the check of a typed name is out, and not after the last answer', async() =>
+			{
+				const openRead = answerLater();
+				const pendingSearch = answerLater();
+				const pendingCheck = answerLater();
+				const pendingDefinitions = answerLater();
+				getSchedulableClasses.mockReturnValueOnce(openRead.promise);
+				searchSchedulableClassNames.mockReturnValueOnce(pendingSearch.promise);
+				checkSchedulableClassName.mockReturnValueOnce(pendingCheck.promise);
+				getParameterDefinitions.mockReturnValueOnce(pendingDefinitions.promise);
+				let element = mountComponent();
+				await flushPromises();
+				expect(classFieldOf(element).isLoading).toBe(true);
+
+				openRead.answer({classNames: [HELD_CLASS_NAME], hasCustomResolver: true});
+				await flushPromises();
+				expect(classFieldOf(element).isLoading).toBe(false);
+
+				await search(element, SEARCH_TERM);
+				expect(classFieldOf(element).isLoading).toBe(true);
+				pendingSearch.answer({classNames: [FIRST_FOUND_CLASS_NAME], hasMoreMatches: false});
+				await flushPromises();
+				expect(classFieldOf(element).isLoading).toBe(true);
+				pendingCheck.refuse(new Error('The check failed'));
+				await flushPromises();
+				expect(classFieldOf(element).isLoading).toBe(false);
+
+				await chooseClass(element, TYPED_CLASS_NAME);
+				expect(classFieldOf(element).isLoading).toBe(true);
+				pendingDefinitions.refuse(new Error('Not schedulable'));
+				await flushPromises();
+				expect(classFieldOf(element).isLoading).toBe(false);
+			});
+
+			it.each([
+				[
+					'NOT_FOUND',
+					'notFound'
+				],
+				[
+					'NOT_REACHABLE',
+					'notReachable'
+				],
+				[
+					'NOT_SCHEDULABLE',
+					'notSchedulableOrAbstract'
+				]
+			])('shows the refusal for a typed name that cannot be read and that the check answers %s', async(outcome, textName) =>
+			{
+				expect(await refusalFor(TYPED_CLASS_NAME, checkAnswer(outcome))).toBe(classNameRefusal(textName, TYPED_CLASS_NAME));
+			});
+
+			it('shows that a class does not compile, with the first error line', async() =>
+			{
+				expect(await refusalFor(TYPED_CLASS_NAME, checkAnswer('DOES_NOT_COMPILE', COMPILE_ERROR)))
+				.toBe(classNameRefusal('doesNotCompile', TYPED_CLASS_NAME, COMPILE_ERROR));
+			});
+
+			it('shows that a picked abstract class cannot be scheduled', async() =>
+			{
+				expect(await refusalFor(ABSTRACT_CLASS_NAME, checkAnswer('SCHEDULABLE')))
+				.toBe(classNameRefusal('notSchedulableOrAbstract', ABSTRACT_CLASS_NAME));
+			});
+
+			it('shows the general refusal when the check fails', async() =>
+			{
+				let element = await mountWithList();
+				getParameterDefinitions.mockRejectedValueOnce(new Error('Not schedulable'));
+				checkSchedulableClassName.mockRejectedValueOnce(new Error('The check failed'));
+				await chooseClass(element, TYPED_CLASS_NAME);
+				expect(classFieldOf(element).errorMessage).toBe(classNameNotSchedulable(TYPED_CLASS_NAME));
+			});
+
+			it('ignores the reason found for an earlier name once another name is picked', async() =>
+			{
+				const earlierCheck = answerLater();
+				let element = await mountWithList();
+				getParameterDefinitions.mockRejectedValueOnce(new Error('Not found')).mockReturnValueOnce(answerLater().promise);
+				checkSchedulableClassName.mockReturnValueOnce(earlierCheck.promise);
+				await chooseClass(element, TYPED_CLASS_NAME);
+				await chooseClass(element, SECOND_TYPED_CLASS_NAME);
+
+				earlierCheck.answer(checkAnswer('NOT_FOUND'));
+				await flushPromises();
+				expect(classFieldOf(element).errorMessage).toBe('');
+				expect(classFieldOf(element).checkingMessage).toBe(CLASS_FIELD_TEXTS.checking);
+				expect(saveButtonOf(element).disabled).toBe(true);
+			});
+
+			it('shows the general refusal when the check answers nothing', async() =>
+			{
+				expect(await refusalFor(TYPED_CLASS_NAME, null)).toBe(classNameNotSchedulable(TYPED_CLASS_NAME));
+			});
+
+			it('spells a name the search found, typed in another letter case, as the list spells it', async() =>
+			{
+				searchSchedulableClassNames.mockResolvedValueOnce({classNames: [FIRST_FOUND_CLASS_NAME], hasMoreMatches: false});
+				checkSchedulableClassName.mockResolvedValueOnce(checkAnswer('SCHEDULABLE'));
+				let element = await mountWithList();
+				await search(element, SEARCH_TERM);
+
+				const input = classFieldOf(element).shadowRoot.querySelector('input[role="combobox"]');
+				input.value = FIRST_FOUND_CLASS_NAME.toLowerCase();
+				input.dispatchEvent(new CustomEvent('input'));
+				classFieldOf(element).shadowRoot.querySelector('.slds-form-element').dispatchEvent(new CustomEvent('focusout'));
+				await flushPromises();
+				expect(getParameterDefinitions).toHaveBeenLastCalledWith({className: FIRST_FOUND_CLASS_NAME});
 			});
 		});
 	});
@@ -600,14 +1100,16 @@ describe.each(HOSTS)('the scheduled job form through $tagName', (host) =>
 
 		describe('loadSchedulableClasses', () =>
 		{
-			it('populates classOptions from Apex response', async() =>
+			it('populates classOptions from the class names of the Apex answer', async() =>
 			{
 				const firstClassName = 'SCHED_PurgeRecords';
 				const secondClassName = 'SCHED_DeactivateUsers';
-				getSchedulableClasses.mockResolvedValue([
-					firstClassName,
-					secondClassName
-				]);
+				getSchedulableClasses.mockResolvedValueOnce({
+					classNames: [
+						firstClassName,
+						secondClassName
+					], hasCustomResolver: true
+				});
 				let context = createMockContext({classOptions: []});
 				await prototype.loadSchedulableClasses.call(context);
 				expect(context.classOptions).toEqual([
@@ -616,9 +1118,9 @@ describe.each(HOSTS)('the scheduled job form through $tagName', (host) =>
 				]);
 			});
 
-			it('sets empty classOptions when Apex returns null', async() =>
+			it('sets empty classOptions when the answer holds no class names', async() =>
 			{
-				getSchedulableClasses.mockResolvedValue(null);
+				getSchedulableClasses.mockResolvedValueOnce({classNames: null, hasCustomResolver: true});
 				let context = createMockContext({classOptions: []});
 				await prototype.loadSchedulableClasses.call(context);
 				expect(context.classOptions).toEqual([]);
@@ -626,10 +1128,11 @@ describe.each(HOSTS)('the scheduled job form through $tagName', (host) =>
 
 			it('sets empty classOptions on error', async() =>
 			{
-				getSchedulableClasses.mockRejectedValue(new Error('Failed'));
+				getSchedulableClasses.mockRejectedValueOnce(new Error('Failed'));
 				let context = createMockContext({classOptions: [{label: 'old', value: 'old'}]});
 				await prototype.loadSchedulableClasses.call(context);
 				expect(context.classOptions).toEqual([]);
+				expect(context.isClassSearchAvailable).toBe(true);
 			});
 		});
 

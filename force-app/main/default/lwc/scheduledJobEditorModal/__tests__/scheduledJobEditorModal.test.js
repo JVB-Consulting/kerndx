@@ -4,7 +4,7 @@
  *              scheduled job form. The form itself is tested through this modal in scheduledJobEditorForm's suite.
  *
  * @author Jason van Beukering
- * @date March 2026, October 2026
+ * @date March 2026, November 2026
  */
 import LOAD_RECORD_FAILED_LABEL from '@salesforce/label/c.ScheduledJob_LoadRecordFailed';
 import SAVE_FAILED_LABEL from '@salesforce/label/c.ScheduledJob_SaveFailed';
@@ -14,8 +14,14 @@ import SAVED from '@salesforce/label/c.ScheduledJob_Saved';
 import * as utilitySystem from 'c/utilitySystem';
 import * as uiRecordApi from 'lightning/uiRecordApi';
 import {
-	classNameNotSchedulable, createFormContext, findPropertyDescriptor, flushPromises, readBundleTemplate, READY_TO_SAVE, registerScheduledJobFormMocks, saveFrom
+	CLASS_FIELD_TEXTS, classNameNotSchedulable, classNameRefusal, createFormContext, findPropertyDescriptor, flushPromises, neverAnswers, readBundleTemplate, READY_TO_SAVE,
+	registerScheduledJobFormMocks, renderedClassFieldNotes, saveFrom, typeIntoClassFieldAndWaitForThePause
 } from '../../scheduledJobEditorForm/__tests__/fixtures/editorFormTestSupport';
+
+const LISTED_CLASS_NAME = 'SCHED_PurgeRecords';
+const REFUSED_CLASS_NAME = 'SCHED_BadClass';
+const SEARCH_TERM = 'Ac';
+const COMPILE_ERROR = 'Variable does not exist: legacyEndpoint (line 42, column 17)';
 
 // No lightning/* or c/* module is jest.mock'd here: such a mock is keyed by the raw specifier, and once another suite in the
 // same worker has loaded the real module the component's import resolves to the stub's path, so the mock silently stops
@@ -445,7 +451,7 @@ describe('c-scheduled-job-editor-modal', () =>
 	{
 		beforeEach(() =>
 		{
-			getSchedulableClasses.mockResolvedValue([]);
+			getSchedulableClasses.mockResolvedValue({classNames: [], hasCustomResolver: true});
 			getUserTimezone.mockResolvedValue('UTC');
 		});
 
@@ -670,6 +676,67 @@ describe('c-scheduled-job-editor-modal', () =>
 		});
 	});
 
+	describe('the class field', () =>
+	{
+		const searchSchedulableClassNames = require('@salesforce/apex/CTRL_ScheduledJob.searchSchedulableClassNames').default;
+		const checkSchedulableClassName = require('@salesforce/apex/CTRL_ScheduledJob.checkSchedulableClassName').default;
+		const classFieldOf = (element) => element.shadowRoot.querySelector('c-scheduled-job-class-picker[data-testid="class-name"]');
+
+		const mountWithResolver = async() =>
+		{
+			getSchedulableClasses.mockResolvedValueOnce({classNames: [LISTED_CLASS_NAME], hasCustomResolver: true});
+			getUserTimezone.mockResolvedValue('UTC');
+			let element = mountModal();
+			await flushPromises();
+			return element;
+		};
+
+		it('shows the running note in the class field while a search is out', async() =>
+		{
+			searchSchedulableClassNames.mockReturnValueOnce(neverAnswers());
+			let classField = classFieldOf(await mountWithResolver());
+			await typeIntoClassFieldAndWaitForThePause(classField, SEARCH_TERM);
+			expect(classField.searchNotes).toEqual([CLASS_FIELD_TEXTS.running]);
+			expect(renderedClassFieldNotes(classField)).toEqual([CLASS_FIELD_TEXTS.running]);
+		});
+
+		it('shows the more-matches note in the class field when the search says more classes match', async() =>
+		{
+			searchSchedulableClassNames.mockResolvedValueOnce({classNames: [], hasMoreMatches: true});
+			let classField = classFieldOf(await mountWithResolver());
+			await typeIntoClassFieldAndWaitForThePause(classField, SEARCH_TERM);
+			expect(renderedClassFieldNotes(classField)).toEqual(classField.searchNotes);
+			expect(classField.searchNotes).toEqual([CLASS_FIELD_TEXTS.moreMatches]);
+		});
+
+		it('shows why a typed name is refused under the class field, and not in the modal error region', async() =>
+		{
+			getParameterDefinitions.mockRejectedValueOnce(new Error('Not found'));
+			checkSchedulableClassName.mockResolvedValueOnce({outcome: 'DOES_NOT_COMPILE', compileError: COMPILE_ERROR});
+			let element = await mountWithResolver();
+			let classField = classFieldOf(element);
+			classField.dispatchEvent(new CustomEvent('classchange', {detail: {value: REFUSED_CLASS_NAME}}));
+			await flushPromises();
+			const refusal = classNameRefusal('doesNotCompile', REFUSED_CLASS_NAME, COMPILE_ERROR);
+			expect(element.shadowRoot.querySelector('[data-testid="inline-error"]')).toBeNull();
+			expect(classField.shadowRoot.querySelector('[data-testid="class-name-error"]').textContent).toBe(refusal);
+			expect(classField.errorMessage).toBe(refusal);
+		});
+
+		it('shows the checking line in the class field and keeps Save closed while a typed name is checked', async() =>
+		{
+			getParameterDefinitions.mockReturnValueOnce(neverAnswers());
+			let element = await mountWithResolver();
+			let classField = classFieldOf(element);
+			classField.dispatchEvent(new CustomEvent('classchange', {detail: {value: REFUSED_CLASS_NAME}}));
+			await flushPromises();
+			expect(element.shadowRoot.querySelector('[data-testid="save-button"]').disabled).toBe(true);
+			expect(classField.shadowRoot.querySelector('[data-testid="class-name-checking"]').textContent).toBe(classField.checkingMessage);
+			expect(classField.checkingMessage).toBe(CLASS_FIELD_TEXTS.checking);
+			expect(classField.isLoading).toBe(true);
+		});
+	});
+
 	describe('an existing job runner record', () =>
 	{
 		it('opens a stepped expression the job runner accepts with the cron editor valid and Save enabled', async() =>
@@ -682,7 +749,7 @@ describe('c-scheduled-job-editor-modal', () =>
 				'ScheduledJob__c.ExecutionMode__c': 'JobRunner'
 			};
 			getFieldValue.mockImplementation((record, field) => readSavedField(savedFields, field));
-			getSchedulableClasses.mockResolvedValue(['SCHED_Test']);
+			getSchedulableClasses.mockResolvedValue({classNames: ['SCHED_Test'], hasCustomResolver: true});
 			getUserTimezone.mockResolvedValue('UTC');
 			getParameterDefinitions.mockResolvedValue([]);
 			let element = mountModal({recordId: 'a00000000000001'});

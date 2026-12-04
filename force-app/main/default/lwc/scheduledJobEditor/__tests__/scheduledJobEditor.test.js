@@ -15,7 +15,8 @@ import * as utilitySystem from 'c/utilitySystem';
 import {mockRedirectToRecordPage, mockShowErrorToast, mockShowSuccessToast} from 'c/componentBuilder';
 import * as uiRecordApi from 'lightning/uiRecordApi';
 import {
-	createFormContext, findPropertyDescriptor, flushPromises, readBundleTemplate, registerScheduledJobFormMocks, saveFrom
+	CLASS_FIELD_TEXTS, classNameRefusal, createFormContext, findPropertyDescriptor, flushPromises, readBundleTemplate, registerScheduledJobFormMocks, renderedClassFieldNotes,
+	saveFrom, typeIntoClassFieldAndWaitForThePause
 } from '../../scheduledJobEditorForm/__tests__/fixtures/editorFormTestSupport';
 
 // No c/* module is jest.mock'd here: such a mock is keyed by the raw specifier, and once another suite in the same worker
@@ -43,6 +44,7 @@ jest.mock('@salesforce/label/c.ScheduledJob_JobRunnerActiveNote',
 		() => ({default: 'This job runs at the first job runner check on or after each scheduled time (the runner checks every {0} minutes).'}), {virtual: true});
 jest.mock('@salesforce/label/c.ScheduledJob_JobRunnerPermissionNote', () => ({default: 'You need the Manage Job Runner permission to put a job on the job runner.'}),
 		{virtual: true});
+jest.mock('@salesforce/label/c.ScheduledJob_JobRunnerCheckFailedNote', () => ({default: 'The job runner could not be checked. Reload the page to try again.'}), {virtual: true});
 jest.mock('@salesforce/label/c.ScheduledJob_RunPriority', () => ({default: 'Run priority'}), {virtual: true});
 jest.mock('@salesforce/label/c.ScheduledJob_RunPriorityHelp', () => ({default: 'Lower numbers start first when several jobs are due at the same check. Leave blank to go last.'}),
 		{virtual: true});
@@ -56,11 +58,20 @@ registerScheduledJobFormMocks();
 
 const RUNNER_CHECK_INTERVAL_MINUTES = 15;
 const SLOWER_RUNNER_CHECK_INTERVAL_MINUTES = 30;
+const PERMISSION_NOTE_TEXT = 'You need the Manage Job Runner permission to put a job on the job runner.';
+const CHECK_FAILED_NOTE_TEXT = 'The job runner could not be checked. Reload the page to try again.';
+const INACTIVE_NOTE_TEXT = 'Activate the job runner in Health Check first; this job will wait until then.';
+const JOB_RUNNER_MODE = 'JobRunner';
+const EARLIER_NEXT_RUN = '2026-09-11T14:15:00.000Z';
+const LATER_NEXT_RUN = '2026-09-11T15:00:00.000Z';
+const LISTED_CLASS_NAME = 'SCHED_PurgeRecords';
+const REFUSED_CLASS_NAME = 'SCHED_NoSuchClass';
+const SEARCH_TERM = 'Ac';
 
 describe('c-scheduled-job-editor', () =>
 {
-	const ScheduledJobEditor = require('c/scheduledJobEditor').default;
-	const prototype = ScheduledJobEditor.prototype;
+	const editorComponent = require('c/scheduledJobEditor').default;
+	const prototype = editorComponent.prototype;
 	const {getFieldValue, notifyRecordUpdateAvailable} = uiRecordApi;
 	const getParameterDefinitions = require('@salesforce/apex/CTRL_ScheduledJob.getParameterDefinitions').default;
 	const getSchedulableClasses = require('@salesforce/apex/CTRL_ScheduledJob.getSchedulableClasses').default;
@@ -82,10 +93,36 @@ describe('c-scheduled-job-editor', () =>
 	const mountEditor = () =>
 	{
 		const {createElement} = require('lwc');
-		let element = createElement('c-scheduled-job-editor', {is: ScheduledJobEditor});
+		let element = createElement('c-scheduled-job-editor', {is: editorComponent});
 		document.body.appendChild(element);
 		return element;
 	};
+
+	// The editor asks for the job runner state one browser task after it asks for the class list, so the two reads
+	// never share a request. A timer set here runs after the editor's own, so the runner read has been sent by then.
+	const waitForTheReadsToAnswer = async() =>
+	{
+		await new Promise((resolve) =>
+		{
+			setTimeout(resolve, 0);
+		});
+		await flushPromises();
+	};
+
+	// A read that never answers, so a test can look at the editor while it waits.
+	const neverAnswers = () => new Promise(() =>
+	{
+	});
+
+	// Hands the editor a saved job that runs on the job runner, through the record wire.
+	const emitJobOnTheRunner = async() =>
+	{
+		getFieldValue.mockImplementation((record, field) => (field === 'ScheduledJob__c.ExecutionMode__c' ? JOB_RUNNER_MODE : null));
+		uiRecordApi.getRecord.emit({fields: {}});
+		await flushPromises();
+	};
+
+	const findByTestId = (element, testId) => element.shadowRoot.querySelector(`[data-testid="${testId}"]`);
 
 	// A spy on the real module's export, not a jest.mock of c/utilitySystem: such a mock stops intercepting once another
 	// suite in the same worker has loaded the real module, while a spy replaces the export the component itself calls.
@@ -109,6 +146,8 @@ describe('c-scheduled-job-editor', () =>
 			'executionModeOptions',
 			'isExecutionModeDisabled',
 			'showPermissionNote',
+			'hasJobRunnerAnswer',
+			'showJobRunnerCheckFailedNote',
 			'activeCheckIntervalMinutes',
 			'jobRunnerNote',
 			'overlapPolicyOptions',
@@ -140,7 +179,7 @@ describe('c-scheduled-job-editor', () =>
 			{
 				getJobRunnerState.mockResolvedValue({isActive: true, checkIntervalMinutes: RUNNER_CHECK_INTERVAL_MINUTES, canManage: false});
 				let element = mountEditor();
-				await flushPromises();
+				await waitForTheReadsToAnswer();
 
 				let radio = element.shadowRoot.querySelector('[data-testid="execution-mode"]');
 				expect(radio).not.toBeNull();
@@ -149,8 +188,140 @@ describe('c-scheduled-job-editor', () =>
 					'JobRunner'
 				]);
 				expect(radio.disabled).toBe(true);
-				expect(element.shadowRoot.querySelector('[data-testid="job-runner-permission-note"]').textContent)
-				.toBe('You need the Manage Job Runner permission to put a job on the job runner.');
+				expect(element.shadowRoot.querySelector('[data-testid="job-runner-permission-note"]').textContent).toBe(PERMISSION_NOTE_TEXT);
+				expect(findByTestId(element, 'job-runner-check-failed-note')).toBeNull();
+			});
+
+			it('says nothing about the job runner before the server answers', async() =>
+			{
+				getJobRunnerState.mockReturnValue(neverAnswers());
+				let element = mountEditor();
+				await waitForTheReadsToAnswer();
+
+				expect(getJobRunnerState).toHaveBeenCalled();
+				expect(findByTestId(element, 'execution-mode').disabled).toBe(true);
+				expect(findByTestId(element, 'job-runner-permission-note')).toBeNull();
+				expect(findByTestId(element, 'job-runner-check-failed-note')).toBeNull();
+				expect(findByTestId(element, 'job-runner-note')).toBeNull();
+			});
+
+			it('keeps a job already on the runner editable before the server answers', async() =>
+			{
+				getJobRunnerState.mockReturnValue(neverAnswers());
+				let element = mountEditor();
+				await waitForTheReadsToAnswer();
+				await emitJobOnTheRunner();
+
+				expect(findByTestId(element, 'execution-mode').value).toBe(JOB_RUNNER_MODE);
+				expect(findByTestId(element, 'execution-mode').disabled).toBe(false);
+				expect(findByTestId(element, 'run-priority')).not.toBeNull();
+				expect(findByTestId(element, 'job-runner-permission-note')).toBeNull();
+				expect(findByTestId(element, 'job-runner-check-failed-note')).toBeNull();
+				expect(findByTestId(element, 'job-runner-note')).toBeNull();
+			});
+
+			// A new job after a failed read, or after an empty answer: the check-failed note, the runner option closed
+			// and no permission note.
+			it.each([
+				[
+					'shows the check-failed note when the job runner cannot be read',
+					() => getJobRunnerState.mockRejectedValue(new Error('no access'))
+				],
+				[
+					'treats an empty answer as a failed read',
+					() => getJobRunnerState.mockResolvedValue(null)
+				]
+			])('%s', async(testName, setUpTheRunnerAnswer) =>
+			{
+				setUpTheRunnerAnswer();
+				let element = mountEditor();
+				await waitForTheReadsToAnswer();
+
+				expect(findByTestId(element, 'job-runner-check-failed-note').textContent).toBe(CHECK_FAILED_NOTE_TEXT);
+				expect(findByTestId(element, 'execution-mode').disabled).toBe(true);
+				expect(findByTestId(element, 'job-runner-permission-note')).toBeNull();
+			});
+
+			it('keeps a job already on the runner editable when the job runner cannot be read', async() =>
+			{
+				getJobRunnerState.mockRejectedValue(new Error('no access'));
+				let element = mountEditor();
+				await waitForTheReadsToAnswer();
+				await emitJobOnTheRunner();
+
+				expect(findByTestId(element, 'execution-mode').disabled).toBe(false);
+				expect(findByTestId(element, 'job-runner-check-failed-note').textContent).toBe(CHECK_FAILED_NOTE_TEXT);
+				expect(findByTestId(element, 'job-runner-note')).toBeNull();
+				expect(findByTestId(element, 'job-runner-permission-note')).toBeNull();
+			});
+
+			it('says a runner is inactive only once the server says so', async() =>
+			{
+				let answerRunnerRead;
+				getJobRunnerState.mockReturnValue(new Promise((resolve) =>
+				{
+					answerRunnerRead = resolve;
+				}));
+				let element = mountEditor();
+				await waitForTheReadsToAnswer();
+				findByTestId(element, 'execution-mode').dispatchEvent(new CustomEvent('change', {detail: {value: JOB_RUNNER_MODE}}));
+				await flushPromises();
+				expect(findByTestId(element, 'job-runner-note')).toBeNull();
+
+				answerRunnerRead({isActive: false, checkIntervalMinutes: null, canManage: true});
+				await flushPromises();
+
+				expect(findByTestId(element, 'job-runner-note').textContent).toBe(INACTIVE_NOTE_TEXT);
+			});
+
+			it('sends the job runner read apart from the class list read, and enables Execution mode on its answer', async() =>
+			{
+				jest.useFakeTimers();
+				try
+				{
+					getSchedulableClasses.mockReturnValueOnce(neverAnswers());
+					getJobRunnerState.mockResolvedValue({isActive: true, checkIntervalMinutes: RUNNER_CHECK_INTERVAL_MINUTES, canManage: true});
+					// A read left over from an earlier test may still be waiting on a real timer, so the counts start here.
+					// The first two checks run before anything is awaited, so no such read can add to the counts.
+					getSchedulableClasses.mockClear();
+					getJobRunnerState.mockClear();
+
+					let element = mountEditor();
+					expect(getSchedulableClasses).toHaveBeenCalledTimes(1);
+					expect(getJobRunnerState).not.toHaveBeenCalled();
+
+					jest.runOnlyPendingTimers();
+					expect(getJobRunnerState).toHaveBeenCalledTimes(1);
+					expect(getSchedulableClasses).toHaveBeenCalledTimes(1);
+
+					await flushPromises();
+					expect(findByTestId(element, 'execution-mode').disabled).toBe(false);
+					expect(findByTestId(element, 'job-runner-permission-note')).toBeNull();
+				}
+				finally
+				{
+					jest.useRealTimers();
+				}
+			});
+
+			it('sends no job runner read when the editor closes before the read starts', () =>
+			{
+				jest.useFakeTimers();
+				try
+				{
+					getSchedulableClasses.mockReturnValueOnce(neverAnswers());
+					getJobRunnerState.mockClear();
+
+					let element = mountEditor();
+					document.body.removeChild(element);
+					jest.runOnlyPendingTimers();
+
+					expect(getJobRunnerState).not.toHaveBeenCalled();
+				}
+				finally
+				{
+					jest.useRealTimers();
+				}
 			});
 
 			it('shows the runner fields, the interval note and the next-run preview in runner mode', async() =>
@@ -158,7 +329,7 @@ describe('c-scheduled-job-editor', () =>
 				getJobRunnerState.mockResolvedValue({isActive: true, checkIntervalMinutes: RUNNER_CHECK_INTERVAL_MINUTES, canManage: true});
 				previewNextRun.mockResolvedValue('2026-09-11T14:15:00.000Z');
 				let element = mountEditor();
-				await flushPromises();
+				await waitForTheReadsToAnswer();
 
 				element.shadowRoot.querySelector('[data-testid="execution-mode"]').dispatchEvent(new CustomEvent('change', {detail: {value: 'JobRunner'}}));
 				await flushPromises();
@@ -178,7 +349,7 @@ describe('c-scheduled-job-editor', () =>
 				getParameterDefinitions.mockResolvedValue(null);
 				saveRecord.mockResolvedValue('a0X000000000001AAA');
 				let element = mountEditor();
-				await flushPromises();
+				await waitForTheReadsToAnswer();
 				element.shadowRoot.querySelector('[data-testid="scheduler-name"]').dispatchEvent(new CustomEvent('change', {detail: {value: 'A job'}}));
 				element.shadowRoot.querySelector('[data-testid="class-name"]').dispatchEvent(new CustomEvent('classchange', {detail: {value: 'SCHED_PurgeRecords'}}));
 				element.shadowRoot.querySelector('[data-testid="execution-mode"]').dispatchEvent(new CustomEvent('change', {detail: {value: 'JobRunner'}}));
@@ -202,6 +373,7 @@ describe('c-scheduled-job-editor', () =>
 				getJobRunnerState.mockResolvedValue({isActive: true, checkIntervalMinutes: RUNNER_CHECK_INTERVAL_MINUTES, canManage: true});
 				let element = mountEditor();
 				await flushPromises();
+				await waitForTheReadsToAnswer();
 
 				expect(element.shadowRoot.querySelector('[data-testid="execution-mode"]').value).toBe('OwnScheduledJob');
 				expect(element.shadowRoot.querySelector('[data-testid="run-priority"]')).toBeNull();
@@ -215,7 +387,7 @@ describe('c-scheduled-job-editor', () =>
 		it('refuses a class name that cannot be scheduled without a toast', async() =>
 		{
 			getJobRunnerState.mockResolvedValue({isActive: false, checkIntervalMinutes: null, canManage: true});
-			getSchedulableClasses.mockResolvedValue(['SCHED_PurgeRecords']);
+			getSchedulableClasses.mockResolvedValue({classNames: ['SCHED_PurgeRecords'], hasCustomResolver: true});
 			getParameterDefinitions.mockRejectedValue(new Error('Unable to resolve type for class "SCHED_NoSuchClass".'));
 			let element = mountEditor();
 			await flushPromises();
@@ -225,6 +397,66 @@ describe('c-scheduled-job-editor', () =>
 
 			expect(element.shadowRoot.querySelector('[data-testid="class-name"]').errorMessage).not.toBe('');
 			expect(mockShowErrorToast).not.toHaveBeenCalled();
+		});
+
+		describe('the class field', () =>
+		{
+			const searchSchedulableClassNames = require('@salesforce/apex/CTRL_ScheduledJob.searchSchedulableClassNames').default;
+			const checkSchedulableClassName = require('@salesforce/apex/CTRL_ScheduledJob.checkSchedulableClassName').default;
+			const classFieldOf = (element) => findByTestId(element, 'class-name');
+
+			const mountWithResolver = async() =>
+			{
+				getJobRunnerState.mockResolvedValue({isActive: false, checkIntervalMinutes: null, canManage: true});
+				getSchedulableClasses.mockResolvedValueOnce({classNames: [LISTED_CLASS_NAME], hasCustomResolver: true});
+				let element = mountEditor();
+				await waitForTheReadsToAnswer();
+				return classFieldOf(element);
+			};
+
+			it('shows the running note in the class field while a search is out', async() =>
+			{
+				searchSchedulableClassNames.mockReturnValueOnce(neverAnswers());
+				let classField = await mountWithResolver();
+				await typeIntoClassFieldAndWaitForThePause(classField, SEARCH_TERM);
+				expect(searchSchedulableClassNames).toHaveBeenCalledWith({searchTerm: SEARCH_TERM, excludedClassNames: [LISTED_CLASS_NAME]});
+				expect(classField.searchNotes).toEqual([CLASS_FIELD_TEXTS.running]);
+				expect(renderedClassFieldNotes(classField)).toEqual([CLASS_FIELD_TEXTS.running]);
+			});
+
+			it('shows the more-matches note in the class field when the search says more classes match', async() =>
+			{
+				searchSchedulableClassNames.mockResolvedValueOnce({classNames: [], hasMoreMatches: true});
+				let classField = await mountWithResolver();
+				await typeIntoClassFieldAndWaitForThePause(classField, SEARCH_TERM);
+				const shownNotes = renderedClassFieldNotes(classField);
+				expect(shownNotes).toEqual([CLASS_FIELD_TEXTS.moreMatches]);
+				expect(classField.searchNotes).toEqual(shownNotes);
+			});
+
+			it('shows why a typed name is refused under the class field', async() =>
+			{
+				getParameterDefinitions.mockRejectedValueOnce(new Error(`Unable to resolve type for class "${REFUSED_CLASS_NAME}".`));
+				checkSchedulableClassName.mockResolvedValueOnce({outcome: 'NOT_FOUND', compileError: null});
+				let classField = await mountWithResolver();
+				classField.dispatchEvent(new CustomEvent('classchange', {detail: {value: REFUSED_CLASS_NAME}}));
+				await flushPromises();
+				const refusal = classNameRefusal('notFound', REFUSED_CLASS_NAME);
+				expect(classField.errorMessage).toBe(refusal);
+				expect(classField.shadowRoot.querySelector('[data-testid="class-name-error"]').textContent).toBe(refusal);
+			});
+
+			it('shows the checking line and the spinner in the class field while a typed name is checked', async() =>
+			{
+				getParameterDefinitions.mockReturnValueOnce(neverAnswers());
+				let classField = await mountWithResolver();
+				classField.dispatchEvent(new CustomEvent('classchange', {detail: {value: REFUSED_CLASS_NAME}}));
+				await flushPromises();
+				expect(classField.shadowRoot.querySelector('[data-testid="class-field-spinner"]')).not.toBeNull();
+				expect(classField.shadowRoot.querySelector('[data-testid="class-name-checking"]').textContent).toBe(CLASS_FIELD_TEXTS.checking);
+				expect(classField.isLoading).toBe(true);
+				expect(classField.checkingMessage).toBe(CLASS_FIELD_TEXTS.checking);
+			});
 		});
 	});
 
@@ -353,14 +585,18 @@ describe('c-scheduled-job-editor', () =>
 		{
 			const createRunnerContext = (overrides = {}) =>
 			{
-				return createMockContext({
+				let context = createMockContext({
 					executionMode: 'OwnScheduledJob',
 					runPriority: '',
 					overlapPolicy: 'Skip',
 					jobRunnerState: {isActive: false, checkIntervalMinutes: null, canManage: false},
+					jobRunnerReadStatus: 'Answered',
 					nextRunPreview: '',
 					nextRunPreviewRequest: 0, ...overrides
 				});
+				// The context is a plain object, so the getter the other getters read is taken from the component.
+				Object.defineProperty(context, 'hasJobRunnerAnswer', {get: () => getGetter('hasJobRunnerAnswer').call(context)});
+				return context;
 			};
 
 			it('keeps the runner option available to a user who may manage the runner', () =>
@@ -405,13 +641,6 @@ describe('c-scheduled-job-editor', () =>
 				getFieldValue.mockReset();
 			});
 
-			it('says what waiting means when no runner is active', () =>
-			{
-				let context = createRunnerContext();
-				expect(getGetter('jobRunnerNote').call(context)).toBe('Activate the job runner in Health Check first; this job will wait until then.');
-				expect(getGetter('activeCheckIntervalMinutes').call(context)).toBeNull();
-			});
-
 			it('names how often an active runner checks', () =>
 			{
 				let context = createRunnerContext({jobRunnerState: {isActive: true, checkIntervalMinutes: SLOWER_RUNNER_CHECK_INTERVAL_MINUTES, canManage: true}});
@@ -434,22 +663,6 @@ describe('c-scheduled-job-editor', () =>
 				let context = createRunnerContext({nextRunPreview: '2026-09-11T14:15:00.000Z'});
 				expect(getGetter('nextRunPreviewLabel').call(context)).toContain('Next run: ');
 				expect(getGetter('nextRunPreviewLabel').call(context)).not.toBe('Next run: not available until the expression is valid');
-			});
-
-			it('falls back to no runner and no permission when the state cannot be read', async() =>
-			{
-				getJobRunnerState.mockRejectedValueOnce(new Error('no access'));
-				let context = createRunnerContext({jobRunnerState: {isActive: true, checkIntervalMinutes: RUNNER_CHECK_INTERVAL_MINUTES, canManage: true}});
-				await prototype.loadJobRunnerState.call(context);
-				expect(context.jobRunnerState).toEqual({isActive: false, checkIntervalMinutes: null, canManage: false});
-			});
-
-			it('keeps the state it has when the controller answers with nothing', async() =>
-			{
-				getJobRunnerState.mockResolvedValueOnce(null);
-				let context = createRunnerContext({jobRunnerState: {isActive: true, checkIntervalMinutes: RUNNER_CHECK_INTERVAL_MINUTES, canManage: true}});
-				await prototype.loadJobRunnerState.call(context);
-				expect(context.jobRunnerState).toEqual({isActive: true, checkIntervalMinutes: RUNNER_CHECK_INTERVAL_MINUTES, canManage: true});
 			});
 
 			it('previews the next run again once the user time zone has arrived', async() =>
@@ -507,8 +720,6 @@ describe('c-scheduled-job-editor', () =>
 
 			it('keeps the answer for the latest expression when an earlier answer arrives last', async() =>
 			{
-				const EARLIER_NEXT_RUN = '2026-09-11T14:15:00.000Z';
-				const LATER_NEXT_RUN = '2026-09-11T15:00:00.000Z';
 				let answerEarlierRequest;
 				previewNextRun.mockReturnValueOnce(new Promise((resolve) =>
 				{
