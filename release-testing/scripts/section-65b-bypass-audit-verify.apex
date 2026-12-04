@@ -30,6 +30,21 @@
 //         `dml|sharing:Contact` and a bare `dml|system-mode` (operation=insert on
 //         a fresh detail row), each with a `kern__ClassMethod__c` that is not the
 //         framework's fallback caller (built from a class token, never typed)
+//   65j — a `kern.TST_Builder` save: `dml|system-mode:Product2` with the caller
+//         `AnonymousBlock` (operation=insert, rowCount=1 on a fresh detail row),
+//         and no product with the handoff's name left
+//   65k — a `kern.TST_Factory.insertUser` call: `dml|system-mode:User` with the
+//         caller `AnonymousBlock` (operation=insert, rowCount=1 on a fresh detail
+//         row), and no user with the handoff's username left
+//   65l — the level change inside `onDMLStarting` was refused with
+//         `kern.UTIL_Exceptions.IllegalStateException` (the name built from a
+//         class token) and its message, and no Contact with the handoff's name
+//         was saved
+//   65m — the save through the guide's `commitWork(Boolean enforceSharing)`
+//         override ran in user mode: no `dml|system-mode:Opportunity` and no
+//         `dml|sharing:Opportunity` entry in the window, although the launch set
+//         system mode before the call, and no Opportunity with the handoff's
+//         name left
 //
 // POLL BUDGET: 60s nominal, effectively bounded by the 8000ms CPU-spin guard
 // (~4 intervals); the runner's 30s pre-wait absorbs normal platform-event
@@ -71,6 +86,16 @@ final String ACTION_BYPASS = 'BYPASS';
 final String PACKAGE_CLASS_NAME = kern.TRG_Base.class.getName();
 final String FALLBACK_CALLER = (PACKAGE_CLASS_NAME.contains('.') ? PACKAGE_CLASS_NAME.substringBefore('.') + '.' : '') + 'UTIL_BypassAudit.emit';
 final List<String> LOWER_LEVEL_SAVE_KEYS = new List<String> {'dml|system-mode:Contact', 'dml|sharing:Contact', 'dml|system-mode'};
+// 65j and 65k: the test builders' saves, and the caller every anonymous script has.
+final String BUILDER_SAVE_KEY = 'dml|system-mode:Product2';
+final String FACTORY_INSERT_KEY = 'dml|system-mode:User';
+final String ANONYMOUS_CALLER = 'AnonymousBlock';
+// 65l: the exception the package throws when a level change is refused. Built from a class token.
+final String REFUSAL_TYPE_NAME = kern.UTIL_Exceptions.IllegalStateException.class.getName();
+// 65l: the message of that exception, quoted from the package.
+final String REFUSAL_MESSAGE = 'The access level cannot be changed while the save is running. Set it before calling commitWork.';
+// 65m: the entries a save of an Opportunity would write if it ran in system mode or ignored record sharing.
+final List<String> USER_MODE_SAVE_FORBIDDEN_KEYS = new List<String> {'dml|system-mode:Opportunity', 'dml|sharing:Opportunity'};
 
 try
 {
@@ -95,6 +120,12 @@ try
 		Datetime windowStart = Datetime.newInstance(Long.valueOf(String.valueOf(handoff.get('windowStartMs'))));
 		String launchUserId = (String)handoff.get('launchUserId');
 		String errorLevelTarget = (String)handoff.get('errorLevelTarget');
+		String builderProductName = (String)handoff.get('builderProductName');
+		String factoryUsername = (String)handoff.get('factoryUsername');
+		String refusedSaveName = (String)handoff.get('refusedSaveName');
+		String refusedSaveOutcome = (String)handoff.get('refusedSaveOutcome');
+		String refusedSaveMessage = (String)handoff.get('refusedSaveMessage');
+		String userModeSaveName = (String)handoff.get('userModeSaveName');
 
 		Map<String, Map<String, Object>> contextBySurfaceAndTarget = new Map<String, Map<String, Object>>();
 		Map<String, String> callerBySurfaceAndTarget = new Map<String, String>();
@@ -192,7 +223,9 @@ try
 					&& contextBySurfaceAndTarget.containsKey('dml|system-mode:Account')
 					&& (detailRows > 0 || rollupRows > 0)
 					&& isErrorLevelDetailFound
-					&& areLowerLevelSavesLanded;
+					&& areLowerLevelSavesLanded
+					&& contextBySurfaceAndTarget.containsKey(BUILDER_SAVE_KEY)
+					&& contextBySurfaceAndTarget.containsKey(FACTORY_INSERT_KEY);
 			if(allLanded)
 			{
 				break;
@@ -359,6 +392,125 @@ try
 		else
 		{
 			System.debug('FAIL: 65h — no detail:bypass: row for the bypass made at log level ERROR (target ' + errorLevelTarget + ')');
+		}
+
+		// Test 65j and 65k: each test builder save from the script wrote its system-mode
+		// entry, and the entry names the script (AnonymousBlock), not a builder class.
+		// The target counts as a fresh detail row or as a repeat on its rollup row; the
+		// operation and row count are read only from a fresh detail row (ROLLUP CONTEXT
+		// above). The launch removed what it made, so no product or user with the
+		// handoff's names may be left.
+		Map<String, String> objectByBuilderKey = new Map<String, String> {BUILDER_SAVE_KEY => 'Product2', FACTORY_INSERT_KEY => 'User'};
+		Map<String, String> testByBuilderKey = new Map<String, String> {BUILDER_SAVE_KEY => '65j', FACTORY_INSERT_KEY => '65k'};
+		Map<String, Integer> leftoverCountByBuilderKey = new Map<String, Integer>
+		{
+				BUILDER_SAVE_KEY => String.isBlank(builderProductName) ? -1 : [SELECT COUNT() FROM Product2 WHERE Name = :builderProductName],
+				FACTORY_INSERT_KEY => String.isBlank(factoryUsername) ? -1 : [SELECT COUNT() FROM User WHERE Username = :factoryUsername]
+		};
+		for(String builderKey : objectByBuilderKey.keySet())
+		{
+			String testName = testByBuilderKey.get(builderKey);
+			Map<String, Object> builderEntry = contextBySurfaceAndTarget.get(builderKey);
+			String caller = callerBySurfaceAndTarget.get(builderKey);
+			Integer leftoverCount = leftoverCountByBuilderKey.get(builderKey);
+			List<String> builderProblems = new List<String>();
+			if(builderEntry == null)
+			{
+				builderProblems.add(builderKey + ' missing');
+			}
+			else
+			{
+				if(!objectByBuilderKey.get(builderKey).equals(builderEntry.get('object')))
+				{
+					builderProblems.add(builderKey + ' names the object ' + builderEntry.get('object'));
+				}
+				if(!ANONYMOUS_CALLER.equals(caller))
+				{
+					builderProblems.add(builderKey + ' has the caller ' + caller + ', expected ' + ANONYMOUS_CALLER);
+				}
+				if(detailKeys.contains(builderKey)
+						&& !('insert'.equals(builderEntry.get('operation')) && '1'.equals(String.valueOf(builderEntry.get('rowCount')))))
+				{
+					builderProblems.add(builderKey + ' fresh detail row has operation=' + builderEntry.get('operation')
+							+ ', rowCount=' + builderEntry.get('rowCount') + ' (expected insert, 1)');
+				}
+			}
+			if(leftoverCount != 0)
+			{
+				builderProblems.add(leftoverCount < 0
+						? 'the handoff has no name for the record the launch made'
+						: leftoverCount + ' record(s) the launch made are still in the org');
+			}
+			if(builderProblems.isEmpty())
+			{
+				System.debug('PASS: ' + testName + ' — the test builder save wrote ' + builderKey + ' with the caller ' + ANONYMOUS_CALLER
+						+ (detailKeys.contains(builderKey) ? ' (insert, 1 row, fresh detail row)' : ' (rollup-only window, operation/rowCount not asserted)')
+						+ '; no record left');
+			}
+			else
+			{
+				System.debug('FAIL: ' + testName + ' — ' + String.join(builderProblems, '; '));
+			}
+		}
+
+		// Test 65l: the level change inside onDMLStarting was refused with the package's
+		// IllegalStateException and its message, and the save it was part of saved nothing.
+		Integer refusedSaveCount = String.isBlank(refusedSaveName) ? -1 : [SELECT COUNT() FROM Contact WHERE LastName = :refusedSaveName];
+		if(REFUSAL_TYPE_NAME.equals(refusedSaveOutcome) && REFUSAL_MESSAGE.equals(refusedSaveMessage) && refusedSaveCount == 0)
+		{
+			System.debug('PASS: 65l — commitWork threw ' + REFUSAL_TYPE_NAME + ' with its message for the level change inside onDMLStarting,'
+					+ ' and no Contact ' + refusedSaveName + ' was saved');
+		}
+		else
+		{
+			Boolean isRefusedSaveCleaned = false;
+			if(refusedSaveCount > 0)
+			{
+				delete [SELECT Id FROM Contact WHERE LastName = :refusedSaveName];
+				isRefusedSaveCleaned = true;
+			}
+			System.debug('FAIL: 65l — commitWork ended with: ' + refusedSaveOutcome + ' (expected ' + REFUSAL_TYPE_NAME + '); message: '
+					+ refusedSaveMessage + ' (expected ' + REFUSAL_MESSAGE + '); Contacts named ' + refusedSaveName + ': ' + refusedSaveCount
+					+ ' (expected 0)' + (isRefusedSaveCleaned ? '; these Contacts were deleted' : ''));
+		}
+
+		// Test 65m: the save through the commitWork override ran in user mode. The launch
+		// set system mode before it called commitWork, and the override set user mode.
+		// Had the save run in system mode, it would have written a system-mode:Opportunity
+		// entry in this window, from this user; had it ignored record sharing, a
+		// sharing:Opportunity entry. No other release script saves an Opportunity, and
+		// the window holds only rows written or counted again since this launch started.
+		// The launch deleted the Opportunity.
+		// The check waits only for the 65h entry. The launch published it after this
+		// save, and the entries arrive in order, so once it is in, an entry from this
+		// save would be in too. Other entries (for example 65j and 65k) may be late.
+		List<String> userModeSaveProblems = new List<String>();
+		for(String forbiddenKey : USER_MODE_SAVE_FORBIDDEN_KEYS)
+		{
+			if(contextBySurfaceAndTarget.containsKey(forbiddenKey))
+			{
+				userModeSaveProblems.add(forbiddenKey + ' was written, with the caller ' + callerBySurfaceAndTarget.get(forbiddenKey));
+			}
+		}
+		if(!isErrorLevelDetailFound)
+		{
+			userModeSaveProblems.add('the 65h entry, published after this save, was not in, so a missing entry proves nothing');
+		}
+		Integer userModeLeftoverCount = String.isBlank(userModeSaveName) ? -1 : [SELECT COUNT() FROM Opportunity WHERE Name = :userModeSaveName];
+		if(userModeLeftoverCount != 0)
+		{
+			userModeSaveProblems.add(userModeLeftoverCount < 0
+					? 'the handoff has no name for the Opportunity the launch made'
+					: userModeLeftoverCount + ' Opportunity record(s) named ' + userModeSaveName + ' are still in the org');
+		}
+		if(userModeSaveProblems.isEmpty())
+		{
+			System.debug('PASS: 65m — the save through the commitWork override ran in user mode: no ' + String.join(USER_MODE_SAVE_FORBIDDEN_KEYS, ' or ')
+					+ ' entry in this window; no Opportunity ' + userModeSaveName + ' left');
+		}
+		else
+		{
+			System.debug('FAIL: 65m — ' + String.join(userModeSaveProblems, '; '));
 		}
 	}
 }

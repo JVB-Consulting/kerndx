@@ -22,6 +22,9 @@ const POLL_INTERVAL_MILLISECONDS = 45 * SECONDS;
 const FAST_POLL_INTERVAL_MILLISECONDS = 30 * SECONDS;
 // Filler jobs that do nothing end in a minute or two; a slow queue can take longer. The spend waits this long.
 const SPEND_TIME_LIMIT_MILLISECONDS = 10 * MINUTES;
+// Salesforce's count of the allowance can come late: a read with no job left can still show places that filler jobs
+// which have already run took. The spend trusts a count of free places only when two reads this far apart agree.
+const SETTLED_COUNT_INTERVAL_MILLISECONDS = 60 * SECONDS;
 // The first job of the chainable launch waits one minute, and a delayed Queueable can start some minutes late.
 const NEXT_HOP_TIME_LIMIT_MILLISECONDS = 10 * MINUTES;
 // Log entries land seconds after their transaction, through a platform event.
@@ -492,22 +495,44 @@ function spendTo(context, leave, label)
 }
 
 /**
+ * @description Whether a read shows no job waiting or running and more than one place left.
+ *
+ * @param {object} read A read-budget run, parsed.
+ *
+ * @returns {boolean}
+ */
+function isQuietAboveLaunchLine(read)
+{
+	return read.gate?.liveJobs === 0 && Boolean(read.budget) && read.budget.remaining > checks.LEAVE_BEFORE_LAUNCH;
+}
+
+/**
  * @description 89c: spends the allowance until one place is left and waits for the filler jobs to end. Salesforce may
- * count a filler job only once it runs, so a read taken while jobs still wait can show too many places left: the step
- * spends again only when no job is waiting or running and more than one place is left (the rolling 24 hours freed one).
+ * count a filler job only once it runs, so a read taken while jobs still wait can show too many places left. Its count
+ * can also come late, so a read with no job left can still show the places of filler jobs that have just run. The step
+ * spends again only when two reads at least a minute apart both show no job waiting or running and the same number of
+ * places left, more than one (the rolling 24 hours freed them).
  *
  * @param {object} context The run.
  */
 async function spendToLaunchLine(context)
 {
 	let queued = spendTo(context, checks.LEAVE_BEFORE_LAUNCH, '89c-spend').queued ?? 0;
+	// `first`: the first of the reads in a row that show the same places left with no job left, or null.
+	const quiet = {first: null};
 	const result = await pollUntil({
 		read: () =>
 		{
 			const read = readBudget(context, '89c-spent');
-			if(read.gate?.liveJobs === 0 && read.budget && read.budget.remaining > checks.LEAVE_BEFORE_LAUNCH)
+			const isSameCount = isQuietAboveLaunchLine(read) && read.budget.remaining === quiet.first?.budget.remaining;
+			if(isSameCount && read.budget.time - quiet.first.budget.time >= SETTLED_COUNT_INTERVAL_MILLISECONDS)
 			{
 				queued += spendTo(context, checks.LEAVE_BEFORE_LAUNCH, '89c-spend-again').queued ?? 0;
+				quiet.first = null;
+			}
+			else if(!isSameCount)
+			{
+				quiet.first = isQuietAboveLaunchLine(read) ? read : null;
 			}
 			return read;
 		},

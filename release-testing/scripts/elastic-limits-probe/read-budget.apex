@@ -90,8 +90,8 @@ for(kern__LogEntry__c entry : [SELECT Id, kern__LogLevel__c, kern__ClassMethod__
 {
 	Boolean isNextHop = entry.kern__ClassMethod__c.endsWith('/enqueueNextHop');
 	System.debug('PROBE LOG level=' + entry.kern__LogLevel__c + ' at=' + entry.kern__ClassMethod__c + ' record=' + entry.kern__RecordId__c
-			+ ' created=' + entry.CreatedDate.format(TIME_FORMAT, TIME_ZONE) + ' message=' + entry.kern__Message__c?.abbreviate(MESSAGE_LENGTH)
-			+ (isNextHop ? ' context=' + entry.kern__ContextData__c?.abbreviate(MESSAGE_LENGTH) : ''));
+			+ ' created=' + entry.CreatedDate.format(TIME_FORMAT, TIME_ZONE) + ' message=' + entry.kern__Message__c?.normalizeSpace().abbreviate(MESSAGE_LENGTH)
+			+ (isNextHop ? ' context=' + entry.kern__ContextData__c?.normalizeSpace().abbreviate(MESSAGE_LENGTH) : ''));
 }
 
 Integer pausedInterviews = 0;

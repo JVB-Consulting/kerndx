@@ -85,6 +85,8 @@ class ScheduledJobsPage
 
 	async clickSave()
 	{
+		// The editor keeps Save closed while it checks a picked class; a click before it opens does nothing.
+		await expect(this.page.locator('[data-testid="save-button"] button').first()).toBeEnabled({ timeout: 15000 });
 		const saveBtn = this.page.locator('[data-testid="save-button"]').first();
 		await saveBtn.evaluate(el => el.click());
 		await waitForSpinnerGone(this.page);
@@ -236,7 +238,8 @@ class ScheduledJobsPage
 
 	/**
 	 * @description Types a class name into the editor's class field and leaves the field, which is when the editor takes
-	 * the name and checks it.
+	 * the name and checks it. It returns once the check is over: the line that says the class is being checked is empty
+	 * again.
 	 */
 	async typeSchedulableClass(editor, className)
 	{
@@ -245,10 +248,11 @@ class ScheduledJobsPage
 		await input.fill(className);
 		await input.press('Tab');
 		await waitForSpinnerGone(this.page);
+		await expect(editor.locator('[data-testid="class-name"] [data-testid="class-name-checking"]')).toHaveText('', {timeout: ELEMENT_WAIT_MILLISECONDS});
 	}
 
 	/**
-	 * @description The class names the class field suggests with nothing typed: the cached list.
+	 * @description The class names the class field suggests before anything is typed: the list the field opens with.
 	 */
 	async listedSchedulableClasses(editor)
 	{

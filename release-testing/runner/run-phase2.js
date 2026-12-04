@@ -107,7 +107,7 @@ function pause(milliseconds)
 
 const INDEPENDENT_SCRIPTS = [
 	{section: 1, file: 'section-1-trigger-lifecycle.apex', expected: 6},
-	{section: 2, file: 'section-2-trigger-bypass.apex', expected: 7},
+	{section: 2, file: 'section-2-trigger-bypass.apex', expected: 8},
 	{section: 4, file: 'section-4-validation-lifecycle.apex', expected: 7},
 	{section: 5, file: 'section-5-validation-bypass.apex', expected: 8},
 	{section: 6, file: 'section-6-complex-formulas.apex', expected: 7},
@@ -779,7 +779,7 @@ async function runSection66()
 	const launchScript = path.join(SCRIPTS_DIR, 'section-66-log-fingerprint.apex');
 	const verifyScript = path.join(SCRIPTS_DIR, 'section-66b-log-fingerprint-verify.apex');
 	const expectedLaunch = 2;
-	const expectedVerify = 8;
+	const expectedVerify = 9;
 
 	console.log('  Section 66: launching fingerprinted log entries via withFingerprint...');
 	const launchResult = await runScript(launchScript);
@@ -809,10 +809,11 @@ async function runSection65()
 {
 	const launchScript = path.join(SCRIPTS_DIR, 'section-65-bypass-audit-framework-wide.apex');
 	const verifyScript = path.join(SCRIPTS_DIR, 'section-65b-bypass-audit-verify.apex');
-	const expectedLaunch = 3;
-	const expectedVerify = 8;
+	const expectedLaunch = 6;
+	const expectedVerify = 12;
 
-	console.log('  Section 65: exercising the four global bypass surfaces, the three lower-level saves and a bypass at log level ERROR (launch)...');
+	console.log('  Section 65: exercising the four global bypass surfaces, the three lower-level saves and a bypass at log level ERROR,'
+			+ ' two test-builder saves, a refused level change and a commitWork override that sets user mode (launch)...');
 	const launchResult = await runScript(launchScript);
 	console.log(`  Section 65 (launch): ${launchResult.pass} pass, ${launchResult.fail} fail`);
 
@@ -833,6 +834,7 @@ async function runSection65()
 			notes: `Launch: ${launchResult.pass}/${expectedLaunch}, Verify: ${verifyResult.pass}/${expectedVerify}`
 					+ ' — four bypass surfaces -> object-qualified query/DML audit targets + flood-control shape;'
 					+ ' the three lower-level saves name their caller; a bypass at log level ERROR is kept'
+						+ '; the test builders name the script; a level change while saving is refused; a commitWork override sets user mode'
 		}
 	};
 }

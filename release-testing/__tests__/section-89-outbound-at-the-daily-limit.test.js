@@ -75,6 +75,9 @@ function launchRefusedText(retryTime)
  *        `lowered`: the org starts with the allowance lowered, a probe schedule and the filler class left behind;
  *        `placesFreedAtLaunch`: places the rolling 24 hours frees just as the chainable launch is accepted;
  *        `placesFreedBeforeSave`: places it frees just before the read that starts 89d;
+ *        `placesFreedDuringSpend`: places it frees once the filler jobs of 89c have run;
+ *        `laggedCountAfterSpend`: the first read of 89c with no filler job left still leaves out this many of the jobs
+ *        that ran (a late count), and every later read gives the real count;
  *        `waitingProcessorJob`: the org starts with a job of the adaptive processor that waits at Queued;
  *        `processorAbortIgnored`: the stop of a processor job leaves it at Queued; `fillerAbortIgnored`: the stop of a
  *        filler job leaves it at Queued.
@@ -255,17 +258,20 @@ function createFakeOrg(options = {})
 	/**
 	 * @description What read-budget.apex prints.
 	 *
+	 * @param {number} [uncounted] How many jobs that ran the read still leaves out of the count (a late count).
+	 *
 	 * @returns {string[]}
 	 */
 	// noinspection NestedFunctionJS
-	function readBudgetLines()
+	function readBudgetLines(uncounted = 0)
 	{
 		const pending = model.calls.filter((call) => checks.PENDING_STATUSES.includes(call.status)).length;
 		const liveByClass = countLiveJobsByClass();
 		const live = Object.values(liveByClass).reduce((total, count) => total + count, 0);
 		const newestFirst = (first, second) => second.created - first.created;
+		const shownRemaining = remaining() + uncounted;
 		return [
-			`PROBE BUDGET time=${probeTime(clock.time)} used=${model.used} maximum=${model.maximum} remaining=${remaining()}`,
+			`PROBE BUDGET time=${probeTime(clock.time)} used=${model.used - uncounted} maximum=${model.maximum} remaining=${shownRemaining}`,
 			...model.calls.map((call) => `PROBE CALL ${checks.PENDING_STATUSES.includes(call.status) ? 'pending' : 'settled'} id=${call.id} status=${call.status} `
 				+ `nextRetry=${probeTime(call.nextRetry)} retries=${call.retries} created=${probeTime(call.created)} modified=${probeTime(clock.time)} `
 				+ `errors=${call.errors ?? 'null'}`),
@@ -276,7 +282,7 @@ function createFakeOrg(options = {})
 			...[...model.jobs].sort(newestFirst).slice(0, 20).map((job) => `PROBE JOB id=${job.id} class=${job.className} type=${job.type} status=${job.status} `
 				+ `created=${probeTime(job.created)} completed=null errors=0 extended=null`),
 			...Object.entries(liveByClass).map(([className, count]) => `PROBE LIVE class=${className} status=Queued count=${count}`),
-			`PROBE GATE remaining=${remaining()} probeSchedules=${isScheduleLive(model.schedule) ? 1 : 0} pendingCalls=${pending} outboundInterviews=0 `
+			`PROBE GATE remaining=${shownRemaining} probeSchedules=${isScheduleLive(model.schedule) ? 1 : 0} pendingCalls=${pending} outboundInterviews=0 `
 				+ `runningChains=0 liveJobs=${live}`
 		];
 	}
@@ -403,19 +409,32 @@ function createFakeOrg(options = {})
 
 	/**
 	 * @description What read-budget.apex prints. Before the read that starts 89d, the rolling 24 hours may first free
-	 * places, once.
+	 * places, once. In 89c, once no filler job is left, it may free places once, and the first such read may come late.
 	 *
 	 * @param {string} label The script's label.
 	 *
 	 * @returns {string[]}
 	 */
-	// noinspection NestedFunctionJS
+	// noinspection NestedFunctionJS,FunctionWithMultipleReturnPointsJS
 	function respondToReadBudget(label)
 	{
 		if(label.startsWith('89d-before') && options.placesFreedBeforeSave && !model.placesFreedBeforeSave)
 		{
 			model.placesFreedBeforeSave = true;
 			model.used -= options.placesFreedBeforeSave;
+		}
+		if(label.startsWith('89c-spent') && liveFillers() === 0)
+		{
+			if(options.placesFreedDuringSpend && !model.placesFreedDuringSpend)
+			{
+				model.placesFreedDuringSpend = true;
+				model.used -= options.placesFreedDuringSpend;
+			}
+			if(options.laggedCountAfterSpend && !model.laggedCountShown)
+			{
+				model.laggedCountShown = true;
+				return readBudgetLines(options.laggedCountAfterSpend);
+			}
 		}
 		return readBudgetLines();
 	}
@@ -900,6 +919,20 @@ describe('the PROBE lines', () =>
 		expect(lines.splitLogMessage('x/execute', 'a context=b')).toEqual({message: 'a context=b', context: null});
 	});
 
+	it('finds the Accounts of a log entry context that Kern stores over several lines, because the read prints it on one line', () =>
+	{
+		const storedContext = `{\n  "contextData" : {\n    "jobScope" : "${ACCOUNT_IDS[1]},${ACCOUNT_IDS[2]}"\n  }\n}`;
+		const logLine = (context) => '09:48:25.1 (2)|USER_DEBUG|[92]|DEBUG|PROBE LOG level=ERROR at=kern.UTIL_AdaptiveAsynchronousProcessor/enqueueNextHop '
+			+ `record=707X created=2026-11-08 10:02:00 message=${LIMIT_REFUSAL_MESSAGE} context=${context}`;
+		const readContext = (logs) => lines.parseReadBudget(lines.readDebugLines(logs)).logs[0].context;
+		expect(lines.findAccountIds(readContext(logLine(storedContext)))).toEqual([]);
+		const apex = scripts.renderScript('readBudget');
+		expect(apex).toContain("' message=' + entry.kern__Message__c?.normalizeSpace().abbreviate(MESSAGE_LENGTH)");
+		expect(apex).toContain("' context=' + entry.kern__ContextData__c?.normalizeSpace().abbreviate(MESSAGE_LENGTH)");
+		const printedContext = storedContext.replace(/\s+/g, ' ');
+		expect(lines.findAccountIds(readContext(logLine(printedContext)))).toEqual([ACCOUNT_IDS[1], ACCOUNT_IDS[2]]);
+	});
+
 	it('reads the insert, spend, launch, schedule, schedule sweep and clean-up lines', () =>
 	{
 		const insert = lines.parseInsert(['PROBE CALL INSERT time=2026-11-08 10:00:00 mode=queued remaining=0 rowsBefore=0', 'PROBE CALL INSERT saved id=a00X',
@@ -1140,6 +1173,34 @@ describe('the whole run on an org that behaves as expected', () =>
 			expect(fake.model.jobs.filter((job) => job.className === checks.PROCESSOR_CLASS && job.created < savedAt)).toHaveLength(1);
 			expect(result).toBe('PASS');
 		});
+
+	it('does not spend again on a late count that still shows the places of filler jobs that have run, and reaches 0 places after the first job', async() =>
+	{
+		const plan = checks.planAllowance(USED);
+		const fake = createFakeOrg({laggedCountAfterSpend: plan.firstSpend});
+		const context = contextFor(fake);
+		expect(await runSection(context)).toBe('PASS');
+		expect(fake.model.spends.map((spend) => spend.label)).toEqual(['89c-spend']);
+		expect(context.steps.find((step) => step.step === '89c')).toMatchObject({status: 'PASS', values: {remaining: 1, queued: plan.firstSpend}});
+		expect(context.steps.find((step) => step.step === '89c-hop')).toMatchObject({status: 'PASS', values: {remainingAfterHop: 0}});
+	});
+
+	it('spends again a place the rolling 24 hours freed only when two reads at least a minute apart, with no job left, show it', async() =>
+	{
+		const freed = 3;
+		const plan = checks.planAllowance(USED);
+		const fake = createFakeOrg({placesFreedDuringSpend: freed});
+		const context = contextFor(fake);
+		expect(await runSection(context)).toBe('PASS');
+		expect(fake.model.spends.map((spend) => spend.label)).toEqual(['89c-spend', '89c-spend-again']);
+		expect(fake.model.spends[1]).toMatchObject({queued: freed, liveFillers: 0});
+		const quietReads = fake.commands.filter((command) => command.startsWith('apex 89c-spent-'));
+		const spendAgain = fake.commands.findIndex((command) => command.startsWith('apex 89c-spend-again'));
+		const readsBeforeSpendAgain = fake.commands.slice(0, spendAgain).filter((command) => command.startsWith('apex 89c-spent-'));
+		expect(readsBeforeSpendAgain.length).toBeGreaterThanOrEqual(4);
+		expect(quietReads.length).toBeGreaterThan(readsBeforeSpendAgain.length);
+		expect(context.steps.find((step) => step.step === '89c')).toMatchObject({status: 'PASS', values: {remaining: 1, queued: plan.firstSpend + freed}});
+	});
 
 	it.each(['run', 'queued'])('fails the next hop step, naming the count, when a place was freed just as the launch was accepted (a job is counted when it is %s)',
 		async(countsWhen) =>

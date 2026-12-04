@@ -1099,6 +1099,16 @@ Properties: see [searchLookup](#searchlookup) in the Appendix.
 `public` with a Type Resolver that finds it (see
 [Type Resolution](DTOs%20-%20Guide.md#type-resolution-critical-requirement-in-your-org)).
 
+**Who can run your controller:** the lookup runs your class only for a user who has access to it, the same way Salesforce
+decides access to any Apex class:
+
+- the class is on the user's profile, or on a permission set or permission set group assigned to them, or
+- the user has the Author Apex permission.
+
+A permission set or group that the user must switch on during a session never counts, even once it is switched on. Any
+other user sees an error that names the class. So add your controller to the profile or a permission set of every user
+who searches with it.
+
 ```apex
 public with sharing class MySearchController implements IF_Search
 {
@@ -1208,6 +1218,16 @@ You want a record form whose fields are controlled by configuration, not hard-co
 **Targets:** `lightning__FlowScreen`, `lightning__AppPage`, `lightning__HomePage`, `lightning__RecordPage`
 
 Properties: see [createForm](#createform) in the Appendix.
+
+**What a user sees when they cannot read something:** the form follows the running user's access, as a Salesforce record
+page does.
+
+- A field the user cannot read is left out of the form.
+- When the user cannot read the object, or none of the form's fields, the form shows its heading and buttons and the
+  message "There are no fields for you to view on this form." in place of the fields.
+- The "field is not valid" warning for a field name the form cannot find shows only to users with the Customize
+  Application permission, the people who set forms up. Other users see nothing, because the form cannot tell a missing
+  field from one they may not read.
 
 **Supported Field Types:**
 

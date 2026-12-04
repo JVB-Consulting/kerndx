@@ -11,8 +11,11 @@
 //   - 1 OVERSIZED_KEY (>200 chars)   -> expect hashed fingerprint + breadcrumb
 //   - 1 SPOOF_KEY ('bypass:' prefix) -> expect hashed (NO verbatim detail:bypass:)
 //   - 1 PLAIN entry (no fingerprint) -> expect ordinary row, blank Fingerprint__c
+// and, through the global `kern.FLOW_WriteLog.writeLog` Flow action:
+//   - 2 FLOW_KEY requests            -> expect 1 detail + 1 rollup (count 2)
 // and persisted a `kern__Foobar__c` handoff row carrying the raw keys + the
-// run-stamped `ClassMethod__c` marker + the flood count + expected total rows.
+// run-stamped `ClassMethod__c` marker + the flood count + the Flow request count
+// (`flowEmits`) + expected total rows.
 //
 // This script reads the handoff, polls `kern__LogEntry__c` for the expected rows
 // (scoped by the run-stamped marker + emitting user + TODAY), asserts the
@@ -67,7 +70,9 @@ try
 		String otherKey = (String)handoff.get('otherKey');
 		String oversizedKey = (String)handoff.get('oversizedKey');
 		String spoofKey = (String)handoff.get('spoofKey');
+		String flowKey = (String)handoff.get('flowKey');
 		Integer floodEmits = (Integer)handoff.get('floodEmits');
+		Integer flowEmits = (Integer)handoff.get('flowEmits');
 		Integer expectedTotalRows = (Integer)handoff.get('expectedTotalRows');
 		launchUserId = (String)handoff.get('launchUserId');
 		markerPattern = markerPrefix + '%';
@@ -77,6 +82,8 @@ try
 		final String DETAIL_OTHER = 'detail:' + otherKey;
 		final String ROLLUP_OTHER_PREFIX = 'rollup:' + otherKey + ':';
 		final String DETAIL_SPOOF_VERBATIM = 'detail:' + spoofKey;
+		final String DETAIL_FLOW = 'detail:' + flowKey;
+		final String ROLLUP_FLOW_PREFIX = 'rollup:' + flowKey + ':';
 
 		// Poll until all expected rows persist (PE delivery latency) or budget elapses.
 		Long pollStartMs = System.currentTimeMillis();
@@ -130,6 +137,8 @@ try
 		List<kern__LogEntry__c> floodRollup = new List<kern__LogEntry__c>();
 		List<kern__LogEntry__c> otherDetail = new List<kern__LogEntry__c>();
 		List<kern__LogEntry__c> otherRollup = new List<kern__LogEntry__c>();
+		List<kern__LogEntry__c> flowDetail = new List<kern__LogEntry__c>();
+		List<kern__LogEntry__c> flowRollup = new List<kern__LogEntry__c>();
 		Integer spoofVerbatimCount = 0;
 		Integer plainCount = 0;
 		kern__LogEntry__c oversizedRow = null;
@@ -157,6 +166,14 @@ try
 			else if(fingerprint.startsWith(ROLLUP_OTHER_PREFIX))
 			{
 				otherRollup.add(row);
+			}
+			else if(fingerprint == DETAIL_FLOW)
+			{
+				flowDetail.add(row);
+			}
+			else if(fingerprint.startsWith(ROLLUP_FLOW_PREFIX))
+			{
+				flowRollup.add(row);
 			}
 			if(fingerprint == DETAIL_SPOOF_VERBATIM)
 			{
@@ -272,6 +289,22 @@ try
 		else
 		{
 			System.debug('FAIL: 66b-h — plain entry not found; normal logging regressed');
+		}
+
+		// 66b-i: Flow action — two requests with one fingerprint -> 1 detail row + 1 rollup row (count 2).
+		Boolean flowShape = flowDetail.size() == 1
+				&& flowRollup.size() == 1
+				&& flowRollup[0].kern__OccurrenceCount__c == flowEmits;
+		if(flowShape)
+		{
+			System.debug('PASS: 66b-i — ' + flowEmits + ' Flow action requests with one fingerprint gave 1 detail row'
+					+ ' + 1 rollup row (OccurrenceCount__c = ' + flowEmits + ')');
+		}
+		else
+		{
+			String observedFlowCount = flowRollup.isEmpty() ? 'n/a' : String.valueOf(flowRollup[0].kern__OccurrenceCount__c);
+			System.debug('FAIL: 66b-i — Flow fingerprint shape wrong: detail=' + flowDetail.size()
+					+ ' rollup=' + flowRollup.size() + ' count=' + observedFlowCount + ' (expected 1, 1, ' + flowEmits + ')');
 		}
 	}
 }

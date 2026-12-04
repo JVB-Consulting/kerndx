@@ -38,8 +38,9 @@
  *     - Each per-call value is a positive integer ≥ 1 (a real put landed)
  *     - Each per-call value is ≤ 100 (no count overshoot — proves no double-increment)
  *     - Final counter value (read via GET after the burst settles) is ≥ 1 AND ≤ 100
- *     - Final counter value EQUALS the maximum per-call value observed (consistent with
- *       "last writer wins" semantics — the highest value any call computed must persist)
+ *     - Final counter value EQUALS a value some call returned (the last put wins, and each call
+ *       returns the value it put). It need not be the highest: with no compare-and-swap, a slower
+ *       call can put a lower value after the call that put the highest one
  *     - DELETE cleanup returns 200 and the post-cleanup GET returns 0 (full reset works)
  *
  *   What WE DOCUMENT but do NOT assert as-zero (informational, the WHOLE POINT of this test):
@@ -62,10 +63,10 @@
  *        no overshoot — proves single-increment per call landed atomically at value level)
  *   B5 — Final counter value (post-burst GET) is in [1, 100] (lost updates allowed; counter
  *        cannot overshoot max parallelism)
- *   B6 — Final counter value EQUALS the maximum per-call value observed (last-writer-wins
- *        semantics — if a call returned `value=N` then a put of N must have landed and
- *        cannot be overwritten by anything < N from a concurrent call without that value
- *        also having been observed)
+ *   B6 — Final counter value EQUALS a value some call returned (last-writer-wins: the cache
+ *        holds the last put, and each call returns the value it put). The highest value need
+ *        not persist: Platform Cache has no compare-and-swap, so a slower call can put a lower
+ *        value after it
  *   B7 — DELETE cleanup returns HTTP 200 and post-cleanup GET returns counter=0 (reset works)
  *
  * SOFT-GATE METRICS (PERF_ROW: lines, harvested by Phase 2.5):
@@ -357,14 +358,14 @@ async function main()
 	.filter(r => typeof r.value === 'number' && Number.isInteger(r.value))
 	.map(r => r.value);
 	const maxObservedValue = validValues.length > 0 ? Math.max(...validValues) : null;
-	if(maxObservedValue !== null && maxObservedValue === finalCounterValue)
+	if(maxObservedValue !== null && validValues.includes(finalCounterValue))
 	{
-		recordPass('B6', `Final counter value ${finalCounterValue} equals max per-call value observed (last-writer-wins semantics confirmed)`);
+		recordPass('B6', `Final counter value ${finalCounterValue} equals a value some call put (highest put: ${maxObservedValue}; last-writer-wins semantics confirmed)`);
 		pass++;
 	}
 	else
 	{
-		recordFail('B6', `Final counter ${finalCounterValue} ≠ max per-call value ${maxObservedValue} (last-writer-wins violation — investigate write ordering)`, failures);
+		recordFail('B6', `Final counter ${finalCounterValue} is not a value any call put (highest put: ${maxObservedValue}; last-writer-wins violation — investigate write ordering)`, failures);
 		fail++;
 	}
 

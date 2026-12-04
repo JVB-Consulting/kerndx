@@ -14,7 +14,9 @@
 // SCOPE vs section-65: section-65 proves the FRAMEWORK-internal consumer (bypass
 // audit, which subscribers cannot call directly). THIS section proves the
 // SUBSCRIBER-facing contract — the documented global `withFingerprint` API that
-// a subscriber sprinkles through their own service / handler code.
+// a subscriber sprinkles through their own service / handler code. It also
+// proves the same grouping from a Flow: two `kern.FLOW_WriteLog.writeLog`
+// requests with one `fingerprint` give one detail row and a count of 2.
 //
 // LAUNCH + VERIFY SPLIT (mirrors section-50 / section-34): `kern__LogEntry__c`
 // rows are persisted asynchronously by the `LogEntryEvent__e` platform-event
@@ -73,9 +75,14 @@ final String OVERSIZED_KEY = 'kerntest-fp-' + RUN_STAMP + '-' + oversizedPadding
 // verbatim `detail:bypass:...` row from subscriber input is ever stored.
 final String SPOOF_KEY = 'bypass:' + RUN_STAMP + '-spoof';
 
+// Flow key: the same grouping, set from a Flow action. Two requests to the
+// global `kern.FLOW_WriteLog.writeLog` carry this key in their `fingerprint` input.
+final String FLOW_KEY = 'kerntest-fp-' + RUN_STAMP + '-flow';
+
 final Integer FLOOD_EMITS = 5;
-// 4 fingerprinted keys -> 4 detail + 4 rollup rows; + 1 plain (no-fingerprint) row.
-final Integer EXPECTED_TOTAL_ROWS = (4 * 2) + 1;
+final Integer FLOW_EMITS = 2;
+// 5 fingerprinted keys -> 5 detail + 5 rollup rows; + 1 plain (no-fingerprint) row.
+final Integer EXPECTED_TOTAL_ROWS = (5 * 2) + 1;
 
 try
 {
@@ -113,8 +120,23 @@ try
 			.info('Section66 plain entry (no fingerprint)')
 			.emitAt(MARKER_PREFIX + '.plain');
 
-	System.debug('PASS: 66-launch-emit — ' + (FLOOD_EMITS + 3)
-			+ ' fingerprinted + 1 plain entries published without governor breach (marker='
+	// FLOW: two requests to the Flow action with one fingerprint -> expect 1 detail
+	// row + 1 rollup row carrying OccurrenceCount__c = 2. The class and method field
+	// carries the run marker, so the verify script finds these rows like the others.
+	List<kern.FLOW_WriteLog.DTO_Request> flowRequests = new List<kern.FLOW_WriteLog.DTO_Request>();
+	for(Integer index = 0; index < FLOW_EMITS; index++)
+	{
+		kern.FLOW_WriteLog.DTO_Request flowRequest = new kern.FLOW_WriteLog.DTO_Request();
+		flowRequest.logLevel = 'INFO';
+		flowRequest.message = 'Section66 Flow occurrence ' + index;
+		flowRequest.classMethod = MARKER_PREFIX + '.flow';
+		flowRequest.fingerprint = FLOW_KEY;
+		flowRequests.add(flowRequest);
+	}
+	kern.FLOW_WriteLog.writeLog(flowRequests);
+
+	System.debug('PASS: 66-launch-emit — ' + (FLOOD_EMITS + 3 + FLOW_EMITS)
+			+ ' fingerprinted (' + FLOW_EMITS + ' from the Flow action) + 1 plain entries published without governor breach (marker='
 			+ MARKER_PREFIX + ')');
 
 	Map<String, Object> handoff = new Map<String, Object>
@@ -125,7 +147,9 @@ try
 			'otherKey' => OTHER_KEY,
 			'oversizedKey' => OVERSIZED_KEY,
 			'spoofKey' => SPOOF_KEY,
+			'flowKey' => FLOW_KEY,
 			'floodEmits' => FLOOD_EMITS,
+			'flowEmits' => FLOW_EMITS,
 			'expectedTotalRows' => EXPECTED_TOTAL_ROWS,
 			'launchUserId' => UserInfo.getUserId(),
 			'launchCompletedAtMs' => System.currentTimeMillis()

@@ -8,6 +8,8 @@
 //   - TRG_SetAccountDefaults (Order=100, BeforeInsert)
 //   - TRG_ValidateAccountName (Order=200, BeforeInsert)
 //   - TRG_StampAccountSource (Order=300, BeforeInsert + BeforeUpdate)
+//   - For 2h, the shipped masking set-up on API calls: MaskingFramework_Enabled on, Apply Masking on the
+//     API Call trigger setting, MaskPaymentCard and its API call target active
 //
 // Run with:
 //   sf apex run -o $SF_SUBSCRIBER_ORG_ALIAS -f release-testing/scripts/section-2-trigger-bypass.apex
@@ -272,6 +274,42 @@ kern.UTIL_ValidationRule.bypassObject('Account');
 	delete bypassedBulk;
 	delete activeBulk;
 	kern.TRG_Base.clearAllBypasses();
+}
+
+// Test 2h: A bypass skips the trigger actions, never masking. An API call saved while its trigger is bypassed is
+// stored masked, read back by query. Needs the shipped masking set-up: the MaskingFramework_Enabled flag on, Apply
+// Masking on the API Call trigger setting, and the MaskPaymentCard rule with its API call target active. The save is
+// rolled back, so the script leaves no API call behind.
+{
+	final String CARD_NUMBER = '4111111111111111';
+	final String CARD_MASK = 'CARD_REDACTED';
+
+	SavePoint beforeBypassedSave = Database.setSavepoint();
+	kern.TRG_Base.bypass(kern__ApiCall__c.SObjectType);
+	Assert.isTrue(kern.TRG_Base.isBypassed(kern__ApiCall__c.SObjectType), '2h FAIL: the API call bypass should be on before the save');
+
+	kern__ApiCall__c bypassedCall = new kern__ApiCall__c();
+	bypassedCall.kern__ServiceName__c = 'Section2hBypassStillMasks';
+	bypassedCall.kern__Direction__c = 'Inbound';
+	bypassedCall.kern__Status__c = 'Completed';
+	bypassedCall.kern__Request__c = '{"card":"' + CARD_NUMBER + '","section":"2h"}';
+	insert bypassedCall;
+
+	kern__ApiCall__c storedCall =
+	[
+			SELECT kern__Request__c
+			FROM kern__ApiCall__c
+			WHERE Id = :bypassedCall.Id
+	];
+
+	kern.TRG_Base.clearBypass(kern__ApiCall__c.SObjectType);
+	Database.rollback(beforeBypassedSave);
+
+	Assert.isFalse(storedCall.kern__Request__c.contains(CARD_NUMBER), '2h FAIL: the card number should be masked under a bypass; stored: ' + storedCall.kern__Request__c);
+	Assert.isTrue(storedCall.kern__Request__c.contains(CARD_MASK), '2h FAIL: the stored request should hold the card mask; stored: ' + storedCall.kern__Request__c);
+	Assert.isFalse(kern.TRG_Base.isBypassed(kern__ApiCall__c.SObjectType), '2h FAIL: the API call bypass should be cleared');
+
+	System.debug('2h PASS: An API call saved under an object-level bypass is stored masked, and the bypass is cleared');
 }
 
 // Final cleanup: ensure bypasses are cleared for subsequent scripts

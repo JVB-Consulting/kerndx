@@ -12,6 +12,9 @@ const {ORG_ALIAS} = require('../helpers/sf-auth');
 
 // A schedulable class the journey deploys after the editor has stored its class list, so the list cannot show it.
 const TYPED_PROBE_CLASS_NAME = 'TypedClassNameProbe';
+// The exact refusal the class check gives for a name no class has (label ScheduledJob_ClassNameNotFound). Only the
+// check's own answer gives this text, so a check that fails or answers nothing cannot pass the test.
+const CLASS_NOT_FOUND_MESSAGE = `No Apex class is named ${TYPED_PROBE_CLASS_NAME}.`;
 // The same colour-free environment the harness gives every sf call it parses (helpers/sf-cli.js).
 const SF_ENVIRONMENT = {...process.env, FORCE_COLOR: '0', NO_COLOR: '1'};
 
@@ -110,8 +113,8 @@ test.describe.serial('Part 4: Scheduler Execution', () =>
 		expect(message, 'the alert names the minutes field').toContain('minutes:');
 		expect(message, 'the alert states the once-an-hour rule').toContain('once an hour');
 
-		await jobs.clickSave();
-		await page.waitForTimeout(2000);
+		// The test id sits on the lightning-button host; the disabled state is on the button inside it.
+		await expect(page.locator('[data-testid="save-button"] button').first(), 'Save stays closed').toBeDisabled();
 		await expect(page.locator('[data-testid="scheduled-job-editor-root"]'), 'the editor stays open').toBeVisible();
 
 		await jobs.clickCancel();
@@ -119,7 +122,8 @@ test.describe.serial('Part 4: Scheduler Execution', () =>
 		expect(await jobs.getRecordCount(), 'no record was created').toBe(countBefore);
 	});
 
-	test('V156: Scheduled Job Editor — a class missing from the cached list can be typed, and a name that cannot be scheduled is refused at the field', async({page}) =>
+	test('V156: Scheduled Job Editor — a class missing from the list the field opens with can be typed, and a name that cannot be scheduled is refused at the field',
+		async({page}) =>
 	{
 		test.setTimeout(420_000);
 		const probeDirectory = writeTypedClassProbeProject();
@@ -130,13 +134,13 @@ test.describe.serial('Part 4: Scheduler Execution', () =>
 			await jobs.navigate();
 			await jobs.clickNew();
 			const editor = jobs.editor();
-			// Opening the editor stores the class list in org Platform Cache before the probe class exists.
+			// The first open reads the list the field opens with before the probe class exists.
 			expect(await jobs.listedSchedulableClasses(editor), 'the probe class is not deployed yet').not.toContain(TYPED_PROBE_CLASS_NAME);
 			// A name and the preset schedule would open Save, so only the refused class can keep it closed.
 			await editor.locator('[data-testid="scheduler-name"] input').fill('Typed Class Probe');
 			await jobs.typeSchedulableClass(editor, TYPED_PROBE_CLASS_NAME);
 			await expect.poll(() => jobs.getClassNameError(editor), {timeout: 15_000, message: 'a class that does not exist is refused at the field'})
-			.toContain(TYPED_PROBE_CLASS_NAME);
+			.toBe(CLASS_NOT_FOUND_MESSAGE);
 			// The test id sits on the lightning-button host; the disabled state is on the button inside it.
 			await expect(page.locator('[data-testid="save-button"] button').first(), 'and Save stays closed').toBeDisabled();
 			await jobs.clickCancel();
@@ -147,8 +151,6 @@ test.describe.serial('Part 4: Scheduler Execution', () =>
 			await jobs.navigate();
 			await jobs.clickNew();
 			const freshEditor = jobs.editor();
-			// Needs org Platform Cache (Health Check's Org Cache row): without it the list is scanned on every open.
-			expect(await jobs.listedSchedulableClasses(freshEditor), 'the cached list does not show a class deployed after it was stored').not.toContain(TYPED_PROBE_CLASS_NAME);
 			await jobs.typeSchedulableClass(freshEditor, TYPED_PROBE_CLASS_NAME);
 			await expect.poll(() => jobs.getClassNameError(freshEditor), {timeout: 15_000, message: 'the deployed class, typed again, is accepted'}).toBe('');
 

@@ -1022,11 +1022,25 @@ describe('log-fingerprint flood-control section (66)', () =>
 	// Launch + verify section with NO CMDT fixture: publish fingerprinted entries via the global
 	// withFingerprint API, wait for LogEntryEvent__e delivery, then verify the persisted
 	// detail/rollup shape. The 30s wait is stubbed to fire immediately so the unit test stays fast.
-	// The mock returns N PASS lines per script call (launch 2 + verify 8 = 10), so the aggregate
+	// The mock returns N PASS lines per script call (launch 2 + verify 9 = 11), so the aggregate
 	// score can be asserted and the absence of any fixture deploy confirmed.
 	fireEveryWaitImmediately();
 
-	it('section 66 aggregates 10 passes from launch + verify and deploys no fixture', async() =>
+	it('section 66 aggregates 11 passes from launch + verify and deploys no fixture', async() =>
+	{
+		mockPassCounts([
+			2,
+			9
+		], 'q');
+
+		const results = await runSection66();
+
+		expect(results['section-66'].result).toBe('PASS');
+		expect(results['section-66'].score).toBe('11/11');
+		expect(deployCmdtState).not.toHaveBeenCalled();
+	});
+
+	it('section 66 marks FAIL when the verify under-passes', async() =>
 	{
 		mockPassCounts([
 			2,
@@ -1035,27 +1049,13 @@ describe('log-fingerprint flood-control section (66)', () =>
 
 		const results = await runSection66();
 
-		expect(results['section-66'].result).toBe('PASS');
-		expect(results['section-66'].score).toBe('10/10');
-		expect(deployCmdtState).not.toHaveBeenCalled();
-	});
-
-	it('section 66 marks FAIL when the verify under-passes', async() =>
-	{
-		mockPassCounts([
-			2,
-			7
-		], 'q');
-
-		const results = await runSection66();
-
 		expect(results['section-66'].result).toBe('FAIL');
-		expect(results['section-66'].score).toBe('9/10');
+		expect(results['section-66'].score).toBe('10/11');
 	});
 
 	it('section 66 marks FAIL when a script reports a failure even at full pass count', async() =>
 	{
-		const verifyLines = Array.from({length: 8}, (_, i) => `USER_DEBUG [5]|DEBUG|66b-${i} PASS: scenario`);
+		const verifyLines = Array.from({length: 9}, (_, i) => `USER_DEBUG [5]|DEBUG|66b-${i} PASS: scenario`);
 		verifyLines.push('USER_DEBUG [9]|DEBUG|66b-x FAIL: broken');
 		const outputs = [
 			[
@@ -1078,46 +1078,52 @@ describe('log-fingerprint flood-control section (66)', () =>
 describe('framework-wide bypass audit section (65)', () =>
 {
 	// Launch + verify split: the launch half exercises the four bypass surfaces and a
-	// bypass at log level ERROR, and persists a Foobar__c handoff (3 PASS incl. the 65f
-	// flag check); the verify half polls for the object-qualified audit targets, the
-	// flood-control shape, the ERROR-level entry and the 65i entries of the three lower-level saves (8 PASS).
+	// bypass at log level ERROR, two test-builder saves, a refused access-level change and a save through a
+	// commitWork override that sets user mode, and persists a Foobar__c handoff (6 PASS incl. the 65f flag check);
+	// the verify half polls for the object-qualified audit targets, the flood-control shape, the ERROR-level entry,
+	// the 65i entries of the three lower-level saves, the two builder entries, the refused change and the user-mode
+	// save (12 PASS).
 	// The 30s persistence wait
 	// is stubbed to fire immediately.
 	fireEveryWaitImmediately();
 
-	it('section 65 aggregates 11 passes from launch + verify and deploys no fixture', async() =>
+	it('section 65 aggregates 18 passes from launch + verify and deploys no fixture', async() =>
 	{
 		mockPassCounts([
-			3,
-			8
+			6,
+			12
 		], 'q');
 
 		const results = await runSection65();
 
 		expect(results['section-65'].result).toBe('PASS');
-		expect(results['section-65'].score).toBe('11/11');
+		expect(results['section-65'].score).toBe('18/18');
+		expect(results['section-65'].notes).toContain('Launch: 6/6, Verify: 12/12');
 		expect(deployCmdtState).not.toHaveBeenCalled();
 	});
 
 	it('section 65 marks FAIL when the verify under-passes', async() =>
 	{
 		mockPassCounts([
-			3,
-			7
+			6,
+			11
 		], 'q');
 
 		const results = await runSection65();
 
 		expect(results['section-65'].result).toBe('FAIL');
-		expect(results['section-65'].score).toBe('10/11');
+		expect(results['section-65'].score).toBe('17/18');
 	});
 
 	it('section 65 marks FAIL when a script reports a failure even at full pass count', async() =>
 	{
-		const verifyLines = Array.from({length: 8}, (_, i) => `USER_DEBUG [5]|DEBUG|65b-${i} PASS: scenario`);
+		const verifyLines = Array.from({length: 12}, (_, i) => `USER_DEBUG [5]|DEBUG|65b-${i} PASS: scenario`);
 		verifyLines.push('USER_DEBUG [9]|DEBUG|65b-x FAIL: broken');
 		const outputs = [
 			[
+				'USER_DEBUG [5]|DEBUG|65j-launch PASS: scenario',
+				'USER_DEBUG [5]|DEBUG|65k-launch PASS: scenario',
+				'USER_DEBUG [5]|DEBUG|65m-launch PASS: scenario',
 				'USER_DEBUG [5]|DEBUG|65h-launch PASS: scenario',
 				'USER_DEBUG [5]|DEBUG|65-launch PASS: scenario',
 				'USER_DEBUG [5]|DEBUG|65f PASS: scenario'
