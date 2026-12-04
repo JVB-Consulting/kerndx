@@ -10,112 +10,112 @@
 		{
 			"test": "CTRL_ExecuteSearch_TEST.shouldRunASearchClassTheUserHasThroughAPermissionSetGroup",
 			"error": "System.AuraHandledException: You do not have access to the search class CTRL_Search. Ask your administrator to give you access to it.",
-			"category": "unclassified"
+			"category": "runtime gap"
 		},
 		{
 			"test": "CTRL_RetryApiIssueBulkRetry_TEST.shouldNotScheduleAServiceRetryWhenAnUnseenDuplicateIsOnAPermanentCall",
 			"error": "SVC_EncryptedValue.cls:628: getSObjectType() called on non-SObject instance",
-			"category": "unclassified"
+			"category": "runtime gap"
 		},
 		{
 			"test": "CTRL_ScheduledJob_TEST.shouldNotStoreTheListInOrgCache",
 			"error": "System.AssertException: CTRL_ScheduledJob_TEST.cls:453: Assertion Failed: Expected at least one Schedulable class",
-			"category": "unclassified"
+			"category": "runtime gap"
 		},
 		{
 			"test": "CTRL_ScheduledJob_TEST.shouldReturnSchedulableClasses",
 			"error": "System.AssertException: CTRL_ScheduledJob_TEST.cls:244: Assertion Failed: Expected at least one Schedulable class",
-			"category": "unclassified"
+			"category": "runtime gap"
 		},
 		{
 			"test": "CTRL_ScheduledJob_TEST.shouldTellTheEditorThatNoResolverIsRegistered",
 			"error": "System.AssertException: CTRL_ScheduledJob_TEST.cls:494: Assertion Failed: Expected at least one Schedulable class",
-			"category": "unclassified"
+			"category": "runtime gap"
 		},
 		{
 			"test": "FLOW_SendEmailSender_TEST.shouldDecideTheSenderForEachRequestOfOneCall",
 			"error": "System.AssertException: FLOW_SendEmailSender_TEST.cls:459: Assertion Failed: Expected the send to fail for a mocked org-wide address, got {",
-			"category": "unclassified"
+			"category": "runtime gap"
 		},
 		{
 			"test": "FLOW_SendEmailSender_TEST.shouldFailWithAMessageOfItsOwnWhenSalesforceGivesNoReason",
 			"error": "System.AssertException: FLOW_SendEmailSender_TEST.cls:342: Assertion Failed: Expected the request to fail when Salesforce cannot save the activity, got {",
-			"category": "unclassified"
+			"category": "runtime gap"
 		},
 		{
 			"test": "FLOW_SendEmailSender_TEST.shouldFailWithTheMessageOfSalesforceWhenTheFlowCannotSend",
 			"error": "System.AssertException: FLOW_SendEmailSender_TEST.cls:459: Assertion Failed: Expected the send to fail for a mocked org-wide address, got {",
-			"category": "unclassified"
+			"category": "runtime gap"
 		},
 		{
 			"test": "FLOW_SendEmailSender_TEST.shouldLogTheSameFlowMessageOnceForEachCall",
 			"error": "System.AssertException: FLOW_SendEmailSender_TEST.cls:269: Assertion Failed: Expected each request to fail in the flow, got {",
-			"category": "unclassified"
+			"category": "runtime gap"
 		},
 		{
 			"test": "FLOW_SendEmailSender_TEST.shouldSendFromTheStoredOrgWideAddressWhateverItsCase",
 			"error": "System.AssertException: FLOW_SendEmailSender_TEST.cls:459: Assertion Failed: Expected the send to fail for a mocked org-wide address, got {",
-			"category": "unclassified"
+			"category": "runtime gap"
 		},
 		{
 			"test": "QRY_Engine_TEST.shouldCountNoMockWhenAListConditionIsEmpty",
 			"error": "System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)",
-			"category": "unclassified"
+			"category": "runtime gap"
 		},
 		{
 			"test": "QRY_Engine_TEST.shouldReturnNoMockForAnEmptyListOnAnObjectWithNoContextClass",
 			"error": "System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)",
-			"category": "unclassified"
+			"category": "runtime gap"
 		},
 		{
 			"test": "QRY_Engine_TEST.shouldReturnNoMockFromAQueuedAnswerWhenAListConditionIsEmpty",
 			"error": "System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)",
-			"category": "unclassified"
+			"category": "runtime gap"
 		},
 		{
 			"test": "QRY_Engine_TEST.shouldReturnNoMockWhenAListConditionIsEmpty",
 			"error": "System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)",
-			"category": "unclassified"
+			"category": "runtime gap"
 		},
 		{
 			"test": "QRY_Engine_TEST.shouldReturnNoMockWhenAnEmptyListIsJoinedWithAConditionTheMockCannotCheck",
 			"error": "System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)",
-			"category": "unclassified"
+			"category": "runtime gap"
 		},
 		{
 			"test": "QRY_Engine_TEST.shouldReturnNoMockWhenAnEmptyListIsJoinedWithAnd",
 			"error": "System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)",
-			"category": "unclassified"
+			"category": "runtime gap"
 		},
 		{
 			"test": "QRY_Engine_TEST.shouldReturnNoMockWhenEveryMemberOfAnOrIsAnEmptyList",
 			"error": "System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)",
-			"category": "unclassified"
+			"category": "runtime gap"
 		},
 		{
 			"test": "QRY_Engine_TEST.shouldStillReturnEveryMockForAnOrGroupWithNoMember",
 			"error": "System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)",
-			"category": "unclassified"
+			"category": "runtime gap"
 		},
 		{
 			"test": "QRY_Engine_TEST.shouldStillReturnEveryMockWhenAnEmptyListIsUnderNot",
 			"error": "System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)",
-			"category": "unclassified"
+			"category": "runtime gap"
 		},
 		{
 			"test": "QRY_Engine_TEST.shouldStillReturnEveryMockWhenAnEmptyListSitsInAnOrBesideAnotherCondition",
 			"error": "System.AssertException: QRY_Engine_TEST.cls:4092: Assertion Failed: Expected the registered list to still hold both mocks: Expected: (10, 20), Actual: (10, 20)",
-			"category": "unclassified"
+			"category": "runtime gap"
 		},
 		{
 			"test": "SEL_ApexTypeImplementor_TEST.shouldReturnTheConcreteSchedulableClassesOfThisPackage",
 			"error": "System.AssertException: SEL_ApexTypeImplementor_TEST.cls:50: Assertion Failed: Expected the list to hold a Schedulable class of this package",
-			"category": "unclassified"
+			"category": "runtime gap"
 		},
 		{
 			"test": "SVC_EncryptedValue_TEST.shouldAnswerUnreadableAndNeverThrowForBrokenInput",
 			"error": "System.AssertException: SVC_EncryptedValue_TEST.cls:766: Assertion Failed: Expected a real text of the wrong kind to be unreadable: Expected: UNREADABLE, Actual: OPENED",
-			"category": "unclassified"
+			"category": "runtime gap"
 		},
 		{
 			"test": "UTIL_PurgeRecords_TEST.shouldPurgeACallOnceItsIssueIsResolved",
