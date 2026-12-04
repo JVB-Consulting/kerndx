@@ -693,7 +693,9 @@ const createMockContext = (overrides = {}) =>
 `autoWithTransactionFallback()` Session→Org→Transaction graceful degradation reporting `cacheTypeUsed = Scope.IN_TRANSACTION` on the fallback path — `inTransaction` /
 `IN_TRANSACTION` because `transaction` is on Apex's reserved-words list) | `UTIL_CircuitBreaker` | `UTIL_Retry` (linear/exponential) | `UTIL_FeatureFlag.isEnabled(flagName)` (Apex) / `c/featureFlag.isFlagEnabled(flagName)` (LWC bridge via `CTRL_FeatureFlag`) | `UTIL_BypassAudit.emit(surface, action, target, extras)` / `setBypassReason(reason)` (framework-wide bypass audit; framework-internal, `public`) | `UTIL_TypeResolver` (subscriber-first) | `UTIL_String`/`Date`/`List`/`Map`/`SObject`/`Email`/`Random` | `UTIL_Set` (framework-internal, `public`) |
 `UTIL_SObjectDescribe` (request-cached describe wrapper — `getDescribe(sobjectType)`, `.getField(name)` namespace-aware default, `.getFieldDescribe(name)` returns cached
-`DescribeFieldResult` with `isUpdateable`/`isCreateable`; static `getCachedFieldDescribe(SObjectField)` / `getCachedFieldName(SObjectField)` for token-keyed lookups) |
+`DescribeFieldResult` with `isUpdateable`/`isCreateable`; static `getCachedFieldDescribe(SObjectField)` / `getCachedFieldName(SObjectField)` for token-keyed lookups; static
+`getRecordTypeByDeveloperName(SObjectType, String)` returns the record type's Id, matched without regard to case, or null when none matches (or the type is null or
+the name blank); check `isRecordTypeAvailable(SObjectType, String)` before you stamp `RecordTypeId` on a record) |
 `UTIL_Limits` (the only way to read a governor limit, in production and test code alike: `UTIL_Limits.dmlStatements().used()`, `.maximum()`, `.remaining()`,
 `.isExhausted()`; a raw `Limits.get*()` call belongs only in `UTIL_Limits_TEST`, where the platform is the oracle that proves the wrapper. One path for every reading
 gives a test a single seam through which it can later be fed different readings)
