@@ -2984,9 +2984,15 @@ other mock.
 
 #### Which Query Conditions a Mock Checks
 
-On a standard object (Account, Contact and so on) the mock checks the query in memory against the mock records: it
-returns only the records that match the conditions, sorts them, and applies `LIMIT`. Some conditions it cannot check;
-for those it returns every mock record:
+The mock checks the query in memory against the mock records: it returns only the records that match the conditions,
+sorts them, and applies `LIMIT`. To read a mock record's fields, the check needs a context class for its object (a class
+that hands the check the record's fields).
+
+These objects have a context class built in: Account, Contact, Lead, Opportunity, Case, Campaign, Task, Event and User,
+and the custom objects API Call (`ApiCall__c`) and API Issue (`ApiIssue__c`). Any other object, standard or custom,
+needs a context class that you register through `QRY_Builder.registerMockContextClass()`.
+
+Some conditions the mock cannot check; for those it returns every mock record:
 
 ```apex
 // Mock accounts named 'Mock Account Technology', 'Mock Account Finance' and 'Mock Account Technology',
@@ -2999,19 +3005,43 @@ QRY_Builder.selectFrom(Account.SObjectType).withLimit(1).toList(); // 1 record
 QRY_Builder.selectFrom(Account.SObjectType).condition(Account.Industry).equals('Finance').toList();
 ```
 
+**An empty list matches no mock record**, just as it matches no row in a real query. When you give `isIn()` or
+`includes()` an empty list, or a list of records that gives no value to compare, the query returns no mock record and
+`count()` returns 0. This holds on every object, with or without a context class, when the empty list:
+
+- stands alone;
+- is joined with `andCondition()` to other conditions, even ones the mock cannot check;
+- is every condition of an OR group (conditions joined with `orCondition()`).
+
+Apart from an empty list, one condition the mock cannot check switches off the check of the whole query, so the other
+conditions in it are not checked either.
+
 The mock skips the conditions, and applies only `LIMIT` and paging, when:
 
-- the object is a custom object with no context class registered through `QRY_Builder.registerMockContextClass()`.
-  API Call (`ApiCall__c`) and API Issue (`ApiIssue__c`) are custom objects with built-in context classes, so their mocks
-  are checked with no registration;
+- the object has no built-in context class (see the list above), and no context class is registered for it through
+  `QRY_Builder.registerMockContextClass()`;
 - an `IN` or `NOT IN` list is too long. The mock checks a long list in several steps, up to a size. With 200 mocks or
   fewer, that is one list of 4,000 Ids on a field with a short name such as `Id`, or about 3,000 on a field with a long
   name such as `TriggeringRecordIndex__c`; or two lists of 280 Ids each (about 210 each on fields with long names). With
   1,000 mocks, it is one list of 800 Ids (about 600 on a long name). A condition too long to split, with no list in it
   or with one value too long on its own, is skipped too;
-- a condition reads a field through a relationship, such as `Account.Owner.Name`, or uses `INCLUDES` or `EXCLUDES`;
+- a condition reads a field through a relationship, such as `Account.Owner.Name`, or uses `INCLUDES` or `EXCLUDES`
+  (except `includes()` with an empty list, which matches no mock record, as above);
 - a condition compares a multi-select picklist field with a value, or asks whether a picklist field is greater or less
-  than a value. A test of whether a multi-select picklist field is blank, or not blank, returns only the matching mocks.
+  than a value. A test of whether a multi-select picklist field is blank, or not blank, returns only the matching mocks;
+- a condition compares a field with a relative date, such as
+  `.condition(Opportunity.CloseDate).equals(new QRY_Condition.DateLiteral().today())`;
+- a condition looks for text at the start or the end of a value, with `startsWith()` or `endsWith()`. A search for text
+  anywhere in the value, with `contains()`, is checked;
+- a list is filled by another query, with `isIn(subquery)` or `notIn(subquery)`;
+- a condition is a class of your own that implements `QRY_Condition.Evaluable`, passed to `addCondition()`;
+- an OR group holds an empty list beside another condition, such as
+  `.condition(Account.Name).equals('Acme').orCondition(Account.Id).isIn(new List<Object>())`. Here the mock returns every
+  mock record, not none.
+
+A checked condition can answer differently from the database when a field is blank. For example, a mock record whose
+date field is blank is left out by `notEquals()` on that field, although a real query returns it. Give the mock a date,
+or test that case with saved records.
 
 If you need to test condition logic the mock does not check, either:
 
