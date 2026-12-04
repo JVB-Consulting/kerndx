@@ -12,7 +12,7 @@
  *
  * @group Web Services
  *
- * @date February 2026, November 2026
+ * @date February 2026, December 2026
  *
  * @since 1.0
  *
@@ -335,13 +335,32 @@ global inherited sharing class SEL_ApiIssue extends SEL_Base
 	 */
 	global List<ApiIssue__c> findByFailedApiCall(Id recordId, String serviceName, String hashParameter)
 	{
+		return findOpenByFailedApiCallHashes(recordId, serviceName, new Set<String> {hashParameter});
+	}
+
+	/**
+	 * @description Finds every user's open issues for one request whose request parameters hash is any of the given
+	 * hashes: the same triggering record and service name, as findByFailedApiCall finds them for one hash. The framework
+	 * looks for the plain hash of a request's parameters and for the hash made with the org's encryption key in one
+	 * query, when a call for the request succeeds. A blank hash in the set finds the open issues with no hash.
+	 *
+	 * The method reads in system mode and ignores record sharing, for the same reason as findByFailedApiCall.
+	 *
+	 * @param recordId The Id of the triggering record
+	 * @param serviceName The name of the web service
+	 * @param hashParameters The request parameters hashes to match
+	 *
+	 * @return The open issues for the request, whoever owns them
+	 */
+	public List<ApiIssue__c> findOpenByFailedApiCallHashes(Id recordId, String serviceName, Set<String> hashParameters)
+	{
 		return query
 				.systemModeInternal()
 				.bypassSharingInternal()
 				.condition(ApiIssue__c.TriggeringRecordId__c).equals(recordId)
 				.condition(ApiIssue__c.Status__c).equals(STATUS_OPEN)
 				.condition(ApiIssue__c.ServiceName__c).equals(serviceName)
-				.condition(ApiIssue__c.RequestParametersHash__c).equals(hashParameter)
+				.condition(ApiIssue__c.RequestParametersHash__c).isIn(new List<String>(hashParameters))
 				.withLimit(UTIL_Limits.dmlRows().maximum())
 				.toList();
 	}
@@ -349,14 +368,14 @@ global inherited sharing class SEL_ApiIssue extends SEL_Base
 	/**
 	 * @description Finds every user's open issues for one request whose Triggering Record Id field holds the given text,
 	 * such as an order number from another system. It matches the same service name and request parameters
-	 * hash as findByFailedApiCall, and compares the issue's Triggering Record Id field with the text you pass.
+	 * hashes as findOpenByFailedApiCallHashes, and compares the issue's Triggering Record Id field with the text you pass.
 	 *
 	 * The match is exact, upper and lower case included: 'AB1' does not find the issue of 'ab1'. The database ignores case
 	 * when it compares text, so the method drops the rows that differ only in case after the read. A blank value finds the
 	 * open issues whose Triggering Record Id field is blank.
 	 *
 	 * Some values of exactly 15 letters and digits are accepted as a record Id in its short form. The framework checks such
-	 * a value both ways. It looks for the record Id with findByFailedApiCall, and for the same 15 characters with this
+	 * a value both ways. It looks for the record Id with findOpenByFailedApiCallHashes, and for the same 15 characters with this
 	 * method.
 	 *
 	 * It reads the Triggering Record Id field itself, not Triggering Record Index. Issues saved before Triggering Record
@@ -367,11 +386,11 @@ global inherited sharing class SEL_ApiIssue extends SEL_Base
 	 *
 	 * @param triggeringRecordValue The text to look for in the issue's Triggering Record Id field
 	 * @param serviceName The name of the web service
-	 * @param hashParameter The request parameters hash to match
+	 * @param hashParameters The request parameters hashes to match; a blank hash finds the issues with no hash
 	 *
 	 * @return The open issues for the request, whoever owns them
 	 */
-	public List<ApiIssue__c> findOpenByTriggeringRecordValue(String triggeringRecordValue, String serviceName, String hashParameter)
+	public List<ApiIssue__c> findOpenByTriggeringRecordValue(String triggeringRecordValue, String serviceName, Set<String> hashParameters)
 	{
 		List<ApiIssue__c> sameTextIssues = new List<ApiIssue__c>();
 		List<ApiIssue__c> openIssues = query
@@ -380,7 +399,7 @@ global inherited sharing class SEL_ApiIssue extends SEL_Base
 				.condition(ApiIssue__c.TriggeringRecordId__c).equals(triggeringRecordValue)
 				.condition(ApiIssue__c.Status__c).equals(STATUS_OPEN)
 				.condition(ApiIssue__c.ServiceName__c).equals(serviceName)
-				.condition(ApiIssue__c.RequestParametersHash__c).equals(hashParameter)
+				.condition(ApiIssue__c.RequestParametersHash__c).isIn(new List<String>(hashParameters))
 				.withLimit(UTIL_Limits.dmlRows().maximum())
 				.toList();
 		for(ApiIssue__c openIssue : openIssues)
@@ -426,9 +445,10 @@ global inherited sharing class SEL_ApiIssue extends SEL_Base
 	 *
 	 * A call belongs to the user in two ways, as in SEL_ApiCall.findByServiceAndIdempotencyKey: the user created it
 	 * (CreatedById), or it tries again a call the user created (its PreviousAttempt__c), which is how a run of the
-	 * request by another person is found. A call answered from an earlier call (IsIdempotencyHit__c) is left out, because
-	 * it ran nothing. Unlike that read of the calls, this read does not stop at the newest calls: only the first failed
-	 * call of a request holds the open issue, and a caller may have sent the request many times since.
+	 * request by another person is found. A call that repeated a completed call of the key (IsIdempotencyHit__c) is left
+	 * out, because it ran nothing: it was answered from that call, or refused while the API was switched off. Unlike
+	 * that read of the calls, this read does not stop at the newest calls: only the first failed call of a request holds
+	 * the open issue, and a caller may have sent the request many times since.
 	 *
 	 * The method reads in system mode and ignores record sharing. API issues and API calls are private, so a read with the
 	 * running user's sharing would miss the issues that user cannot see: a failed request could then write a second open
@@ -478,8 +498,15 @@ global inherited sharing class SEL_ApiIssue extends SEL_Base
 	 * user's sharing would miss the issues that user cannot see. A request could then be sent again although another of
 	 * its open issues says it must not be.
 	 *
-	 * The rows are never shown to anyone: they only hold a request back. It reads only the fields the checks need. If
-	 * the requests have more open issues than the transaction can still read, the read fails and nothing is sent.
+	 * The rows are never shown to anyone: they only hold a request back. If the requests have more open issues than the
+	 * transaction can still read, the read fails and nothing is sent.
+	 *
+	 * It reads only the fields the checks need. Two of them are the request parameters and the Reusable Data Protection
+	 * field, which says whether a masking rule hid a value in the issue's request.
+	 *
+	 * When the issue says Encrypted, its parameters are the mask, and the check of its kept value compares that mask
+	 * with the one the value was kept for. The encrypted parameters are not read here: the caller puts them on the
+	 * issues that need them.
 	 *
 	 * @param serviceNames The services the requests were sent to
 	 * @param requestParametersHashes The request parameters hashes of the requests
@@ -499,6 +526,8 @@ global inherited sharing class SEL_ApiIssue extends SEL_Base
 						ApiIssue__c.ExternalSystemMayHaveActed__c,
 						ApiIssue__c.IdempotencyKey__c,
 						ApiIssue__c.RequestParametersHash__c,
+						ApiIssue__c.RequestParameters__c,
+						ApiIssue__c.ReusableDataProtection__c,
 						ApiIssue__c.ServiceName__c,
 						ApiIssue__c.Status__c,
 						ApiIssue__c.TriggeringRecordId__c
@@ -513,7 +542,62 @@ global inherited sharing class SEL_ApiIssue extends SEL_Base
 	}
 
 	/**
-	 * @description Finds unresolved failures for a specific service.
+	 * @description Finds the issues with the given Ids, with the default fields and the Reusable Data Protection field.
+	 * That field says whether a masking rule hid a value in the issue's request. Running an issue's request again (a
+	 * retry or a replay) reads the issue through this method, so it can refuse a request whose value was hidden.
+	 *
+	 * The finders that return the default fields alone, such as findById, leave that field out on purpose. Code that
+	 * reads issues through them and saves them as a user who may not edit the field is then not refused.
+	 *
+	 * A null or empty set of Ids returns an empty list, with no query.
+	 *
+	 * @param issueIds The Ids of the issues to read
+	 *
+	 * @return The issues found
+	 */
+	public List<ApiIssue__c> findByIdForRunAgain(Set<Id> issueIds)
+	{
+		if(issueIds == null || issueIds.isEmpty())
+		{
+			return new List<ApiIssue__c>();
+		}
+		return query
+				.addField(ApiIssue__c.ReusableDataProtection__c)
+				.condition(ApiIssue__c.Id).isIn(new List<Id>(issueIds))
+				.toList();
+	}
+
+	/**
+	 * @description Reads only the Hidden Request Parameters field of the given issues. When a masking rule hid a value
+	 * in an issue's request parameters, this field holds the real parameters, encrypted, so a Retry can still send them.
+	 *
+	 * The framework reads it for an issue handed in without it (see SVC_EncryptedValue.readRealText). The standard fields
+	 * of this selector leave it out, because it can hold 131,072 characters.
+	 *
+	 * The read runs in system mode, so it ignores the running user's object and field permissions: users are not given
+	 * access to this field.
+	 *
+	 * It also bypasses sharing rules for this one read on purpose: ApiIssue__c is Private, and the issue may belong to
+	 * another user. Without the bypass, the issue would seem to have no encrypted text, and a value that can still be
+	 * used would be refused.
+	 *
+	 * @param issueIds The ids of the issues to read
+	 *
+	 * @return The issues found, each with its id and that field only
+	 */
+	public List<ApiIssue__c> findEncryptedFieldsById(Set<Id> issueIds)
+	{
+		return query
+				.bypassSharingInternal()
+				.onlyFields(new List<SObjectField> {ApiIssue__c.HiddenRequestParameters__c})
+				.condition(ApiIssue__c.Id).isIn(new List<Id>(issueIds))
+				.withLimit(UTIL_Limits.soqlQueryRows().maximum())
+				.toList();
+	}
+
+	/**
+	 * @description Finds the open issues of a service, newest first, with the default fields and the Reusable Data
+	 * Protection field, which says whether a masking rule hid a value in the issue's request.
 	 *
 	 * @param serviceName The service class name
 	 *
@@ -522,6 +606,7 @@ global inherited sharing class SEL_ApiIssue extends SEL_Base
 	public List<ApiIssue__c> findUnresolvedByService(String serviceName)
 	{
 		return query
+				.addField(ApiIssue__c.ReusableDataProtection__c)
 				.condition(ApiIssue__c.ServiceName__c).equals(serviceName)
 				.andCondition(ApiIssue__c.Status__c).equals(STATUS_OPEN)
 				.orderBy(ApiIssue__c.CreatedDate).descending()
@@ -549,13 +634,15 @@ global inherited sharing class SEL_ApiIssue extends SEL_Base
 	}
 
 	/**
-	 * @description Finds unresolved inbound failures for replay.
+	 * @description Finds the open inbound issues, newest first, with the default fields and the Reusable Data Protection
+	 * field, which says whether a masking rule hid a value in the issue's request.
 	 *
 	 * @return List of unresolved inbound failure records
 	 */
 	public List<ApiIssue__c> findUnresolvedInbound()
 	{
 		return query
+				.addField(ApiIssue__c.ReusableDataProtection__c)
 				.condition(ApiIssue__c.Direction__c).equals(DIRECTION_INBOUND)
 				.andCondition(ApiIssue__c.Status__c).equals(STATUS_OPEN)
 				.orderBy(ApiIssue__c.CreatedDate).descending()

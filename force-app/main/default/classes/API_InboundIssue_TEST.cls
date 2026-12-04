@@ -13,7 +13,7 @@
  *
  * @group Web Services
  *
- * @date October 2026
+ * @date October 2026, November 2026
  */
 @SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs')
 @IsTest(seeAllData=false isParallel=true)
@@ -398,6 +398,44 @@ private class API_InboundIssue_TEST
 
 		Assert.areEqual(API_Base.HTTP_CONFLICT, RestContext.response.statusCode, 'Expected status 409 for a key reused with another body');
 		Assert.isTrue(new SEL_ApiIssue().getAll().isEmpty(), 'Expected no issue for a key reused with another body');
+	}
+
+	/**
+	 * @description A completed call holds the answer for an Idempotency-Key, every inbound API is switched off, and the
+	 * same key and body come again. The request is refused with status 400, and no issue is written, even with Log
+	 * Issues on: the work of the request was done when it completed, so there is nothing to run again.
+	 */
+	@IsTest
+	private static void shouldWriteNoIssueForARefusedRepeatOfACompletedRequest()
+	{
+		String idempotencyKey = UTIL_Random.randomUUID();
+		String body = buildBody();
+		ApiCall__c completedCall = (ApiCall__c)TST_Builder.of(ApiCall__c.SObjectType)
+				.withOverride(ApiCall__c.IdempotencyKey__c, idempotencyKey)
+				.withOverride(ApiCall__c.IdempotencyKeyBodyHash__c, hashBody(body))
+				.withOverride(ApiCall__c.ServiceName__c, SERVICE_NAME)
+				.withOverride(ApiCall__c.Status__c, SEL_ApiCall.STATUS_COMPLETED)
+				.build();
+		registerSetting(SERVICE_NAME, new Map<SObjectField, Object>
+		{
+				ApiSetting__mdt.LogIssues__c => true,
+				ApiSetting__mdt.IdempotencyEnabled__c => true
+		});
+		TST_Factory.disableAllInboundApis();
+		setupRequest(body, idempotencyKey);
+
+		Test.startTest();
+		REST_Echo.echo();
+		Test.stopTest();
+
+		Map<Id, ApiCall__c> callsById = new Map<Id, ApiCall__c>(new SEL_ApiCall().findByServiceName(SERVICE_NAME));
+		callsById.remove(completedCall.Id);
+		Assert.areEqual(1, callsById.size(), 'Expected one new call for the refused repeat, got ' + callsById.size());
+		ApiCall__c refusedCall = callsById.values().iterator().next();
+		Assert.areEqual(SEL_ApiCall.STATUS_ABORTED, refusedCall.Status__c, 'Expected the refused repeat to be Aborted, got ' + refusedCall.Status__c);
+		Assert.isTrue(refusedCall.ErrorMessages__c.contains(API_Base.ERROR_API_DISABLED), 'Expected the error of the off switch, got ' + refusedCall.ErrorMessages__c);
+		Assert.areEqual(API_Base.HTTP_BAD_REQUEST, RestContext.response.statusCode, 'Expected status 400 for a refused repeat, got ' + RestContext.response.statusCode);
+		Assert.isTrue(new SEL_ApiIssue().getAll().isEmpty(), 'Expected no issue for a refused repeat of a completed request');
 	}
 
 	/**

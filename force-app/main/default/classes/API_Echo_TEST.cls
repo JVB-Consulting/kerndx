@@ -9,9 +9,9 @@
  *
  * @group Web Services
  *
- * @date February 2026, October 2026
+ * @date February 2026, November 2026
  */
-@SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs')
+@SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs,PMD.CyclomaticComplexity,PMD.NcssCount')
 @IsTest(seeAllData=false isParallel=false)
 private class API_Echo_TEST
 {
@@ -384,6 +384,29 @@ private class API_Echo_TEST
 	}
 
 	/**
+	 * @description A test turned mocking on for the service through the mock factory, and every inbound API is switched
+	 * off. The off switch wins: the caller gets status 400 and the switch's error, not the mock body, and the call is
+	 * saved as Aborted and not as mocked.
+	 *
+	 * @see API_Inbound.process
+	 */
+	@IsTest
+	private static void shouldRefuseAMockedRequestWhenInboundApisAreSwitchedOffThroughTheMockFactory()
+	{
+		String mockedBody = '{"factory":"' + UTIL_Random.randomName() + '"}';
+		API_MockFactory.forService(SERVICE_NAME).body(mockedBody).statusCode(API_Base.HTTP_OK).register();
+		API_MockFactory.enableMocking(SERVICE_NAME);
+		TST_Factory.disableAllInboundApis();
+		setupContext();
+
+		Test.startTest();
+		API_Base handler = API_Dispatcher.processInboundService(SERVICE_NAME);
+		Test.stopTest();
+
+		assertMockedRequestRefused(handler, mockedBody);
+	}
+
+	/**
 	 * @description Tests that enableMocking returns a default mock when no mock is registered
 	 * for the service in API_MockFactory.
 	 *
@@ -546,6 +569,62 @@ private class API_Echo_TEST
 	}
 
 	/**
+	 * @description The service's API Setting has Mocking Enabled ticked and the Mock Selected APIs flag is on, and every
+	 * inbound API is switched off. The off switch wins: the caller gets status 400 and the switch's error, not the mock
+	 * body, and the call is saved as Aborted and not as mocked.
+	 *
+	 * @see API_Inbound.process
+	 */
+	@IsTest
+	private static void shouldRefuseAMockedRequestWhenInboundApisAreSwitchedOffThroughMockSelectedApis()
+	{
+		String mockedBody = '{"scenario":"' + UTIL_Random.randomName() + '"}';
+		API_MockFactory.forService(SERVICE_NAME).body(mockedBody).statusCode(API_Base.HTTP_OK).register();
+		enableApiSettingFeature(new Map<SObjectField, Object> {ApiSetting__mdt.MockingEnabled__c => true});
+		TST_Factory.newFeatureFlag(API_Base.FLAG_MOCK_SELECTED_APIS);
+		TST_Factory.disableAllInboundApis();
+		setupContext();
+
+		Test.startTest();
+		API_Base handler = API_Dispatcher.processInboundService(SERVICE_NAME);
+		Test.stopTest();
+
+		assertMockedRequestRefused(handler, mockedBody);
+	}
+
+	/**
+	 * @description The service's API Setting has Mocking Enabled and Log Issues ticked, the Mock Selected APIs flag is
+	 * on, and every inbound API is switched off. The request is refused as any request to a switched-off service is: it
+	 * is not mocked, and it writes one issue that points to its call.
+	 *
+	 * @see API_Inbound.process
+	 * @see API_Inbound.buildInboundFailureRecord
+	 */
+	@IsTest
+	private static void shouldWriteAnIssueForAMockedRequestWhenInboundApisAreSwitchedOff()
+	{
+		String mockedBody = '{"scenario":"' + UTIL_Random.randomName() + '"}';
+		API_MockFactory.forService(SERVICE_NAME).body(mockedBody).statusCode(API_Base.HTTP_OK).register();
+		enableApiSettingFeature(new Map<SObjectField, Object>
+		{
+				ApiSetting__mdt.MockingEnabled__c => true,
+				ApiSetting__mdt.LogIssues__c => true
+		});
+		TST_Factory.newFeatureFlag(API_Base.FLAG_MOCK_SELECTED_APIS);
+		TST_Factory.disableAllInboundApis();
+		setupContext();
+
+		Test.startTest();
+		API_Base handler = API_Dispatcher.processInboundService(SERVICE_NAME);
+		Test.stopTest();
+
+		assertMockedRequestRefused(handler, mockedBody);
+		List<ApiIssue__c> openIssues = new SEL_ApiIssue().findUnresolvedByService(SERVICE_NAME);
+		Assert.areEqual(1, openIssues.size(), 'Expected one issue for the refused request, got ' + openIssues.size());
+		Assert.areEqual(handler.apiCall.Id, openIssues[0].ApiCall__c, 'Expected the issue to point to the refused call, got ' + openIssues[0].ApiCall__c);
+	}
+
+	/**
 	 * @description Tests that assigning setting directly via applySettings()
 	 * bypasses the lazy-loaded metadata query.
 	 *
@@ -606,6 +685,92 @@ private class API_Echo_TEST
 			}
 		}
 		Assert.isTrue(foundIdempotencyHit, 'Should flag the duplicate request as an idempotency hit');
+	}
+
+	/**
+	 * @description A request with an Idempotency-Key completes. Then every inbound API is switched off, and the same
+	 * request comes again with the same key and body. The caller gets status 400 and the switch's error, not the stored
+	 * answer. The new call is saved as Aborted with the key, and it is marked as a repeat, so the read of the key keeps
+	 * leaving it out and the completed call stays in that read. The handler ran only for the first request.
+	 *
+	 * @see API_Inbound.checkIdempotency
+	 */
+	@IsTest
+	private static void shouldRefuseARepeatOfACompletedRequestWhenInboundApisAreSwitchedOff()
+	{
+		enableIdempotency();
+		String idempotencyKey = UTIL_Random.randomUUID();
+		DTO_InboundTest inboundRequest = setupContext();
+		API_Base firstHandler = sendKeyedRequest(inboundRequest, idempotencyKey);
+		TST_Factory.disableAllInboundApis();
+
+		Test.startTest();
+		API_Base handler = sendKeyedRequest(inboundRequest, idempotencyKey);
+		Test.stopTest();
+
+		assertRepeatRefused(handler, firstHandler.result.responseBody, API_Base.ERROR_API_DISABLED);
+		assertHandlerRanOnce();
+	}
+
+	/**
+	 * @description A completed call holds the answer for an Idempotency-Key, and the service's API Setting has Is Active
+	 * unticked. The same key comes again. The caller gets status 400 and the error for an inactive service, not the
+	 * stored answer, and the new call is saved as Aborted and marked as a repeat. The handler does not run: the only completed call is the earlier one.
+	 *
+	 * @see API_Inbound.checkIdempotency
+	 */
+	@IsTest
+	private static void shouldRefuseARepeatWhenTheServiceIsInactive()
+	{
+		String idempotencyKey = UTIL_Random.randomUUID();
+		String storedAnswer = '{"cached":"' + UTIL_Random.randomName() + '"}';
+		insertCompletedApiCall(idempotencyKey, storedAnswer);
+		enableApiSettingFeature(new Map<SObjectField, Object>
+		{
+				ApiSetting__mdt.IdempotencyEnabled__c => true,
+				ApiSetting__mdt.IsActive__c => false
+		});
+		DTO_InboundTest inboundRequest = setupContext();
+
+		Test.startTest();
+		API_Base handler = sendKeyedRequest(inboundRequest, idempotencyKey);
+		Test.stopTest();
+
+		assertRepeatRefused(handler, storedAnswer, API_Base.ERROR_API_INACTIVE);
+		assertHandlerRanOnce();
+	}
+
+	/**
+	 * @description A request with an Idempotency-Key completes, every inbound API is switched off, and the same request
+	 * is refused with status 400 and the switch's error. Then the APIs are switched on again and the same request comes
+	 * once more. It gets status 200 and the stored answer, and the handler does not run again: the refused request did
+	 * not push the completed call out of the read of the key.
+	 *
+	 * @see API_Inbound.checkIdempotency
+	 */
+	@IsTest
+	private static void shouldAnswerTheStoredResponseAgainOnceTheApiIsSwitchedOn()
+	{
+		enableIdempotency();
+		String idempotencyKey = UTIL_Random.randomUUID();
+		DTO_InboundTest inboundRequest = setupContext();
+		API_Base firstHandler = sendKeyedRequest(inboundRequest, idempotencyKey);
+		TST_Factory.disableAllInboundApis();
+		sendKeyedRequest(inboundRequest, idempotencyKey);
+		Integer refusedStatusCode = RestContext.response.statusCode;
+		String refusedAnswer = RestContext.response.responseBody?.toString();
+		TST_Factory.newDisabledFeatureFlag(API_Inbound.FLAG_DISABLE_ALL_INBOUND_APIS);
+
+		Test.startTest();
+		sendKeyedRequest(inboundRequest, idempotencyKey);
+		Test.stopTest();
+
+		Assert.areEqual(API_Base.HTTP_BAD_REQUEST, refusedStatusCode, 'Expected status 400 while the APIs are switched off, got ' + refusedStatusCode);
+		Assert.isTrue(refusedAnswer.contains(API_Base.ERROR_API_DISABLED), 'Expected the switch\'s error while the APIs are switched off, got ' + refusedAnswer);
+		String answered = RestContext.response.responseBody?.toString();
+		Assert.areEqual(API_Base.HTTP_OK, RestContext.response.statusCode, 'Expected status 200 once the APIs are switched on, got ' + RestContext.response.statusCode);
+		Assert.areEqual(firstHandler.result.responseBody, answered, 'Expected the stored answer of the first request, got ' + answered);
+		assertHandlerRanOnce();
 	}
 
 	/**
@@ -885,6 +1050,38 @@ private class API_Echo_TEST
 	}
 
 	/**
+	 * @description A completed call holds the answer for an Idempotency-Key, every inbound API is switched off, and the
+	 * same key comes again with another body. The caller gets status 400 and the switch's error, not status 409, and the
+	 * answer does not name the completed call. The new call is saved as Aborted and marked as a repeat.
+	 *
+	 * @see API_Inbound.checkIdempotency
+	 */
+	@IsTest
+	private static void shouldRefuseAKeyReusedWithAnotherBodyWhenInboundApisAreSwitchedOff()
+	{
+		String idempotencyKey = UTIL_Random.randomUUID();
+		String storedAnswer = '{"echo":"' + UTIL_Random.randomName() + '"}';
+		ApiCall__c originalCall = (ApiCall__c)TST_Builder.of(ApiCall__c.SObjectType)
+				.withOverride(ApiCall__c.IdempotencyKey__c, idempotencyKey)
+				.withOverride(ApiCall__c.IdempotencyKeyBodyHash__c, API_Inbound.computeBodyHash(UTIL_Random.randomName()))
+				.withOverride(ApiCall__c.Response__c, storedAnswer)
+				.withOverride(ApiCall__c.ServiceName__c, SERVICE_NAME)
+				.withOverride(ApiCall__c.Status__c, SEL_ApiCall.STATUS_COMPLETED)
+				.build();
+		enableIdempotency();
+		TST_Factory.disableAllInboundApis();
+		DTO_InboundTest inboundRequest = setupContext();
+
+		Test.startTest();
+		API_Base handler = sendKeyedRequest(inboundRequest, idempotencyKey);
+		Test.stopTest();
+
+		assertRepeatRefused(handler, storedAnswer, API_Base.ERROR_API_DISABLED);
+		String answered = RestContext.response.responseBody?.toString();
+		Assert.isFalse(answered.contains(String.valueOf(originalCall.Id)), 'Expected the answer not to name the completed call, got ' + answered);
+	}
+
+	/**
 	 * @description Tests backward-compat for legacy ApiCall__c records that predate the body-hash
 	 * field. When `IdempotencyKeyBodyHash__c` is blank on the existing record, the framework cannot
 	 * detect divergence — it returns the cached response (existing behaviour) rather than 409. This
@@ -1091,6 +1288,84 @@ private class API_Echo_TEST
 	private static void enableIdempotency()
 	{
 		enableApiSettingFeature(new Map<SObjectField, Object> {ApiSetting__mdt.IdempotencyEnabled__c => true});
+	}
+
+	/**
+	 * @description Sends the given request body to the Echo service with an Idempotency-Key header.
+	 *
+	 * @param inboundRequest The request body to send
+	 * @param idempotencyKey The key to send
+	 *
+	 * @return The handler that ran the request
+	 */
+	private static API_Base sendKeyedRequest(DTO_InboundTest inboundRequest, String idempotencyKey)
+	{
+		API_InboundTestHelper.setupRestContext(inboundRequest);
+		RestContext.request.headers.put(API_Base.HEADER_IDEMPOTENCY_KEY, idempotencyKey);
+		return API_Dispatcher.processInboundService(SERVICE_NAME);
+	}
+
+	/**
+	 * @description Checks that a repeat of a completed request was refused: the caller got status 400 and the switch's
+	 * error, not the stored answer, and the saved call is Aborted with the switch's error, keeps the key and is marked
+	 * as a repeat.
+	 *
+	 * @param handler The handler that ran the repeat
+	 * @param storedAnswer The answer the completed call holds
+	 * @param expectedError The error text of the off switch that is on
+	 */
+	private static void assertRepeatRefused(API_Base handler, String storedAnswer, String expectedError)
+	{
+		String answered = RestContext.response.responseBody?.toString();
+		Assert.areEqual(API_Base.HTTP_BAD_REQUEST, RestContext.response.statusCode, 'Expected status 400 for a refused repeat, got ' + RestContext.response.statusCode);
+		Assert.isFalse(answered.contains(storedAnswer), 'Expected the caller not to get the stored answer, got ' + answered);
+		Assert.isTrue(answered.contains(expectedError), 'Expected the answer to hold the error of the off switch, got ' + answered);
+		ApiCall__c refusedCall = (ApiCall__c)new SEL_ApiCall().findById(handler.apiCall.Id);
+		Assert.areEqual(SEL_ApiCall.STATUS_ABORTED, refusedCall.Status__c, 'Expected the refused repeat to be Aborted, got ' + refusedCall.Status__c);
+		Assert.isTrue(refusedCall.ErrorMessages__c.contains(expectedError), 'Expected the error of the off switch, got ' + refusedCall.ErrorMessages__c);
+		Assert.isTrue(refusedCall.IsIdempotencyHit__c, 'Expected the refused repeat to be marked as a repeat');
+		Assert.isNotNull(refusedCall.IdempotencyKey__c, 'Expected the refused repeat to keep its key');
+	}
+
+	/**
+	 * @description Checks that a mocked request was refused: the caller got status 400 and the error of the switch that
+	 * turns off every inbound API, not the mock body, and the saved call is Aborted with that error and is not marked as
+	 * mocked.
+	 *
+	 * @param handler The handler that ran the request
+	 * @param mockedBody The mock body the service would have answered
+	 */
+	private static void assertMockedRequestRefused(API_Base handler, String mockedBody)
+	{
+		String answered = RestContext.response.responseBody?.toString();
+		Assert.areEqual(API_Base.HTTP_BAD_REQUEST, RestContext.response.statusCode, 'Expected status 400 for a refused request, got ' + RestContext.response.statusCode);
+		Assert.isFalse(answered.contains(mockedBody), 'Expected the caller not to get the mock body, got ' + answered);
+		Assert.isTrue(answered.contains(API_Base.ERROR_API_DISABLED), 'Expected the answer to hold the error of the off switch, got ' + answered);
+		Assert.isFalse(handler.result.isMocked == true, 'Expected the request not to be mocked');
+		ApiCall__c savedUnmockedCall = (ApiCall__c)new SEL_ApiCall().findFirstByFields(new Map<SObjectField, Object>
+		{
+				ApiCall__c.Id => handler.apiCall.Id,
+				ApiCall__c.IsMockedResponse__c => false
+		});
+		Assert.isNotNull(savedUnmockedCall, 'Expected the call to be saved and not marked as mocked');
+		SEL_ApiCall.assertServiceAborted(SERVICE_NAME, API_Base.ERROR_API_DISABLED);
+	}
+
+	/**
+	 * @description Checks that the Echo handler ran for one request only: exactly one call of the service completed
+	 * without being answered from an earlier call.
+	 */
+	private static void assertHandlerRanOnce()
+	{
+		Integer completedRuns = 0;
+		for(ApiCall__c apiCall : new SEL_ApiCall().findByServiceName(SERVICE_NAME))
+		{
+			if(apiCall.Status__c == SEL_ApiCall.STATUS_COMPLETED && apiCall.IsIdempotencyHit__c != true)
+			{
+				completedRuns++;
+			}
+		}
+		Assert.areEqual(1, completedRuns, 'Expected the handler to run once in all, got ' + completedRuns + ' runs');
 	}
 
 	/**

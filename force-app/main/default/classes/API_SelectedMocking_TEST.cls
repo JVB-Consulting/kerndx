@@ -18,7 +18,7 @@
  *
  * @group Web Services
  *
- * @date October 2026
+ * @date October 2026, November 2026
  */
 @SuppressWarnings('PMD.ApexUnitTestClassShouldHaveRunAs')
 @IsTest(seeAllData=false isParallel=true)
@@ -394,6 +394,33 @@ private class API_SelectedMocking_TEST
 		Assert.isTrue(handler.result.isMocked, 'Expected Mock All Inbound APIs to mock the request');
 		Assert.isTrue(readIsMockedResponse(INBOUND_SERVICE_NAME), 'Expected the saved call to be marked as mocked');
 		Assert.areEqual(MEMORY_ANSWER_BODY, handler.result.responseBody, 'Expected the registered mock answer');
+	}
+
+	/**
+	 * @description Mock All Inbound APIs is on for the user, and every inbound API is switched off. The off switch wins:
+	 * the caller gets status 400 and the switch's error, not the mock answer, and the call is saved as Aborted and not
+	 * as mocked.
+	 */
+	@IsTest
+	private static void shouldRefuseAMockedRequestWhenInboundApisAreSwitchedOffUnderMockAllInboundApis()
+	{
+		registerInboundSetting(false);
+		registerMemoryAnswer(INBOUND_SERVICE_NAME);
+		TST_Factory.newFeatureFlag(API_Inbound.FLAG_MOCK_ALL_INBOUND_APIS);
+		TST_Factory.disableAllInboundApis();
+		setupInboundRequest();
+
+		Test.startTest();
+		API_Base handler = API_Dispatcher.processInboundService(INBOUND_SERVICE_NAME);
+		Test.stopTest();
+
+		String answered = RestContext.response.responseBody?.toString();
+		Assert.areEqual(API_Base.HTTP_BAD_REQUEST, RestContext.response.statusCode, 'Expected status 400 for a refused request, got ' + RestContext.response.statusCode);
+		Assert.isFalse(answered.contains(MEMORY_ANSWER_BODY), 'Expected the caller not to get the mock answer, got ' + answered);
+		Assert.isTrue(answered.contains(API_Base.ERROR_API_DISABLED), 'Expected the answer to hold the error of the off switch, got ' + answered);
+		Assert.isFalse(handler.result.isMocked == true, 'Expected the request not to be mocked');
+		Assert.isFalse(readIsMockedResponse(INBOUND_SERVICE_NAME), 'Expected the saved call not to be marked as mocked');
+		SEL_ApiCall.assertServiceAborted(INBOUND_SERVICE_NAME, API_Base.ERROR_API_DISABLED);
 	}
 
 	/**

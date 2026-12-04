@@ -11,7 +11,7 @@
  *
  * @group Web Services
  *
- * @date February 2026, November 2026
+ * @date February 2026, December 2026
  *
  * @since 1.0
  *
@@ -22,7 +22,7 @@
  * ApiCall__c existing = new SEL_ApiCall().findByIdempotencyKey('550e8400-e29b-41d4-a716-446655440000');
  * ```
  */
-@SuppressWarnings('PMD.AvoidGlobalModifier')
+@SuppressWarnings('PMD.AvoidGlobalModifier,PMD.ExcessiveClassLength')
 global inherited sharing class SEL_ApiCall extends SEL_Base
 {
 	/**
@@ -172,6 +172,9 @@ global inherited sharing class SEL_ApiCall extends SEL_Base
 	 * call, change it and raise its API issue. They leave out the request and the response, which can each hold 131,072
 	 * characters. One run reads up to 50 calls of each kind, so with those two fields a run could pass the memory limit
 	 * of a scheduled job.
+	 *
+	 * The Reusable Data Protection field is among them, because the API issue copies it from the call (see
+	 * API_Outbound.buildOutboundFailureRecord).
 	 */
 	private static final List<SObjectField> WATCHDOG_FIELDS = new List<SObjectField>
 	{
@@ -180,6 +183,7 @@ global inherited sharing class SEL_ApiCall extends SEL_Base
 			ApiCall__c.Name,
 			ApiCall__c.NextRetry__c,
 			ApiCall__c.RequestParameters__c,
+			ApiCall__c.ReusableDataProtection__c,
 			ApiCall__c.ServiceName__c,
 			ApiCall__c.Status__c,
 			ApiCall__c.TriggeringRecordId__c
@@ -271,7 +275,7 @@ global inherited sharing class SEL_ApiCall extends SEL_Base
 	 *
 	 * @param serviceName The name of the service to filter on.
 	 *
-	 * @return List of ApiCall__c records with the specified Service__c value.
+	 * @return List of ApiCall__c records with the specified ServiceName__c value.
 	 *
 	 * @since 1.0
 	 *
@@ -502,8 +506,8 @@ global inherited sharing class SEL_ApiCall extends SEL_Base
 	 * newest first. An inbound request with a key reads them once, before it runs, to decide three things: whether a
 	 * completed call already holds the answer, whether this request is a retry of an earlier call that did not complete,
 	 * and which earlier calls may hold an open issue. A key belongs to the user who sent it: a call another user sent with
-	 * the same key is a different request, so it is never read here. A call that was itself answered from an earlier call
-	 * (IsIdempotencyHit__c) is left out, because it ran nothing.
+	 * the same key is a different request, so it is never read here. A call that repeated a completed call
+	 * (IsIdempotencyHit__c) is left out, because it ran nothing: it was answered from that call, or refused.
 	 *
 	 * A call counts as the user's call in two ways:
 	 *
@@ -516,10 +520,13 @@ global inherited sharing class SEL_ApiCall extends SEL_Base
 	 *    one of the user's requests by another person: the framework sets the link in no other way.
 	 *
 	 * The read returns at most MAXIMUM_CALLS_PER_IDEMPOTENCY_KEY calls, and only the fields those decisions need: the
-	 * user who created the call, the status, the hash of the body and the response. It ignores record sharing on purpose,
-	 * for this read only (the inbound request's check of its key, API_Inbound). ApiCall__c is Private, and a call of the
-	 * user can belong to another owner. So the answer depends only on who sent the calls, never on which calls the user
-	 * can see.
+	 * user who created the call, the status, the hash of the body, the response, and the Reusable Data Protection field.
+	 * That field says whether a masking rule hid a value in the data the framework would send again, such as that
+	 * response.
+	 *
+	 * It ignores record sharing on purpose, for this read only (the inbound request's check of its key, API_Inbound).
+	 * ApiCall__c is Private, and a call of the user can belong to another owner. So the answer depends only on who sent
+	 * the calls, never on which calls the user can see.
 	 *
 	 * @param serviceName The service the calls belong to.
 	 * @param idempotencyKey The Idempotency-Key the calls carried.
@@ -536,7 +543,14 @@ global inherited sharing class SEL_ApiCall extends SEL_Base
 		sentByTheSender.add(new QRY_Condition.FieldCondition(PREVIOUS_ATTEMPT_SENDER_FIELD, QRY_Condition.Operator.EQUALS, senderId));
 		return query
 				.bypassSharingInternal()
-				.onlyFields(new List<SObjectField> {ApiCall__c.CreatedById, ApiCall__c.IdempotencyKeyBodyHash__c, ApiCall__c.Response__c, ApiCall__c.Status__c})
+				.onlyFields(new List<SObjectField>
+				{
+						ApiCall__c.CreatedById,
+						ApiCall__c.IdempotencyKeyBodyHash__c,
+						ApiCall__c.Response__c,
+						ApiCall__c.ReusableDataProtection__c,
+						ApiCall__c.Status__c
+				})
 				.condition(ApiCall__c.ServiceName__c).equals(serviceName)
 				.condition(ApiCall__c.IdempotencyKey__c).equals(idempotencyKey)
 				.addCondition(sentByTheSender)
@@ -653,11 +667,16 @@ global inherited sharing class SEL_ApiCall extends SEL_Base
 	 * @description Finds the calls with the given ids and reads only what each call kept of its request: the address
 	 * with its query string, the HTTP method, the body, the parameters, the Idempotency-Key, the hash of the body as it
 	 * was received, whether the call failed permanently, and the user who sent it (CreatedById), because the request
-	 * run again checks its key as that user. It reads no other field: the response alone can hold
-	 * 131,072 characters, and a check of many issues would hold all of them in memory. Running an inbound issue's request
-	 * again reads the request from the issue's call through this method. Bypasses sharing rules for this one read on
-	 * purpose: ApiCall__c is Private, and a user who may run issues again sees every issue, so the read must see the call
-	 * of an issue another user's request wrote. Nothing else reads through this method.
+	 * run again checks its key as that user.
+	 *
+	 * It also reads the Reusable Data Protection field, which says whether a masking rule hid a value in that request,
+	 * so the request is never run again from a hidden value. It reads no other field: the response alone can hold
+	 * 131,072 characters, and a check of many issues would hold all of them in memory.
+	 *
+	 * Running an inbound issue's request again reads the request from the issue's call through this method. Bypasses
+	 * sharing rules for this one read on purpose: ApiCall__c is Private, and a user who may run issues again sees every
+	 * issue, so the read must see the call of an issue another user's request wrote. Nothing else reads through this
+	 * method.
 	 *
 	 * @param callIds The ids of the calls to read
 	 *
@@ -676,6 +695,7 @@ global inherited sharing class SEL_ApiCall extends SEL_Base
 						ApiCall__c.IsPermanentFailure__c,
 						ApiCall__c.RequestParameters__c,
 						ApiCall__c.Request__c,
+						ApiCall__c.ReusableDataProtection__c,
 						ApiCall__c.URL__c
 				})
 				.condition(ApiCall__c.Id).isIn(new List<Id>(callIds))
@@ -685,13 +705,19 @@ global inherited sharing class SEL_ApiCall extends SEL_Base
 
 	/**
 	 * @description Finds the calls with the given ids and reads only the small fields of the request each call kept: the
-	 * address with its query string, the Idempotency-Key, the hash of the body as it was received, and whether the call
-	 * failed permanently. It does not read the body or the parameters, which can each hold 131,072 characters. Retry
-	 * Selected and the bulk retry read the calls of every selected inbound issue through this method when they schedule
-	 * the job, so a large selection does not fill the memory a request may use; the job reads each request whole just
-	 * before it runs it (see findRequestById). Bypasses sharing rules for this one read on purpose: ApiCall__c is Private,
-	 * and a user who may run issues again sees every issue, so the read must see the call of an issue another user's
-	 * request wrote. Nothing else reads through this method.
+	 * address with its query string, the Idempotency-Key, the hash of the body as it was received, whether the call
+	 * failed permanently, and the Reusable Data Protection field, which says whether a masking rule hid a value in that
+	 * request.
+	 *
+	 * It does not read the body or the parameters, which can each hold 131,072 characters.
+	 *
+	 * Retry Selected and the bulk retry read the calls of every selected inbound issue through this method when they
+	 * schedule the job, so a large selection does not fill the memory a request may use; the job reads each request whole
+	 * just before it runs it (see findRequestById).
+	 *
+	 * Bypasses sharing rules for this one read on purpose: ApiCall__c is Private, and a user who may run issues again
+	 * sees every issue, so the read must see the call of an issue another user's request wrote. Nothing else reads
+	 * through this method.
 	 *
 	 * @param callIds The ids of the calls to read
 	 *
@@ -706,6 +732,7 @@ global inherited sharing class SEL_ApiCall extends SEL_Base
 						ApiCall__c.IdempotencyKeyBodyHash__c,
 						ApiCall__c.IdempotencyKey__c,
 						ApiCall__c.IsPermanentFailure__c,
+						ApiCall__c.ReusableDataProtection__c,
 						ApiCall__c.URL__c
 				})
 				.condition(ApiCall__c.Id).isIn(new List<Id>(callIds))
@@ -731,6 +758,91 @@ global inherited sharing class SEL_ApiCall extends SEL_Base
 		return query
 				.bypassSharingInternal()
 				.onlyFields(new List<SObjectField> {ApiCall__c.IsPermanentFailure__c})
+				.condition(ApiCall__c.Id).isIn(new List<Id>(callIds))
+				.withLimit(UTIL_Limits.soqlQueryRows().maximum())
+				.toList();
+	}
+
+	/**
+	 * @description Reads only the Reusable Data Protection field of the given calls. The framework uses it for a call that
+	 * code outside the framework handed in without that field (see UTIL_FrameworkMasker.loadReusableDataProtection). The
+	 * field says whether a masking rule hid a value in the call. It reads no text, so a long request or response is
+	 * never loaded for a call that is clean.
+	 *
+	 * The read runs in system mode, so it ignores the running user's object and field permissions.
+	 *
+	 * It also bypasses sharing rules for this one read on purpose: ApiCall__c is Private, and a call another user wrote
+	 * must still be found. Without the bypass, such a call would be missing from the answer, and the framework would
+	 * treat it as a call whose row is gone, as if a value was hidden in it.
+	 *
+	 * @param callIds The ids of the calls to read
+	 *
+	 * @return The calls found, each with its id and that field only
+	 */
+	public List<ApiCall__c> findReusableDataProtectionById(Set<Id> callIds)
+	{
+		return query
+				.bypassSharingInternal()
+				.onlyFields(new List<SObjectField> {ApiCall__c.ReusableDataProtection__c})
+				.condition(ApiCall__c.Id).isIn(new List<Id>(callIds))
+				.withLimit(UTIL_Limits.soqlQueryRows().maximum())
+				.toList();
+	}
+
+	/**
+	 * @description Reads only the texts you name of the given calls: any of the request parameters, the address and the
+	 * response. The framework uses it for a call that code outside the framework handed in with its Reusable Data
+	 * Protection field never set, whose stored row says a masking rule hid a value (see
+	 * UTIL_FrameworkMasker.loadReusableDataProtection).
+	 *
+	 * This method only reads. The framework compares the texts the call carries with the texts it returns. The method
+	 * reads only the texts you name, because each can hold 131,072 characters.
+	 *
+	 * The read runs in system mode, so it ignores the running user's object and field permissions.
+	 *
+	 * It also bypasses sharing rules for this one read on purpose: ApiCall__c is Private, and a call another user wrote
+	 * must still be found. Without the bypass, such a call would be missing from the answer, and the framework would
+	 * treat it as a call whose row is gone, as if a value was hidden in it.
+	 *
+	 * @param callIds The ids of the calls to read
+	 * @param textFields The text fields to read
+	 *
+	 * @return The calls found, each with its id and the text fields asked for only
+	 */
+	public List<ApiCall__c> findWorkingTextsById(Set<Id> callIds, List<SObjectField> textFields)
+	{
+		return query
+				.bypassSharingInternal()
+				.onlyFields(textFields)
+				.condition(ApiCall__c.Id).isIn(new List<Id>(callIds))
+				.withLimit(UTIL_Limits.soqlQueryRows().maximum())
+				.toList();
+	}
+
+	/**
+	 * @description Reads only the Hidden Request Parameters field of the given calls. When a masking rule hid a value
+	 * in a call's request parameters, this field holds the real parameters, encrypted, so the call can still be sent.
+	 *
+	 * The framework reads it for calls handed in without it (see UTIL_FrameworkMasker.loadReusableDataProtection and
+	 * SVC_EncryptedValue.readRealText). The standard fields of this selector leave it out, because it can hold 131,072
+	 * characters.
+	 *
+	 * The read runs in system mode, so it ignores the running user's object and field permissions: users are not given
+	 * access to this field.
+	 *
+	 * It also bypasses sharing rules for this one read on purpose: ApiCall__c is Private, and a job or a flow can run as a
+	 * user who cannot see the call. Without the bypass, the call would seem to have no encrypted text, and a value that
+	 * can still be used would be refused.
+	 *
+	 * @param callIds The ids of the calls to read
+	 *
+	 * @return The calls found, each with its id and that field only
+	 */
+	public List<ApiCall__c> findEncryptedFieldsById(Set<Id> callIds)
+	{
+		return query
+				.bypassSharingInternal()
+				.onlyFields(new List<SObjectField> {ApiCall__c.HiddenRequestParameters__c})
 				.condition(ApiCall__c.Id).isIn(new List<Id>(callIds))
 				.withLimit(UTIL_Limits.soqlQueryRows().maximum())
 				.toList();

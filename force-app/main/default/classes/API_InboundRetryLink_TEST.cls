@@ -418,6 +418,33 @@ private class API_InboundRetryLink_TEST
 	}
 
 	/**
+	 * @description A request with a key fails and writes an issue. Every inbound API is then switched off, and the caller
+	 * sends the same body with the same key again. The request is refused, and it is recorded as a refused request
+	 * always is: its call is Aborted, links to the failed call, is not marked as a repeat (no completed call holds an
+	 * answer), and writes no second issue, because the failed call already holds an open one.
+	 */
+	@IsTest
+	private static void shouldKeepTheLinkAndTheSingleIssueOfARefusedRetry()
+	{
+		registerSetting(SERVICE_NAME, null);
+		String body = buildBody();
+		String idempotencyKey = UTIL_Random.randomUUID();
+		ApiCall__c failedCall = runFailingRequest(SERVICE_NAME, body, idempotencyKey);
+		ApiIssue__c openIssue = findOneIssue();
+		TST_Factory.disableAllInboundApis();
+
+		Test.startTest();
+		ApiCall__c refusedCall = runRequest(SERVICE_NAME, body, idempotencyKey);
+		Test.stopTest();
+
+		Assert.areEqual(SEL_ApiCall.STATUS_ABORTED, refusedCall.Status__c, 'Expected the retry to be refused, got ' + refusedCall.Status__c);
+		Assert.areEqual(failedCall.Id, refusedCall.PreviousAttempt__c, 'Expected the refused retry to link to the failed call, got ' + refusedCall.PreviousAttempt__c);
+		Assert.isFalse(refusedCall.IsIdempotencyHit__c, 'Expected the refused retry not to be marked as a repeat');
+		Assert.areEqual(openIssue.Id, findOneIssue().Id, 'Expected the one issue to stay the issue of the failed call');
+		assertIssueOpen(openIssue.Id);
+	}
+
+	/**
 	 * @description A request with a key fails while it is handled, and the service's own error handling then throws. The
 	 * framework then writes the issue without the service's code. An earlier call of the same request already holds an
 	 * open issue, so this failure writes no second one there either.

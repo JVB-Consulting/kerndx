@@ -11,7 +11,7 @@
  *
  * @group Web Services
  *
- * @date February 2026, November 2026
+ * @date February 2026, December 2026
  *
  * @since 1.0
  *
@@ -155,6 +155,14 @@ global inherited sharing class API_Dispatcher
 	 * @description Processes a list of API callout requests by executing multiple web service handlers.
 	 * Manages batch processing, commits successful transactions, and logs failures for retries.
 	 *
+	 * First, for each saved call handed in without them, the method reads from the saved row the Reusable Data Protection
+	 * field (the field that says a masking rule hid a value in data the framework sends again) and, for a call whose field
+	 * says Encrypted, the encrypted copy of the hidden value, with queries that ignore the running user's permissions and
+	 * record sharing. It may put the field on the call you handed in, in memory, and it refuses a call whose saved row is
+	 * gone.
+	 *
+	 * The Data Masking guide gives the full rules, under "What does the field not tell you?".
+	 *
 	 * @param apiCalls A list of `ApiCall__c` records representing API calls to process.
 	 *
 	 * @return A list of `API_Base` handlers that successfully processed the requests.
@@ -163,12 +171,18 @@ global inherited sharing class API_Dispatcher
 	 *
 	 * @example
 	 * ```apex
-	 * List<ApiCall__c> apiCalls = [SELECT Id, Service__c FROM ApiCall__c WHERE Status__c = 'Pending'];
+	 * // The selector reads every field execute needs, ServiceName__c and LoggerContext__c among them.
+	 * List<ApiCall__c> apiCalls = new SEL_ApiCall().query
+	 *     .condition(ApiCall__c.ServiceName__c).equals('MyExternalService')
+	 *     .andCondition(ApiCall__c.Status__c).equals('Queued')
+	 *     .toList();
 	 * List<API_Base> handlers = API_Dispatcher.execute(apiCalls);
 	 * ```
 	 */
 	global static List<API_Base> execute(List<ApiCall__c> apiCalls)
 	{
+		UTIL_FrameworkMasker.loadReusableDataProtection(apiCalls);
+
 		List<API_Base> apiHandlers = new List<API_Base>();
 		List<API_Base> handlersToCommit = new List<API_Base>();
 		DML_Transaction unitOfWork = new DML_Transaction();
@@ -493,13 +507,15 @@ global inherited sharing class API_Dispatcher
 
 	/**
 	 * @description Records an inbound call whose handler's error handling threw. First the call gets its key, the hash
-	 * of its body and its permanent failure marker (see API_Inbound.recordRequestDetailsWithoutTheHandler), so a call
-	 * like this is never run again after a permanent failure and can still prove its stored body is an exact copy. Then,
-	 * when the issue step did not run before the throw, the issue is registered. It is built by
-	 * API_Inbound.buildInboundFailureRecord, which keeps the same rules as the handler: no issue when Log Issues is off,
-	 * none for a key reused with another body, and none when an earlier call with the same key already holds an open
-	 * issue. Both methods run none of the handler's own code. The first only reads fields; the second makes at most one
-	 * read, which checks the query limit first and catches its own errors. So they cannot throw the way the handler did.
+	 * of its body, whether it repeated a completed call of its key, and its permanent failure marker (see
+	 * API_Inbound.recordRequestDetailsWithoutTheHandler). So a call like this is never run again after a permanent
+	 * failure, can still prove its stored body is an exact copy, and, when it repeated a completed call, is still left
+	 * out of the read of the key. Then, when the issue step did not run before the throw, the issue is registered. It is
+	 * built by API_Inbound.buildInboundFailureRecord, which keeps the same rules as the handler: no issue when Log Issues
+	 * is off, none for a refused repeat of a completed call (a key reused with another body, or a repeat while the API is
+	 * switched off), and none when an earlier call with the same key already holds an open issue. Both methods run none
+	 * of the handler's own code. The first only reads fields; the second makes at most one read, which checks the query
+	 * limit first and catches its own errors. So they cannot throw the way the handler did.
 	 * An outbound call gets nothing here.
 	 *
 	 * @param handler The handler whose error handling threw.

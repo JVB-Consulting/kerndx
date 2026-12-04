@@ -2,8 +2,8 @@
 <CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
     <fullName>IsIdempotencyHit__c</fullName>
     <defaultValue>false</defaultValue>
-    <description>Indicates the response was returned from a previous API call with the same idempotency key, without re-executing the handler. Set automatically when an inbound request matches an existing idempotency key on a completed ApiCall__c record.</description>
-    <inlineHelpText>When checked, the response was returned from a previously completed call — the handler was not re-executed.</inlineHelpText>
+    <description>Ticked when an inbound request repeated a completed call with the same idempotency key, so the handler did not run again. The request was then answered with the stored response of that call, or with status 409 when its body was different, or, while the API was switched off, it was refused. A ticked call is left out when the framework looks for earlier calls with the key.</description>
+    <inlineHelpText>Ticked when the request repeated a completed call with the same key. It got the stored response, or status 409 when its body was different, or it was refused while the API was switched off. The handler did not run again.</inlineHelpText>
     <label>Is Idempotency Hit</label>
     <trackFeedHistory>false</trackFeedHistory>
     <trackHistory>true</trackHistory>

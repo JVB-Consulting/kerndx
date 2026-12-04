@@ -12,7 +12,7 @@
  *
  * @group Web Services
  *
- * @date February 2026, November 2026
+ * @date February 2026, December 2026
  *
  * @since 1.0
  *
@@ -126,13 +126,26 @@ global abstract inherited sharing class API_Base extends DML_Transaction
 	private Boolean hasLastCommitAttemptFailed = false;
 
 	/**
-	 * @description The exception that API_Base.performValidation caught while it checked the call, for example one that
-	 * getValidationErrors() threw. Null when those checks threw nothing. The extra outbound checks in
-	 * API_Outbound.performValidation never set it. It is kept apart from lastFailure, because the
-	 * outbound retry decision reads lastFailure and a call that failed its checks must never be retried. Each direction
-	 * reads it to mark the call as a permanent failure when isPermanentFailure says the exception is one.
+	 * @description The exception that the framework's checks of the call caught, for example one that
+	 * getValidationErrors() threw. Those checks run in API_Base.performValidation and, for an incoming call, earlier in
+	 * isRefusedByAnOffSwitch, when the off switches are read. Null when those checks threw nothing. The extra outbound
+	 * checks in API_Outbound.performValidation never set it. It is kept apart from lastFailure, because the outbound
+	 * retry decision reads lastFailure and a call that failed its checks must never be retried. Each direction reads it
+	 * to mark the call as a permanent failure when isPermanentFailure says the exception is one.
 	 */
 	protected Exception validationFailure;
+
+	/**
+	 * @description True once the off switches of this call were read without an error (see findOffSwitchError). The
+	 * answer is then kept in offSwitchError, so the switches are read only once for each call.
+	 */
+	private Boolean hasReadOffSwitches = false;
+
+	/**
+	 * @description The error text of the first off switch that is on for this call, or null when none is on. It holds
+	 * the answer only once hasReadOffSwitches is true.
+	 */
+	private String offSwitchError;
 
 	/**
 	 * @description The payload fields of the call record, in the order their files are made: the request body, the
@@ -730,11 +743,18 @@ global abstract inherited sharing class API_Base extends DML_Transaction
 	 * record, the `ApiIssue__c` record created on a failure, and the `ContentVersion` attachments. These saves must
 	 * succeed whether or not the running user has create, read, update and delete access to those framework objects.
 	 * Without this setting, the audit trail would silently disappear whenever a service runs as a user who is not an
-	 * administrator and has no access to `ApiCall__c`. A service whose `onSuccess()` or `populate()` code must save
-	 * records with the running user's permissions does so in its own transaction, through
+	 * administrator and has no access to `ApiCall__c`.
+	 *
+	 * A service that must save records with the running user's permissions does so in its own transaction, through
 	 * `DML_Builder.newTransaction().withUserMode()...execute()`, instead of registering the records with this inherited
-	 * unit of work. The unit of work also tries a commit again once when the platform refuses it for a row lock, so a
-	 * lock while saving a successful call's records never sends the call again.
+	 * unit of work. An inbound service makes that save in `onSuccess()`.
+	 *
+	 * An outbound service makes that save in `onDMLFinished()`, after `super.onDMLFinished()`, because that method runs
+	 * only after every call of a queued job has been sent. The same save in `onSuccess()` comes before the next call is
+	 * sent, so every later call of the job fails with "You have uncommitted work pending".
+	 *
+	 * The unit of work also tries a commit again once when the platform refuses it for a row lock, so a lock while
+	 * saving a successful call's records never sends the call again.
 	 */
 	@SuppressWarnings('ApexUnusedDeclaration,RedundantSuppression')
 	public API_Base()
@@ -920,6 +940,10 @@ global abstract inherited sharing class API_Base extends DML_Transaction
 	 * A field that holds anything else (the trigger's masked text, or a text another step wrote) is left as it is.
 	 * Nothing happens while masking is switched off.
 	 *
+	 * When the whole masked text differs from the raw payload, a rule hid a value, so the call's Reusable Data Protection
+	 * field is set on the call in memory too (see UTIL_FrameworkMasker.setReusableDataProtection). The call's direction is
+	 * taken from this handler (see isInboundHandler).
+	 *
 	 * @param field The payload field.
 	 * @param rawValue The raw payload, never empty.
 	 * @param wholeMaskedText The whole masked text of the raw payload.
@@ -936,6 +960,22 @@ global abstract inherited sharing class API_Base extends DML_Transaction
 		apiCall.put(field, fieldText);
 		UTIL_FrameworkMasker.registerMaskedFieldText(field, callerClassName, fieldText);
 		maskedPayloadsByField.put(field, new MaskedPayload(rawValue, fieldText, null));
+		if(!rawValue.equals(wholeMaskedText))
+		{
+			UTIL_FrameworkMasker.setReusableDataProtection(apiCall, field, isInboundHandler());
+		}
+	}
+
+	/**
+	 * @description Checks whether this handler serves an inbound API (it extends API_Inbound). Every other handler is
+	 * outbound. The masking steps of this class take the call's direction from the handler, not from the call: code may
+	 * hand the framework a call it read with its own query, and that query may have left the direction out.
+	 *
+	 * @return True when this handler is an inbound handler
+	 */
+	private Boolean isInboundHandler()
+	{
+		return this instanceof API_Inbound;
 	}
 
 	/**
@@ -958,18 +998,46 @@ global abstract inherited sharing class API_Base extends DML_Transaction
 	 * so they are never masked for a file. The one exception is while simulateStoreToFile is on, when a test wants a
 	 * file for every payload, empty parameters included.
 	 *
+	 * A call sent from a kept value (its real parameters were kept encrypted on the record) gets the mask it was stored
+	 * with in place of the parameters it sent (see findNotedRequestParametersMask). So the call's field and the file for
+	 * a long payload both get the mask, and a later save neither changes the parameters nor keeps them again.
+	 *
 	 * @return The raw text of each payload field; a payload the call does not have is null.
 	 */
 	private Map<SObjectField, String> buildRawPayloadsByField()
 	{
-		String parameters = inputs.serialize();
+		String serializedParameters = simulateStoreToFile ? inputs.serialize() : serializeRequestParameters();
 		return new Map<SObjectField, String>
 		{
 				ApiCall__c.Request__c => result.requestBody,
 				ApiCall__c.Response__c => result.responseBody,
 				ApiCall__c.URL__c => result.url,
-				ApiCall__c.RequestParameters__c => UTIL_String.EMPTY_JSON_RESPONSE.equals(parameters) && !simulateStoreToFile ? null : parameters
+				ApiCall__c.RequestParameters__c => findNotedRequestParametersMask() ?? serializedParameters
 		};
+	}
+
+	/**
+	 * @description Finds the mask to write back in place of the request parameters, for a call that was sent from a
+	 * kept value: a value a masking rule hid, whose real text was kept encrypted on the call. This base class keeps no
+	 * such value, so it answers null, and the parameters the handler serialised are written back. API_Outbound answers
+	 * the mask its call held when the handler started.
+	 *
+	 * @return The mask to write back, or null to write back the serialised parameters.
+	 */
+	public virtual String findNotedRequestParametersMask()
+	{
+		return null;
+	}
+
+	/**
+	 * @description Serialises this handler's request parameters, where empty parameters ({}) count as no parameters.
+	 *
+	 * @return The serialised parameters, or null when there are none.
+	 */
+	public String serializeRequestParameters()
+	{
+		String parameters = inputs.serialize();
+		return UTIL_String.EMPTY_JSON_RESPONSE.equals(parameters) ? null : parameters;
 	}
 
 	/**
@@ -1400,20 +1468,15 @@ global abstract inherited sharing class API_Base extends DML_Transaction
 	}
 
 	/**
-	 * @description Checks if the API is disabled for the current user.
-	 * Override to add custom disable logic.
+	 * @description Checks whether every API is switched off for the current user, through the `DisableAllAPIs` feature
+	 * flag. `API_Inbound` and `API_Outbound` add the flag that switches off every API of their direction.
+	 * A service that extends `API_Inbound` or `API_Outbound` cannot override this method. To switch one service off,
+	 * untick `IsActive__c` on its `ApiSetting__mdt` record, or set a `RequiredFeatureFlag__c` or `BypassFeatureFlag__c`
+	 * on that record.
 	 *
-	 * @return Boolean True if the API is disabled, otherwise false.
+	 * @return True if the API is switched off, otherwise false.
 	 *
 	 * @since 1.0
-	 *
-	 * @example
-	 * ```apex
-	 * global override Boolean isDisabled()
-	 * {
-	 *     return super.isDisabled() || customDisableCheck();
-	 * }
-	 * ```
 	 */
 	global protected virtual Boolean isDisabled()
 	{
@@ -1522,44 +1585,126 @@ global abstract inherited sharing class API_Base extends DML_Transaction
 	}
 
 	/**
-	 * @description Performs framework-level validation (disabled check, subscriber validation).
-	 * Subclasses (API_Outbound, API_Inbound) override to add their own validation. An exception thrown by the checks in
-	 * this method, getValidationErrors() among them, aborts the call and is kept in validationFailure. The extra checks
-	 * an override makes do not set validationFailure: API_Outbound.performValidation (the triggering record, the
-	 * required inputs, the setting and the circuit breaker) catches its own exception and leaves the field null.
+	 * @description Finds the first off switch that is on for this call and gives its error text. There are four off
+	 * switches, checked in this order:
+	 *
+	 * 1. isDisabled() says the API is switched off: the Disable All APIs flag, or the flag that switches off every API
+	 *    of the call's direction.
+	 * 2. The Is Active box of the service's API Setting is not ticked.
+	 * 3. The Required Feature Flag of the setting is off.
+	 * 4. The Bypass Feature Flag of the setting is on.
+	 *
+	 * The switches are read once for each call, and the answer is kept. So isDisabled() runs once, however often the
+	 * answer is asked for. When reading them throws, nothing is kept and the exception reaches the caller.
+	 *
+	 * performValidation() asks for the answer. An incoming call asks earlier too, through isRefusedByAnOffSwitch, before
+	 * it can answer from an earlier call or from a mock (see API_Inbound.process).
+	 *
+	 * @return The error text of the first off switch that is on, or null when every switch lets the call run.
+	 */
+	private String findOffSwitchError()
+	{
+		if(!hasReadOffSwitches)
+		{
+			offSwitchError = readOffSwitchError();
+			hasReadOffSwitches = true;
+		}
+
+		return offSwitchError;
+	}
+
+	/**
+	 * @description Reads the four off switches of this call, in the order findOffSwitchError lists them, and stops at
+	 * the first one that is on.
+	 *
+	 * @return The error text of the first off switch that is on, or null when none is on.
+	 */
+	private String readOffSwitchError()
+	{
+		if(isDisabled())
+		{
+			return ERROR_API_DISABLED;
+		}
+
+		if(setting != null && !setting.IsActive__c)
+		{
+			return ERROR_API_INACTIVE;
+		}
+
+		if(setting?.RequiredFeatureFlag__c != null && !UTIL_FeatureFlag.isEnabled(setting.RequiredFeatureFlag__r?.DeveloperName))
+		{
+			return String.format(ERROR_REQUIRED_CONDITION_NOT_MET, new List<String> {setting.RequiredFeatureFlag__r?.DeveloperName});
+		}
+
+		if(setting?.BypassFeatureFlag__c != null && UTIL_FeatureFlag.isEnabled(setting.BypassFeatureFlag__r?.DeveloperName))
+		{
+			return String.format(ERROR_API_BYPASSED, new List<String> {setting.BypassFeatureFlag__r?.DeveloperName});
+		}
+
+		return null;
+	}
+
+	/**
+	 * @description Performs framework-level validation: the off switches (see findOffSwitchError), then the service's
+	 * own checks (getValidationErrors), which run only when no off switch is on.
+	 * Subclasses (API_Outbound, API_Inbound) override to add their own validation.
+	 *
+	 * An exception thrown by the checks in this method, getValidationErrors() among them, aborts the call and is kept in
+	 * validationFailure. The extra checks an override makes do not set validationFailure: API_Outbound.performValidation
+	 * (the triggering record, the required inputs, the setting and the circuit breaker) catches its own exception and
+	 * leaves the field null.
 	 *
 	 * @return Boolean True if the request should be aborted, otherwise false.
 	 */
 	protected virtual Boolean performValidation()
 	{
+		return performFrameworkChecks(true);
+	}
+
+	/**
+	 * @description Checks whether an off switch refuses this call (see findOffSwitchError). When one is on, its error text
+	 * is added to the call's errors.
+	 *
+	 * An exception thrown while the switches are read is handled as performValidation() handles one: it is kept in
+	 * validationFailure and passed to handleError, and the call is refused. The service's own checks (getValidationErrors)
+	 * do not run here.
+	 *
+	 * An incoming call uses it before it can answer from an earlier call or from a mock, so a switched-off service sends
+	 * neither (see API_Inbound.process). The switches are read once for each call, so a later performValidation() does
+	 * not read them again.
+	 *
+	 * Call it once for each request. The answer of the switches is kept, but each call of this method adds the switch's
+	 * error text to the call's errors again. A read that throws keeps nothing, so a second call reads the switches again
+	 * and passes the new exception to handleError too.
+	 *
+	 * @return True when an off switch is on, or when reading the switches threw.
+	 */
+	protected Boolean isRefusedByAnOffSwitch()
+	{
+		return performFrameworkChecks(false);
+	}
+
+	/**
+	 * @description Runs the checks of the call that the framework makes: the off switches first (see findOffSwitchError),
+	 * then, when asked and no off switch is on, the service's own checks (getValidationErrors). An error found is added to
+	 * the call's errors. An exception thrown by these checks is kept in validationFailure and passed to handleError.
+	 *
+	 * @param includeServiceChecks True to run the service's own checks when no off switch is on.
+	 *
+	 * @return True when the call must be refused.
+	 */
+	private Boolean performFrameworkChecks(Boolean includeServiceChecks)
+	{
 		Boolean mustAbort = false;
 		try
 		{
-			if(isDisabled())
+			String switchedOffError = findOffSwitchError();
+			if(switchedOffError != null)
 			{
-				result.errors.add(ERROR_API_DISABLED);
+				result.errors.add(switchedOffError);
 				mustAbort = true;
 			}
-
-			if(!mustAbort && setting != null && !setting.IsActive__c)
-			{
-				result.errors.add(ERROR_API_INACTIVE);
-				mustAbort = true;
-			}
-
-			if(!mustAbort && setting?.RequiredFeatureFlag__c != null && !UTIL_FeatureFlag.isEnabled(setting.RequiredFeatureFlag__r?.DeveloperName))
-			{
-				result.errors.add(String.format(ERROR_REQUIRED_CONDITION_NOT_MET, new List<String> {setting.RequiredFeatureFlag__r?.DeveloperName}));
-				mustAbort = true;
-			}
-
-			if(!mustAbort && setting?.BypassFeatureFlag__c != null && UTIL_FeatureFlag.isEnabled(setting.BypassFeatureFlag__r?.DeveloperName))
-			{
-				result.errors.add(String.format(ERROR_API_BYPASSED, new List<String> {setting.BypassFeatureFlag__r?.DeveloperName}));
-				mustAbort = true;
-			}
-
-			if(!mustAbort)
+			else if(includeServiceChecks)
 			{
 				List<String> subscriberErrors = getValidationErrors();
 				if(!subscriberErrors.isEmpty())
@@ -1601,6 +1746,10 @@ global abstract inherited sharing class API_Base extends DML_Transaction
 	 * @description Registers database changes after a successful call.
 	 * Records you register here are saved in system mode, so the running user's object and field permissions are not checked.
 	 * To save with the user's permissions, use `DML_Builder.newTransaction().withUserMode()` in its own transaction.
+	 *
+	 * In an inbound service, make that save here. In an outbound service, never make it here: it would come before the
+	 * next call of a queued job is sent, and every later call of the job would fail. Make it in onDMLFinished() instead,
+	 * after super.onDMLFinished().
 	 *
 	 * @since 1.0
 	 *
@@ -1666,6 +1815,10 @@ global abstract inherited sharing class API_Base extends DML_Transaction
 	 *    maskedPayloadsByField. createRelatedContentVersions saves the whole text in a file.
 	 * 4. The text written to the field is registered with the masker for this field and caller, so the trigger leaves
 	 *    it as it is on the insert and on the update after the callout.
+	 * 5. When the whole masked text differs from the raw payload, a rule hid a value, and the call's Reusable Data
+	 *    Protection field is set on the call in memory (see UTIL_FrameworkMasker.setReusableDataProtection). Both texts
+	 *    are compared whole, before either is cut to the field's length, so a payload that is only cut is not counted.
+	 *    The call's direction is taken from this handler (see isInboundHandler).
 	 *
 	 * When this handler already masked the same raw payload for this field, here or in the file step, the kept field
 	 * text is written and nothing is masked again: the inbound commit writes the call details before and after its
@@ -1708,6 +1861,10 @@ global abstract inherited sharing class API_Base extends DML_Transaction
 		maskedPayloadsByField.put(field, new MaskedPayload(rawValue, fieldText, isLongerThanField(wholeMaskedText, field) ? wholeMaskedText : null));
 		apiCall.put(field, fieldText);
 		UTIL_FrameworkMasker.registerMaskedFieldText(field, callerClassName, fieldText);
+		if(!rawValue.equals(wholeMaskedText))
+		{
+			UTIL_FrameworkMasker.setReusableDataProtection(apiCall, field, isInboundHandler());
+		}
 	}
 
 	/**
@@ -1785,6 +1942,19 @@ global abstract inherited sharing class API_Base extends DML_Transaction
 	 * override this method. Your override must call super.onDMLFinished() first. If it does not, the second save sends
 	 * the whole call record again.
 	 *
+	 * In an outbound service, this is the place to save records with the running user's permissions, in their own
+	 * transaction. This method runs once for each call, but only after every call of a queued job has been sent, so the
+	 * save does not stop the later calls.
+	 *
+	 * It also runs for a call that got an error answer: if you save only for a good call, check result.isSuccess first.
+	 * Each such save uses 2 save statements (DML statements) for each call: one to mark the point it can go back to, and
+	 * one for the write.
+	 *
+	 * If the running user may not be allowed to save the record, catch the exception the save throws and log it with
+	 * LOG_Builder. Otherwise the call is marked Failed, though it was sent and answered. If Log Issues is on, the call
+	 * also gets an open issue that says the other system may have acted. If Retry Issues is on, a person who presses
+	 * Retry on that issue sends the call again.
+	 *
 	 * @since 1.9
 	 *
 	 * @example
@@ -1793,6 +1963,18 @@ global abstract inherited sharing class API_Base extends DML_Transaction
 	 * {
 	 *     super.onDMLFinished();
 	 *     // your own work, after the commit has written its records
+	 *     if(result.isSuccess)
+	 *     {
+	 *         Task newTask = new Task(Subject = 'Follow up on the call');
+	 *         try
+	 *         {
+	 *             DML_Builder.newTransaction().withUserMode().doInsert(newTask).execute();
+	 *         }
+	 *         catch(Exception error)
+	 *         {
+	 *             LOG_Builder.build().error(error).emit();
+	 *         }
+	 *     }
 	 * }
 	 * ```
 	 */

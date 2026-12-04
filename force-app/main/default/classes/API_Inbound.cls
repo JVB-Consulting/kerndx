@@ -86,6 +86,20 @@ global virtual inherited sharing class API_Inbound extends API_Base
 	private static final String WARNING_NO_ROOM_TO_RESOLVE_ISSUES = 'No query or save is left to resolve the issues of earlier calls, so they stay open';
 
 	/**
+	 * @description The error text of the status 409 answer to a repeat whose key was first used with another body. The
+	 * caller is a system, not a person, so the text is not a Custom Label.
+	 */
+	private static final String BODY_CONFLICT_MESSAGE = 'Idempotency-Key reused with different request body';
+
+	/**
+	 * @description The error text of the status 409 answer to a repeat whose completed call holds a value a masking rule
+	 * hid. The stored response may hold the rule's replacement text instead of the real value, so it is not sent again.
+	 * The caller is a system, not a person, so the text is not a Custom Label.
+	 */
+	private static final String HIDDEN_VALUE_CONFLICT_MESSAGE =
+			'The earlier response for this Idempotency-Key cannot be sent again, because a masking rule hid a value in the stored call.';
+
+	/**
 	 * @description Set this static variable to true to generate an exception during unit test to test exception handling behaviour for inbound APIs.
 	 */
 	@TestVisible
@@ -97,16 +111,24 @@ global virtual inherited sharing class API_Inbound extends API_Base
 	private String idempotencyKey;
 
 	/**
-	 * @description Whether this request was an idempotency duplicate that returned a cached response.
+	 * @description Whether this request repeated a completed call of its Idempotency-Key and was answered from that call:
+	 * with its stored response (status 200), or with status 409 because the body was another one or a masking rule hid a
+	 * value in that call (see checkIdempotency). The request then does not run.
+	 *
+	 * A repeat refused by an off switch gets nothing from that call, so this stays false (see isRefusedRepeat).
 	 */
 	private Boolean isIdempotencyHit = false;
 
 	/**
-	 * @description Whether this request reused an Idempotency-Key with a body other than the one the completed call of that
-	 * key received. Such a request is refused with status 409, and it writes no issue: the caller sent a different
-	 * request under a key that is already used, so there is nothing to run again.
+	 * @description Whether this request repeated a completed call of its Idempotency-Key and was refused. That happens in
+	 * three ways: the request reused the key with a body other than the one the completed call received (status 409), a
+	 * masking rule hid a value in the completed call (status 409), or an off switch is on for the service (status 400).
+	 *
+	 * Such a request writes no issue: the work of the request was done when the completed call ran, or the caller sent a
+	 * different request under a key that is already used, so there is nothing to run again. Its call is marked as a
+	 * repeat (IsIdempotencyHit__c), so the read of the key leaves it out.
 	 */
-	private Boolean isKeyReusedWithAnotherBody = false;
+	private Boolean isRefusedRepeat = false;
 
 	/**
 	 * @description Whether this request has an earlier call that did not complete. Two calls are of the same request when
@@ -295,19 +317,15 @@ global virtual inherited sharing class API_Inbound extends API_Base
 	}
 
 	/**
-	 * @description Checks custom settings to determine if the API has been disabled for the current user.
+	 * @description Checks whether inbound APIs are switched off for the current user: the `DisableAllAPIs` feature flag,
+	 * or the `DisableAllInboundAPIs` flag.
+	 * A service that extends `API_Inbound` or `API_Outbound` cannot override this method. To switch one service off,
+	 * untick `IsActive__c` on its `ApiSetting__mdt` record, or set a `RequiredFeatureFlag__c` or `BypassFeatureFlag__c`
+	 * on that record.
 	 *
-	 * @return True if the API is disabled, false otherwise.
+	 * @return True if the API is switched off, false otherwise.
 	 *
 	 * @since 1.0
-	 *
-	 * @example
-	 * ```apex
-	 * global override Boolean isDisabled()
-	 * {
-	 *     return super.isDisabled() || customDisableCheck();
-	 * }
-	 * ```
 	 */
 	global protected override Boolean isDisabled()
 	{
@@ -578,7 +596,20 @@ global virtual inherited sharing class API_Inbound extends API_Base
 
 	/**
 	 * @description Manages the inbound request and logs the result of the call.
-	 * Processes the request and determines whether to complete or abort it.
+	 * Processes the request and determines whether to complete or abort it. The steps run in this order:
+	 *
+	 * 1. The off switches are read once (see API_Base.isRefusedByAnOffSwitch).
+	 * 2. The earlier calls of the request's Idempotency-Key are read (see checkIdempotency). When the service is on and a
+	 *    completed call holds the answer, that answer is sent and the request stops here.
+	 * 3. When the service is on and mocking is on for it (see shouldMock), the mock answer is sent and the request stops
+	 *    here.
+	 * 4. A request an off switch refuses, or one the service's own checks refuse (see API_Base.performValidation), gets
+	 *    status 400 with the errors and is saved as Aborted.
+	 * 5. Otherwise the request runs.
+	 *
+	 * So a switched-off service sends no stored answer and no mock answer: steps 2 and 3 answer only when no off switch is
+	 * on. Step 2 still reads the earlier calls while the service is off, so a refused request keeps its key, its link to
+	 * the earlier attempt it retries, and the rule that a request writes no second open issue.
 	 *
 	 * @param apiCall The apiCall that will record the activity of the web service object.
 	 *
@@ -597,19 +628,21 @@ global virtual inherited sharing class API_Inbound extends API_Base
 		extractTraceContext();
 		LOG_Builder.setCorrelationId(currentOrNewTraceContext().traceId);
 
-		if(checkIdempotency())
+		Boolean isSwitchedOff = isRefusedByAnOffSwitch();
+
+		if(checkIdempotency(isSwitchedOff))
 		{
 			setApiCallDetails();
 			return;
 		}
 
-		if(shouldMock())
+		if(!isSwitchedOff && shouldMock())
 		{
 			applyMockResult(API_MockFactory.getInboundMock(getServiceName(), setting?.DeveloperName, result.requestBody));
 			return;
 		}
 
-		if(performValidation())
+		if(isSwitchedOff || performValidation())
 		{
 			result.isAborted = true;
 			result.statusCode = String.valueOf(API_Base.HTTP_BAD_REQUEST);
@@ -761,22 +794,34 @@ global virtual inherited sharing class API_Inbound extends API_Base
 	 * user who sent it, so a call another user sent with the same key is never read: this request is never answered from
 	 * it, never linked to it and never resolves its issues. The read decides:
 	 *
-	 * 1. When one of them completed, the request does not run. If the body's SHA-256 hash matches the completed call's
-	 *    IdempotencyKeyBodyHash__c, or that call has no hash, the stored response is returned with status 200. If the
-	 *    hashes differ, status 409 is returned with a JSON body that holds the completed call's Id, because the caller
-	 *    sent another request under a key that is already used.
-	 * 2. Otherwise the request runs. The calls that did not complete are the earlier attempts of the request (see
-	 *    hasEarlierAttempts). The newest of them that the sender created and that received the same body is the call
-	 *    this request retries (see previousAttemptId). A call that another person created when they ran the request
-	 *    again is never chosen, so a link never points at a call of another user.
+	 * 1. When one of them completed, the request does not run, and the first of these that applies happens:
+	 *    - An off switch is on for the service: nothing is answered here. The request is refused afterwards with status
+	 *      400 and the switch's error, as any request to a switched-off service is (see process). Its call is still
+	 *      marked as a repeat (see isRefusedRepeat). So the read of the key keeps leaving it out, and the completed call
+	 *      stays among the newest calls that read returns.
+	 *    - The body's SHA-256 hash differs from the completed call's IdempotencyKeyBodyHash__c: status 409 is returned
+	 *      with a JSON body that holds the completed call's Id, because the caller sent another request under a key that
+	 *      is already used.
+	 *    - The completed call's Reusable Data Protection field is not blank: a masking rule hid a value in the data the
+	 *      call keeps. Its stored response may hold the rule's replacement text instead of the real value, so it is not
+	 *      sent (see UTIL_FrameworkMasker.readWorkingFieldValue). Status 409 is returned with a JSON body that says so
+	 *      and holds the completed call's Id.
+	 *    - Otherwise (the hashes match, or the completed call has no hash), the stored response is returned with status
+	 *      200.
+	 * 2. Otherwise the request goes on to the next steps of process. The calls that did not complete are the earlier
+	 *    attempts of the request (see hasEarlierAttempts). The newest of them that the sender created and that received
+	 *    the same body is the call this request retries (see previousAttemptId). A call that another person created when
+	 *    they ran the request again is never chosen, so a link never points at a call of another user.
 	 *
 	 * The read returns only the newest calls of the key. That is enough for the two decisions above. The open issues of
 	 * the request are read in another way, from every call of the request (see hasEarlierAttemptWithAnOpenIssue and
 	 * resolveApiIssues).
 	 *
-	 * @return True if the request is a duplicate and a response was written (200 cached or 409 conflict)
+	 * @param isSwitchedOff True when an off switch is on for the service, so no answer may be sent from a completed call.
+	 *
+	 * @return True if the request is a duplicate and a response was written (200 with the stored response, or 409)
 	 */
-	private Boolean checkIdempotency()
+	private Boolean checkIdempotency(Boolean isSwitchedOff)
 	{
 		idempotencyKey = readHeader(API_Base.HEADER_IDEMPOTENCY_KEY);
 
@@ -810,31 +855,62 @@ global virtual inherited sharing class API_Inbound extends API_Base
 			return false;
 		}
 
+		if(isSwitchedOff)
+		{
+			isRefusedRepeat = true;
+			return false;
+		}
+
 		String existingBodyHash = existing.IdempotencyKeyBodyHash__c;
 
 		if(String.isNotBlank(existingBodyHash) && existingBodyHash != requestBodyHash)
 		{
-			String conflictBody = JSON.serialize(new Map<String, Object>
-			{
-					'error' => 'Idempotency-Key reused with different request body',
-					'originalApiCallId' => existing.Id
-			});
-			response.statusCode = HTTP_CONFLICT;
-			response.responseBody = Blob.valueOf(conflictBody);
-			result.isAborted = true;
-			result.statusCode = String.valueOf(HTTP_CONFLICT);
-			result.responseBody = conflictBody;
-			isIdempotencyHit = true;
-			isKeyReusedWithAnotherBody = true;
-			return true;
+			return answerConflict(BODY_CONFLICT_MESSAGE, existing.Id);
+		}
+
+		String storedResponse;
+		try
+		{
+			storedResponse = UTIL_FrameworkMasker.readWorkingFieldValue(existing, ApiCall__c.Response__c);
+		}
+		catch(UTIL_Exceptions.HiddenValueException hiddenValue)
+		{
+			return answerConflict(HIDDEN_VALUE_CONFLICT_MESSAGE, existing.Id);
 		}
 
 		response.statusCode = HTTP_OK;
-		response.responseBody = Blob.valueOf(existing.Response__c ?? '');
+		response.responseBody = Blob.valueOf(storedResponse ?? '');
 		result.isSuccess = true;
 		result.statusCode = String.valueOf(HTTP_OK);
-		result.responseBody = existing.Response__c;
+		result.responseBody = storedResponse;
 		isIdempotencyHit = true;
+		return true;
+	}
+
+	/**
+	 * @description Refuses a repeat of a completed call with status 409. The request does not run and writes no issue.
+	 * The answer is a JSON body with the error text and the Id of the completed call. The call of the repeat is marked as
+	 * a repeat (see isRefusedRepeat), so the read of the key leaves it out.
+	 *
+	 * @param errorMessage The error text the caller gets
+	 * @param originalCallId The Id of the completed call of the key
+	 *
+	 * @return Always true: an answer was written
+	 */
+	private Boolean answerConflict(String errorMessage, Id originalCallId)
+	{
+		String conflictBody = JSON.serialize(new Map<String, Object>
+		{
+				'error' => errorMessage,
+				'originalApiCallId' => originalCallId
+		});
+		response.statusCode = HTTP_CONFLICT;
+		response.responseBody = Blob.valueOf(conflictBody);
+		result.isAborted = true;
+		result.statusCode = String.valueOf(HTTP_CONFLICT);
+		result.responseBody = conflictBody;
+		isIdempotencyHit = true;
+		isRefusedRepeat = true;
 		return true;
 	}
 
@@ -862,7 +938,8 @@ global virtual inherited sharing class API_Inbound extends API_Base
 	 * 1. The Idempotency-Key, when the request carried one.
 	 * 2. The SHA-256 hash of the body as it was received, for every request, with or without a key. A later run of the
 	 *    request can compare it with the stored body to prove the body was not changed or cut.
-	 * 3. Whether the answer came from an earlier call with the same key.
+	 * 3. Whether the request repeated a completed call with the same key: the answer came from that call, or the request
+	 *    was refused (see isRefusedRepeat).
 	 * 4. Whether the call failed permanently: its code threw a UTIL_Exceptions.PermanentFailureException, from
 	 *    processRequest(), onSuccess() or getValidationErrors(). Running such a request again cannot help. A
 	 *    UTIL_Exceptions.RequestRefusedException does not mark the call (see API_Base.isPermanentFailure). Errors that
@@ -871,19 +948,23 @@ global virtual inherited sharing class API_Inbound extends API_Base
 	 * 5. The earlier call this call tries again (PreviousAttempt__c): the call an issue's request was read from while
 	 *    that request is run again, or else the newest earlier call with the same key and body that did not complete
 	 *    (see checkIdempotency).
+	 *
+	 * The Idempotency-Key is put on the call before the shared details are written. The response of a call with a key
+	 * is sent again for a repeat of the request. So when a masking rule hides a value in a response too long for its
+	 * field, the call's Reusable Data Protection field is set at that moment, and the key must already be on the call.
 	 */
 	public override void setApiCallDetails()
 	{
+		recordIdempotencyKey();
 		super.setApiCallDetails();
 		recordRequestDetails();
-		apiCall.IsIdempotencyHit__c = isIdempotencyHit;
 	}
 
 	/**
-	 * @description Records on the call the key, the hash of the body and the permanent failure marker (see
-	 * setApiCallDetails), when the service's own error handling threw and setApiCallDetails may not have run. This
-	 * method only reads fields and runs no code that a service can override, so the dispatcher can still use it after
-	 * the service's own code threw.
+	 * @description Records on the call the key, the hash of the body, whether the request repeated a completed call and
+	 * the permanent failure marker (see setApiCallDetails), when the service's own error handling threw and
+	 * setApiCallDetails may not have run. This method only reads fields and runs no code that a service can override,
+	 * so the dispatcher can still use it after the service's own code threw.
 	 */
 	public void recordRequestDetailsWithoutTheHandler()
 	{
@@ -891,21 +972,33 @@ global virtual inherited sharing class API_Inbound extends API_Base
 	}
 
 	/**
-	 * @description Records on the call the details every inbound call keeps: the Idempotency-Key when the request carried
-	 * one, the SHA-256 hash of the body as it was received, and whether the call failed permanently. The call failed
-	 * permanently when its code, or the checks of the request, threw a UTIL_Exceptions.PermanentFailureException that
-	 * is not a UTIL_Exceptions.RequestRefusedException (see API_Base.isPermanentFailure). When
-	 * the request is an issue's request run again from its call (see API_InboundInvoker.getReplayedCallId), the call
-	 * links to that earlier call through PreviousAttempt__c. Otherwise, when the request is a retry of an earlier call
-	 * with the same key and body (see previousAttemptId), the call links to that call. The call the request was read
-	 * from comes first, because that is the call the person who ran it again chose. This method only reads fields.
+	 * @description Puts the Idempotency-Key on the call when the request carried one. A request without a key changes
+	 * nothing.
 	 */
-	private void recordRequestDetails()
+	private void recordIdempotencyKey()
 	{
 		if(String.isNotBlank(idempotencyKey))
 		{
 			apiCall.IdempotencyKey__c = idempotencyKey;
 		}
+	}
+
+	/**
+	 * @description Records on the call the details every inbound call keeps: the Idempotency-Key when the request carried
+	 * one, the SHA-256 hash of the body as it was received, whether the request repeated a completed call of its key
+	 * (IsIdempotencyHit__c, see isRefusedRepeat), and whether the call failed permanently. A request that repeated a
+	 * completed call is marked whatever it was answered, even when the service's code threw afterwards, so the read of
+	 * the key always leaves such a call out. The call failed permanently when its code, or the checks of the request,
+	 * threw a UTIL_Exceptions.PermanentFailureException that is not a UTIL_Exceptions.RequestRefusedException (see
+	 * API_Base.isPermanentFailure). When the request is an issue's request run again from its call (see
+	 * API_InboundInvoker.getReplayedCallId), the call links to that earlier call through PreviousAttempt__c. Otherwise,
+	 * when the request is a retry of an earlier call with the same key and body (see previousAttemptId), the call links
+	 * to that call. The call the request was read from comes first, because that is the call the person who ran it again
+	 * chose. This method only reads fields.
+	 */
+	private void recordRequestDetails()
+	{
+		recordIdempotencyKey();
 
 		Id earlierCallId = API_InboundInvoker.getReplayedCallId() ?? previousAttemptId;
 		if(earlierCallId != null)
@@ -914,6 +1007,7 @@ global virtual inherited sharing class API_Inbound extends API_Base
 		}
 
 		apiCall.IdempotencyKeyBodyHash__c = computeBodyHash(result.requestBody);
+		apiCall.IsIdempotencyHit__c = isIdempotencyHit || isRefusedRepeat;
 		apiCall.IsPermanentFailure__c = isPermanentFailure(lastFailure) || isPermanentFailure(validationFailure);
 	}
 
@@ -1028,21 +1122,28 @@ global virtual inherited sharing class API_Inbound extends API_Base
 	/**
 	 * @description Builds the issue record for this failed request when its setting has Log Issues on: the record every
 	 * direction shares (see API_Base.buildFailureRecord) with the Inbound direction. The issue holds nothing of the
-	 * request. The body, the address, the parameters and the key stay on the call, and the issue links to the call. A
-	 * request that reused an Idempotency-Key with another body gets no issue: it was refused with status 409, and there is
-	 * nothing to run again. A request that is an issue's request run again (see API_InboundInvoker.isReplayRunning) gets
-	 * no issue either: the issue it was run for stays open, so a failed run does not add a second open issue for the same
-	 * request. A request with a key gets no issue when an earlier call of the same request already holds an open one
-	 * (see hasEarlierAttemptWithAnOpenIssue). This method reads fields, makes at most that one read and runs no code that
-	 * a service can override. The read checks the query limit first and catches its own errors, so this method cannot
-	 * throw the way the service's code can. So the dispatcher can still use it when the service's own error handling threw.
+	 * request. The body, the address, the parameters and the key stay on the call, and the issue links to the call.
 	 *
-	 * @return A new inbound issue record, not yet saved, or null when Log Issues is off, the key was reused with another
-	 * body, the request is an issue's request run again, or an earlier call of the same request holds an open issue.
+	 * A request that repeated a completed call of its Idempotency-Key and was refused gets no issue (see isRefusedRepeat):
+	 * it reused the key with another body, or a masking rule hid a value in the completed call, or an off switch is on for
+	 * the service, and there is nothing to run again.
+	 *
+	 * A request that is an issue's request run again (see API_InboundInvoker.isReplayRunning) gets no issue either: the
+	 * issue it was run for stays open, so a failed run does not add a second open issue for the same request. A request
+	 * with a key gets no issue when an earlier call of the same request already holds an open one (see
+	 * hasEarlierAttemptWithAnOpenIssue).
+	 *
+	 * This method reads fields, makes at most that one read and runs no code that a service can override. The read checks
+	 * the query limit first and catches its own errors, so this method cannot throw the way the service's code can. So the
+	 * dispatcher can still use it when the service's own error handling threw.
+	 *
+	 * @return A new inbound issue record, not yet saved, or null when Log Issues is off, the request is a refused repeat of
+	 * a completed call, the request is an issue's request run again, or an earlier call of the same request holds an open
+	 * issue.
 	 */
 	public ApiIssue__c buildInboundFailureRecord()
 	{
-		if(setting?.LogIssues__c != true || isKeyReusedWithAnotherBody || API_InboundInvoker.isReplayRunning() || hasEarlierAttemptWithAnOpenIssue())
+		if(setting?.LogIssues__c != true || isRefusedRepeat || API_InboundInvoker.isReplayRunning() || hasEarlierAttemptWithAnOpenIssue())
 		{
 			return null;
 		}
