@@ -1,6 +1,6 @@
 {
   "name": "eslint-plugin-kerndx",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "ESLint behavioral rules for KernDX LWC components — zero formatting opinions.",
   "license": "MIT",
   "main": "index.js",

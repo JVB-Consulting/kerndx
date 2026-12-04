@@ -10,6 +10,20 @@ pipeline package adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [v0.6.2] — 2026-12-04
+
+**Distribution:** `KernDX-1.13.0-3-pipeline.zip`. Ships as `pipeline-v0.6.2` with Kern 1.13.0-3. The KernDX ESLint plugin moves to 0.6.2 with it, with no change you can see.
+
+This release stops a false warning from the scan step. There is nothing to do beyond installing the new bundle.
+
+### Changed
+
+- **The scan step trusts PMD 7.30.** Salesforce Code Analyzer bundles PMD, the engine that runs the KernDX scanner rules. The
+  KernDX team now tests the rules on PMD 7.30.0, where it tested them on 7.27.0. Before this release, a Code Analyzer that
+  bundled PMD 7.28 or later made the scan step warn that its PMD was newer than the tested version and that you should
+  re-check the rules before trusting the results. That warning, in the scan step and in `kerndx doctor`, now appears only from
+  PMD 7.31.
+
 ## [v0.6.1] — 2026-11-17
 
 **Distribution:** `KernDX-1.12.0-3-pipeline.zip`. Ships as `pipeline-v0.6.1` with Kern 1.12.0-3. The KernDX ESLint plugin moves to 0.6.1 with it, with no change of its own.
