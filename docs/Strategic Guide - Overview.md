@@ -34,7 +34,7 @@ KernDX is one architectural approach in a maturing Salesforce framework ecosyste
 
 ## What makes KernDX different
 
-Three standards are built in and turned on by default. You can switch any of them off for a single call, but every time you do, KernDX records why, so an audit later answers itself.
+Three standards are built in and turned on by default. Each can be switched off for a single call. A bypass made through the framework's builders, triggers or validation rules is recorded, so a later audit has its answer.
 
 **1. Test coverage can't slip.** Code is only released once every Apex class is 100% covered by tests and every Lightning (LWC) component hits 95% of its statements and 95% of its
 branches. The check runs automatically on every release build (the `scripts/evaluate-coverage.js` gate). *What this means for your team:* coverage gaps can't reach production through
@@ -233,7 +233,7 @@ Three of these capabilities are uncommon among the libraries surveyed:
 **2. KernDX covers most framework areas broadly,** meaning a complete, end-to-end implementation you don't assemble from separate libraries. For each area below, the *decisive
 features* are what make the difference in the comparison:
 
-- **Trigger Framework.** Decisive features: each trigger bypass made in code writes an audit log you can monitor; bypass works at four levels (per-object, per-action, per-flow, framework-wide) (the metadata switch is recorded by Setup Audit Trail, not by the bypass audit).
+- **Trigger Framework.** Decisive features: each trigger bypass made in code writes an audit log you can monitor; bypass works at four levels (per-object, per-action, per-flow, framework-wide) (the metadata switch is recorded by Setup Audit Trail, not by the bypass audit). Data masking still runs when code or a flow bypasses a trigger.
 - **Query Builder.** Decisive features: extensive query API; no SOQL string concatenation needed; field-level security and object permissions (FLS/CRUD) enforced by default,
   with a per-query bypass that's audited.
 - **DML.** Decisive features: a multi-step save runs as one all-or-nothing transaction; all five DML operations supported; FLS/CRUD enforced on writes by default, with a
@@ -333,7 +333,7 @@ library:
 
 - **Data masking model.** KernDX masks its own records by default: card numbers and secrets in its log events, API calls, API issues and chain runs, and access tokens in API
   calls and issues. For your own objects you switch masking on object by object, with a master off-switch and room for your own rules (a combined regex/Luhn/literal/JSON-key
-  engine, 3 failure actions, caller-scope support).
+  engine, 3 failure actions, caller-scope support). One known gap: the shipped card and secret rules do not read an API call's web address, so keep card numbers and secrets out of it.
 
   `nebula-logger` applies default-on regex matching to its own log entries, and its default rules include US social security numbers. KernDX ships broader runtime
   masking. If you want your logs to mask more than card numbers and secrets with no setup, adopt `nebula-logger` for that.
@@ -347,7 +347,7 @@ library:
   that follows a single user action across triggers, queries, callouts, and jobs (a correlation ID), and bypass audit logging across the builders, trigger bypasses and validation-rule bypasses. Those guarantees are exactly
   what lets KernDX cover Trigger / Query / DML / Security / Async / LWC broadly.
 
-**6. A note on `fflib`'s activity.** As of 2026-10-30, when the comparison evidence was taken, `fflib` had 48 commits in the last 12 months (a figure lifted by one 2026 batch that merged long-dormant
+**6. A note on `fflib`'s activity.** As of 2026-12-04, when the comparison evidence was taken, `fflib` had 49 commits in the last 12 months (a figure lifted by one 2026 batch that merged long-dormant
 pull requests rather than by a new release cadence) and no versioned release: its one tag, from 2020-04-05, marks a change of source format, not a version. It remains the
 canonical implementation of the Application factory pattern.
 
@@ -430,7 +430,7 @@ Break-Even Point = Migration Cost ÷ (Quarterly Maintenance Savings + Quarterly 
 model.) Staying still costs you selectors that check object read access by default but not field permissions, sharing or writes, and bypasses that leave no record, so count that when you weigh the break-even.
 **Freeze-and-contain:** stop expanding `fflib`; adopt KernDX one feature at a time for new work; refactor opportunistically.
 
-`fflib` activity as of 2026-10-30, when the comparison evidence was taken: 48 commits in the last 12 months (a figure lifted by one 2026 batch that merged long-dormant pull requests rather than by a
+`fflib` activity as of 2026-12-04, when the comparison evidence was taken: 49 commits in the last 12 months (a figure lifted by one 2026 batch that merged long-dormant pull requests rather than by a
 new release cadence) and no versioned release (its one tag, from 2020-04-05, marks a change of source format, not a version). `fflib` remains the canonical implementation of
 the Application factory pattern. See [Migration Checklists](Strategic%20Guide%20-%20Operations.md#migration-checklists) for a worked-example migration cost calculation.
 

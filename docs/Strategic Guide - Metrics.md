@@ -163,7 +163,7 @@ Part of the [KernDX Strategic Guide](Strategic%20Guide%20-%20Overview.md).
 | API reference pages (events)                  |     2 |                                                                                                                             |
 | API reference pages (total)                   |   283 | sum of all reference categories                                                                                             |
 | Total documentation files (developer-focused) |    47 | 21 developer guides + 17 Fast Start guides + 9 Strategic Guide documents (excluding `reference/`)                           |
-| Security Guide (lines)                        | 2,511 | bespoke threat-model guide; counted from `docs/Security - Guide.md`                                                         |
+| Security Guide (lines)                        | 2,521 | bespoke threat-model guide; counted from `docs/Security - Guide.md`                                                         |
 
 > The headline figure quoted in companion docs is 38 developer documents (21 guides + 17 Fast Starts), matching the per-category totals above.
 
@@ -247,11 +247,11 @@ These figures describe how well-supported and ready-to-install the package is, m
 
 | Metric                             |                Value | Source                                                                                  |
 |------------------------------------|---------------------:|-----------------------------------------------------------------------------------------|
-| Published managed-package versions |                  151 | `sfdx-project.json` `packageAliases`: `04tfj000000EtB7AAK` through `04tfj000000pXTNAA2` |
+| Published managed-package versions |                  152 | `sfdx-project.json` `packageAliases`: `04tfj000000EtB7AAK` through `04tfj000000pXTNAA2` |
 | Latest packaged version            |        1.13.0-3 (released) | `sfdx-project.json` `packageAliases`                                                    |
 | Primary contributors               |                    1 | single-maintainer project                                                               |
 
-> KernDX is a single-maintainer project. Its readiness to install shows up in the 151 published managed-package versions, rather than in a long public commit history. So what this means for you: the package itself is well-exercised through repeated releases, even though it does not yet have the years-long open commit log of an older project.
+> KernDX is a single-maintainer project. Its readiness to install shows up in the 152 published managed-package versions, rather than in a long public commit history. So what this means for you: the package itself is well-exercised through repeated releases, even though it does not yet have the years-long open commit log of an older project.
 
 ## The Other Frameworks We Compared
 
