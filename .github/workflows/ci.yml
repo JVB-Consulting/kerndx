@@ -119,7 +119,7 @@ jobs:
     # The job fails on a failing test that is not listed in scripts/aer-baseline.json and on a test that reports
     # no result; the published figure in the Metrics guide comes from the recorded run, not from this job.
     # aer is pinned: the version, download address and checksum are those of the octoberswimmer/tap Homebrew
-    # cask for that version (Casks/aer.rb at tap commit 7b54c6330c8248d3334095124de9356752ced7f3).
+    # cask for that version (Casks/aer.rb at tap commit 14847c1f779eff79bede1703ddb337017cf46a3d).
     # The licence is for public repositories only: aer checks it with the job's own GitHub token, so the test step
     # passes GITHUB_TOKEN, and the step stops with an error when aer still refuses the licence, because an unlicensed
     # aer runs only one test at a time on a codebase this size.
@@ -127,8 +127,8 @@ jobs:
     permissions:
       contents: read
     env:
-      AER_VERSION: 1.6.31
-      AER_SHA256: 0ce7edeb4990ac14d2f416d0661ea24ab49e62638dc1e9eef101a99e05580bf8
+      AER_VERSION: 1.6.49
+      AER_SHA256: 73cf8cc417a00cf033c5f95dad5b549ecee4699145b205e7abced06756f565f8
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
