@@ -1,8 +1,8 @@
 {
   "apex_class_count": 206,
-  "artifact_tree_sha256": "e96bf8bb297ada3561009f4dffa9782878ab6c7f35369ab5f50566f19b3153fd",
+  "artifact_tree_sha256": "2d8ac0eb8cd8b37624cf47d418fcba3106b3af99d8b1c92cfce6eb3ee3d85fac",
   "build_node_version": "22.22.3",
-  "build_timestamp": "2026-12-04T16:53:00.741Z",
+  "build_timestamp": "2026-12-29T14:22:56.541Z",
   "file_count": 4598,
   "manifest_sha": "abe07eda23efdaf4ce9bbe4c23612752e32f23dbc613c779b814baaa6a618ff2",
   "package_version": "1.13.0-3",
@@ -11,7 +11,7 @@
     "supported_major": 1
   },
   "schema_version": 1,
-  "source_commit": "1d32b910671dcc2ab6fdd2aa2b895eab8917de7f",
+  "source_commit": "e10b1ec5baa8a4b63275a9a7697ed15af797566b",
   "subscriber_package_version_id": "04tfj000000pXTNAA2",
-  "total_bytes": 66350143
+  "total_bytes": 66328944
 }
